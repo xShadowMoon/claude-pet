@@ -38,8 +38,6 @@ from .approval import ApprovalCard
 from .bubble import Bubble
 from .common import APP_DIR, ASSET_DIR, data_path, fmt_clock, fmt_money, fmt_span, fmt_tokens
 from .codex import CodexMonitor
-from .chat import ChatHub
-from .hotkey import MiniHotkey
 from .hud import QuotaHud
 from .server import BRIDGE, PENDING, STATUS, EventServer
 from .sessions import STATE_RGB, Session, SessionTracker, clip, project_of
@@ -52,7 +50,12 @@ from .states import (
     STATES,
     WALK_STATES,
 )
-from .usage import UsageHub
+from . import cc_status, usage_cli
+from . import providers as quota_providers
+from . import sync_hub
+from .secret_store import SecretStore
+from .strip import QuotaStrip
+from .usage import UsageHub, cost_for_tokens
 
 TICK_MS = 16                    # 约 60 帧
 GRAVITY = 1500.0                # 像素/秒²
@@ -110,6 +113,17 @@ def clamp(value, low, high):
     return max(low, min(high, value))
 
 
+def apply_turn_extras(s, info):
+    """一轮结束后从记录里补上：上下文占用（状态栏没给的时候）、缓存还热多久、每秒输出多少 token。"""
+    ctx = info.get("ctx") or {}
+    if ctx.get("win") and not s.context_from_bar:
+        s.context_pct = min(100.0, 100.0 * float(ctx.get("tok") or 0) / float(ctx["win"]))
+    if ctx.get("ts") and ctx.get("ttl"):
+        s.cache_until = float(ctx["ts"]) + float(ctx["ttl"])
+    out, secs = int(info.get("out") or 0), float(info.get("seconds") or 0)
+    s.tok_rate = out / secs if out > 0 and secs >= 2 else None
+
+
 class Pet(QWidget):
     def __init__(self):
         super().__init__()
@@ -138,6 +152,8 @@ class Pet(QWidget):
         self.hud_on = st.value("hud", True, type=bool)
         self.quota_alerts_on = st.value("quota_alerts", True, type=bool)
         self.fetch_quota_on = st.value("fetch_quota", True, type=bool)
+        self.cli_fallback_on = st.value("cli_fallback", True, type=bool)
+        self.sync_hub_on = st.value("sync_hub", False, type=bool)
         self.approvals_on = st.value("approvals", True, type=bool)
         self.approval_wait = int(st.value("approval_wait", 120))
         self.dnd = st.value("dnd", False, type=bool)
@@ -204,7 +220,7 @@ class Pet(QWidget):
         self.hud = QuotaHud()
         self.hud.clicked.connect(self.open_panel)
         self.panel = None
-        self.usage = UsageHub(fetch_quota=self.fetch_quota_on)
+        self.usage = UsageHub(fetch_quota=self.fetch_quota_on, cli_fallback=self.cli_fallback_on)
         self.usage.quota_changed.connect(self.on_quota)
         self.usage.local_changed.connect(self.on_local_usage)
         self.usage.turn_cost.connect(self.on_turn_cost)
@@ -215,10 +231,6 @@ class Pet(QWidget):
         self.codex.quota_changed.connect(self.on_codex_quota)
         self.codex.status_changed.connect(self.on_codex_quota)
         self._codex_marks = {}
-        self.chat = ChatHub()
-        self.mini = None
-        self._mini_request_keys = set()
-        self.chat.changed.connect(self._mini_changed)
         self.card = ApprovalCard()
         self.card.decided.connect(self.on_card_decided)
         self.card.focus_requested.connect(self.focus_session)
@@ -261,10 +273,20 @@ class Pet(QWidget):
         self._last_tick = time.time()
 
         self._build_tray()
-        self.mini_hotkey = MiniHotkey(self.open_mini)
-        self._mini_changed()
         self.usage.start()
         self.codex.start()
+
+        # ---- 额度来源插件 + 屏幕顶部额度条（和头顶血条用同一份数据） ----
+        self.secrets = SecretStore()
+        self.providers = {}
+        self.rebuild_providers()
+        self.strip = QuotaStrip(lambda: self.providers, self.settings)
+        self.strip.open_page.connect(self.open_provider_page)
+        QTimer.singleShot(500, self.strip.apply_visibility)
+        self.sync = None
+        self.sync_store = sync_hub.SyncStore(cost_fn=self._sync_cost)
+        if self.sync_hub_on:
+            self.start_sync_hub(quiet=True)
         QTimer.singleShot(350, self.on_codex_quota)
         QTimer.singleShot(300, self.on_quota)        # 先用上次存下的额度把血条画出来
 
@@ -315,13 +337,9 @@ class Pet(QWidget):
 
     def _derived_base(self):
         """按会话和专注模式，现在该摆什么常驻表情。都没有就返回 None。"""
-        if self.chat.requests:
-            return 'waiting'
         shown = self.tracker.display()
         if shown:
             return shown
-        if any(self.chat.busy.values()):
-            return 'thinking'
         if self.focus_on:
             return "working" if self.focus_phase == "work" else "resting"
         return None
@@ -339,9 +357,6 @@ class Pet(QWidget):
 
     def trigger(self, name, data, from_hook=True):
         data = data or {}
-        if name == 'mini':
-            self.open_mini(force_show=True, tab=1 if data.get('text') in ('tasks','任务') else 0)
-            return
         if name == "say":
             text = (data.get("text") or "").strip()
             if text:
@@ -399,6 +414,8 @@ class Pet(QWidget):
     # ==================================================================
 
     def on_hook(self, p):
+        if usage_cli.is_probe_cwd(p.get("cwd")):
+            return                      # 桌宠自己读额度用的探测会话，不算真会话
         now = time.time()
         upd = self.tracker.apply(p, now)
         self._clear_stale_cards(p)
@@ -448,17 +465,6 @@ class Pet(QWidget):
             self.tracker.sessions.pop(sid,None)
             self._refresh_views()
             return
-        for record in self.chat.records.values():
-            if record.get('provider')!='codex' or 'codex:'+record.get('session_id','')!=sid:
-                continue
-            if record.get('last_status') in ('completed','interrupted','error') and \
-                    data.get('last_event_at',0)<=record.get('finished_at',0):
-                status=record['last_status']
-                data=dict(data,state='error' if status=='error' else 'idle',kind='idle',
-                          turn_started_at=None,activity='Mini 已停止' if status=='interrupted' else 'Mini 已结束')
-                if status!='completed':
-                    data['event']=None
-            break
         now = time.time()
         if data.get('bootstrap') and data['state'] == 'idle' and self.idle_cleanup_min and \
                 now - data['last_event_at'] > self.idle_cleanup_min * 60:
@@ -595,6 +601,7 @@ class Pet(QWidget):
             ctx = (data.get("context_window") or {}).get("used_percentage")
             if ctx is not None:
                 s.context_pct = float(ctx)
+                s.context_from_bar = True
             cost = (data.get("cost") or {}).get("total_cost_usd")
             if cost is not None:
                 s.cost = float(cost)
@@ -766,6 +773,46 @@ class Pet(QWidget):
     # 额度和用量
     # ==================================================================
 
+    # ---------------- 额度来源插件 ----------------
+
+    def rebuild_providers(self):
+        """按设置重新建一遍提供方（加了 / 删了 DeepSeek、自定义接口之后调用）。"""
+        for p in self.providers.values():
+            if p.kind not in ("claude", "codex"):
+                p.stop()
+        ctx = quota_providers.Context(hub=self.usage, codex=self.codex, settings=self.settings,
+                                      secrets=self.secrets)
+        self.providers = quota_providers.build(ctx)
+        for p in self.providers.values():
+            p.alert.connect(self._provider_alert)
+            p.start()
+        if getattr(self, "strip", None) is not None:
+            self.strip.refresh()
+            self.strip.apply_visibility()
+
+    def provider_configs(self):
+        return quota_providers.provider_configs(self.settings)
+
+    def save_provider_configs(self, conf):
+        quota_providers.save_provider_configs(self.settings, conf)
+        self.rebuild_providers()
+
+    def _provider_alert(self, text):
+        if self.quota_alerts_on and not self.dnd:
+            self.say(text, 6000)
+
+    def open_provider_page(self, page, pid=""):
+        self.open_panel(force_show=True)
+        if self.panel is None:
+            return
+        if page in ("claude", "codex"):
+            self.panel.navigate(page, "quota")
+        else:
+            self.panel.show_providers(pid)
+
+    def set_strip_on(self, on):
+        self.strip.set_enabled(on)
+
     def open_panel(self, force_show=False, tab=None):
         from .panel import UsagePanel
         if self.panel is None:
@@ -778,56 +825,101 @@ class Pet(QWidget):
         self.panel.show_near(self.frameGeometry())
         self.usage.refresh_quota()
 
-    def open_mini(self, force_show=False, tab=None):
-        from .mini import MiniWindow
-        if self.mini is None:
-            self.mini = MiniWindow(self)
-        if self.mini.isVisible() and not force_show and tab is None:
-            self.mini.hide()
-            return
-        if tab is not None:
-            self.mini.show_tab(tab)
-        self.mini.show_near(self.frameGeometry())
-        STATUS.setdefault('mini',{})['visible']=True
+    # ==================================================================
+    # 多设备同步中心
+    # ==================================================================
 
-    def _mini_changed(self):
-        for provider in ('claude','codex'):
-            record=self.chat.record(provider)
-            if not self.chat.busy[provider] and record.get('last_status') in ('completed','interrupted','error'):
-                sid=('codex:' if provider=='codex' else '')+record.get('session_id','')
-                s=self.tracker.sessions.get(sid)
-                if s is not None and s.last_event_at<=record.get('finished_at',0):
-                    s.state='error' if record['last_status']=='error' else 'idle'
-                    s.kind='idle'
-                    s.turn_started_at=None
-                    s.waiting_for=''
-                    s.activity=self.chat.activity[provider]
-        STATUS['mini'] = {'busy':dict(self.chat.busy),'activity':dict(self.chat.activity),
-                          'waiting':len(self.chat.requests),
-                          'visible':bool(self.mini is not None and self.mini.isVisible()),
-                          'hotkey':getattr(getattr(self,'mini_hotkey',None),'label','点桌宠打开')}
-        keys = set(self.chat.requests)
-        new_requests = keys - self._mini_request_keys
-        self._mini_request_keys = keys
-        if new_requests and not self.dnd:
-            self.open_mini(force_show=True,tab=0)
-            request = next(iter(self.chat.requests.values()))
-            self.mini.select_provider(request['provider'])
-            self.base_state = 'waiting'
-            self._overlay_until = 0.
-            self._apply_state('waiting')
+    def _sync_cost(self, model, tok, cw1h, speed):
+        return cost_for_tokens(model, tok, cw1h, speed, self.usage.scanner.overrides)
+
+    def _local_id_hashes(self):
+        """本机已经算过的回复（哈希），别的电脑报上来的同一条不再算。"""
+        out = set()
+        for provider, seen in (("claude", self.usage.scanner.seen),
+                               ("codex", getattr(getattr(self.codex, "stats", None), "seen", {}) or {})):
+            for _ in range(3):
+                try:
+                    keys = list(seen)
+                    break
+                except RuntimeError:          # 后台线程正好在改，再试一次
+                    keys = []
+            cache = self._hash_cache.setdefault(provider, {})
+            for k in keys:
+                h = cache.get(k)
+                if h is None:
+                    h = cache[k] = sync_hub.id_hash(provider, k)
+                out.add(h)
+        return out
+
+    def start_sync_hub(self, quiet=False):
+        if self.sync is not None and self.sync.running:
+            return True
+        self._hash_cache = {}
+        self.sync = sync_hub.SyncHub(self.sync_store, local_ids_fn=self._local_id_hashes,
+                                     on_change=self.usage.remote_changed.emit)
+        ok = self.sync.start()
+        if not ok and not quiet:
+            self.say(self.sync.error, 6000)
+        return ok
+
+    def set_sync_hub(self, on):
+        self.sync_hub_on = bool(on)
+        self.settings.setValue("sync_hub", self.sync_hub_on)
+        if on:
+            if self.start_sync_hub():
+                self.show_sync_info()
+        elif self.sync is not None:
+            self.sync.stop()
+            self.sync = None
+
+    def sync_info_text(self):
+        if self.sync is None or not self.sync.running:
+            return "同步中心没开。右键 → 多设备同步 → 在这台电脑开同步中心。"
+        addrs = sync_hub.local_addresses()
+        lines = ["在另一台电脑上运行 agent.bat，按提示填下面两样："]
+        if addrs:
+            lines.append("同步中心地址（选一个那台电脑连得到的）：")
+            for addr, kind in addrs:
+                lines.append(f"    {addr}:{self.sync.port}    （{kind}）")
+        else:
+            lines.append(f"没找到局域网 / Tailscale 地址；端口是 {self.sync.port}")
+        lines.append("密钥：")
+        lines.append("    " + self.sync.secret)
+        lines.append("")
+        lines.append("密钥只存在这台电脑的 data\\sync_secret.txt 里，不会上传。别发到公开的地方。")
+        lines.append("只接受局域网和 Tailscale 的连接；审批接口不在这里，外面的电脑碰不到。")
+        return "\n".join(lines)
+
+    def show_sync_info(self):
+        from PySide6.QtWidgets import QMessageBox
+        box = QMessageBox(QMessageBox.Information, "多设备同步", self.sync_info_text())
+        box.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        copy = box.addButton("复制密钥", QMessageBox.ActionRole)
+        box.addButton("关闭", QMessageBox.AcceptRole)
+        box.exec()
+        if box.clickedButton() is copy and self.sync is not None:
+            QApplication.clipboard().setText(self.sync.secret)
+
+    def rotate_sync_secret(self):
+        if self.sync is None or not self.sync.running:
+            return
+        self.sync.rotate_secret()
+        self.say("换好新密钥了，另一台电脑要重新填（agent.bat --setup）", 6000)
+        self.show_sync_info()
 
     def on_quota(self):
         five = self.usage.window("five_hour")
         week = self.usage.window("seven_day")
         stale = bool(self.usage.quota_error) or self.usage.quota_age() > 20 * 60
+        note = self.usage.hud_note() or self.usage.error_short() or "额度 ?"
         self.hud.set_quota(
             five=five["used"] if five else None,
             five_reset=five.get("resets_at") if five else None,
             week=week["used"] if week else None,
             stale=stale,
-            note=self.usage.hud_note() or "额度 ?",
+            note=note,
             tip=self.usage.tooltip(),
+            after_reset=bool(five and five.get("after_reset")),
         )
         self._check_quota_alerts(five, week)
         self._update_tray(force_tip=True)
@@ -843,6 +935,7 @@ class Pet(QWidget):
         tokens = int(info.get("tokens") or 0)
         if s is not None:
             s.turn_cost = cost
+            apply_turn_extras(s, info)
         if tokens <= 0 or self.dnd or not self.bubble_on:
             return
         parts = [f"本轮 {fmt_tokens(tokens)} tokens", f"≈{fmt_money(cost)}"]
@@ -971,6 +1064,10 @@ class Pet(QWidget):
         if now - self._last_sweep >= 1.0:
             self._last_sweep = now
             self._sweep(now)
+            # 额度到点重置了：马上把血条改成"已重置，等刷新"，不用等下一次拉数据
+            five_reset = self.hud.five_reset
+            if five_reset and five_reset < now and not getattr(self.hud, "after_reset", False):
+                self.on_quota()
 
         self._poll_focus(now)
         if self.ambient_on:
@@ -1006,14 +1103,15 @@ class Pet(QWidget):
             self.stats = {}
             self._save_stats()
         self.tracker.cleanup(self.idle_cleanup_min * 60, now)
-        if self.chat.requests:
-            # A live Mini approval is more authoritative than delayed JSONL events.
-            for (provider,_),req in self.chat.requests.items():
-                record = self.chat.record(provider)
-                sid = ('codex:' if provider == 'codex' else '') + record.get('session_id','')
-                s = self.tracker.sessions.get(sid)
-                if s is not None:
-                    s.state, s.kind, s.waiting_for = 'waiting','waiting','Mini 在等你处理'
+        if now - getattr(self, "_status_files_at", 0) > 5:
+            # hook 漏掉的"等你确认"，从 Claude Code 自己的状态文件里补上
+            self._status_files_at = now
+            try:
+                pending = {r["sid"] for r in self.pending.values()}
+                if cc_status.apply_statuses(self.tracker, cc_status.read_statuses(), pending, now):
+                    self._refresh_views()
+            except Exception:
+                pass
         for wid, w in list(self.widgets.items()):
             if w["ttl"] and now - w["at"] > w["ttl"]:
                 del self.widgets[wid]
@@ -1441,7 +1539,6 @@ class Pet(QWidget):
 
         if not was_drag:
             self.play_once("patted")
-            self.open_mini()
         else:
             self._throw()
             self._save_position()
@@ -1536,13 +1633,6 @@ class Pet(QWidget):
 
     def build_menu(self):
         menu = QMenu(self)
-        mini = QAction('迷你聊天 / 任务窗口',menu)
-        mini.triggered.connect(lambda:self.open_mini(force_show=True))
-        menu.addAction(mini)
-        hotkey = getattr(self,'mini_hotkey',None)
-        if hotkey:
-            self._info(menu, 'Mini 快捷键：' + hotkey.label)
-
         self._info(menu, f"当前：{STATES[self.state]['label']}{self.focus_left_text()}")
         self._info(menu, self.usage.brief())
         self._info(menu, self._sessions_line())
@@ -1576,6 +1666,11 @@ class Pet(QWidget):
         self._check(show_menu, "总在最前", "on_top", "on_top")
         self._check(show_menu, "显示气泡", "bubble_on", "bubble")
         self._check(show_menu, "鼠标悬停时显示额度血条", "hud_on", "hud")
+        act = QAction("屏幕顶部额度条", show_menu)
+        act.setCheckable(True)
+        act.setChecked(self.strip.prefs.enabled)
+        act.toggled.connect(self.set_strip_on)
+        show_menu.addAction(act)
         self._check(show_menu, "移动时用跑步动作", "use_walk_art", "walk_art")
         self._check(show_menu, "隐私模式（分享屏幕时用，不显示命令和文件名）", "privacy", "privacy")
 
@@ -1605,6 +1700,7 @@ class Pet(QWidget):
         self._radio(clean_menu, IDLE_CLEANUP_CHOICES, self.idle_cleanup_min, self.set_idle_cleanup)
         cc_menu.addSeparator()
         self._check(cc_menu, "从 Anthropic 拉额度数据", "fetch_quota_on", "fetch_quota")
+        self._check(cc_menu, "允许用命令行兜底读额度", "cli_fallback_on", "cli_fallback")
         act = QAction("马上刷新额度", cc_menu)
         act.triggered.connect(lambda: self.usage.refresh_quota(force=True))
         cc_menu.addAction(act)
@@ -1617,6 +1713,27 @@ class Pet(QWidget):
         act.triggered.connect(self.add_extra_root)
         dev_menu.addAction(act)
         self._info(dev_menu, "选那台电脑的 .claude\\projects（共享或同步过来的）")
+
+        sy_menu = menu.addMenu("多设备同步")
+        hub_on = QAction("在这台电脑开同步中心", sy_menu)
+        hub_on.setCheckable(True)
+        hub_on.setChecked(bool(self.sync and self.sync.running))
+        hub_on.toggled.connect(self.set_sync_hub)
+        sy_menu.addAction(hub_on)
+        act = QAction("显示同步地址和密钥…", sy_menu)
+        act.triggered.connect(self.show_sync_info)
+        act.setEnabled(bool(self.sync and self.sync.running))
+        sy_menu.addAction(act)
+        act = QAction("换一个新密钥", sy_menu)
+        act.triggered.connect(self.rotate_sync_secret)
+        act.setEnabled(bool(self.sync and self.sync.running))
+        sy_menu.addAction(act)
+        act = QAction("看各台电脑的用量", sy_menu)
+        act.triggered.connect(lambda: self.open_panel(force_show=True, tab=7))
+        sy_menu.addAction(act)
+        if self.sync is not None and self.sync.error:
+            self._info(sy_menu, self.sync.error)
+        self._info(sy_menu, f"只接受局域网 / Tailscale，端口 {sync_hub.DEFAULT_PORT}")
 
         cx_menu = menu.addMenu("Codex")
         self._check(cx_menu, "同时跟随 Codex（读取本机记录）", "codex_on", "codex")
@@ -1728,6 +1845,8 @@ class Pet(QWidget):
             self._sync_hud_hover(time.time())
         if key == "fetch_quota":
             self.usage.set_fetch_enabled(checked)
+        if key == "cli_fallback":
+            self.usage.set_cli_fallback(checked)
         if key in ("approvals", "dnd"):
             self._sync_status()
             if not self.approvals_on or self.dnd:
@@ -1933,7 +2052,7 @@ class Pet(QWidget):
 
     def _on_tray(self, reason):
         if reason == QSystemTrayIcon.Trigger:
-            self.open_mini()
+            self.open_panel()
         elif reason == QSystemTrayIcon.DoubleClick:
             self.show()
             self.raise_()
@@ -1955,7 +2074,7 @@ class Pet(QWidget):
             folder = data_path("debug")
             os.makedirs(folder, exist_ok=True)
             for name, w in (("pet", self), ("hud", self.hud), ("bubble", self.bubble),
-                            ("card", self.card), ("panel", self.panel), ("mini",self.mini)):
+                            ("card", self.card), ("panel", self.panel)):
                 path = os.path.join(folder, name + ".png")
                 if w is not None and w.isVisible():
                     w.grab().save(path)
@@ -1967,8 +2086,6 @@ class Pet(QWidget):
             self.panel.hide()
         elif what == "restart":
             self.restart_app()
-        elif what == 'mini':
-            self.open_mini(force_show=True,tab=int(q.get('tab') or 0))
 
     # ==================================================================
     def quit_app(self):
@@ -1981,11 +2098,15 @@ class Pet(QWidget):
         self.card.hide()
         if self.panel is not None:
             self.panel.hide()
-        if self.mini is not None:
-            self.mini.hide()
-        self.mini_hotkey.close()
-        self.chat.close()
         self.usage.stop()
         self.codex.stop()
+        for p in getattr(self, "providers", {}).values():
+            p.stop()
+        if getattr(self, "strip", None) is not None:
+            self.strip.hide()
+        if self.sync is not None:
+            self.sync.stop()
+        else:
+            self.sync_store.save()
         self.server.stop()
         QApplication.quit()
