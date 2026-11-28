@@ -362,7 +362,8 @@ class QuotaPage(QWidget):
             self.five_box.hide()
             self.week_box.hide()
             self.other_box.hide()
-            text = hub.stale_note() or hub.quota_error or "正在向 Anthropic 要额度数据…"
+            text = hub.stale_note() or (f"{hub.error_short()}：{hub.quota_error}" if hub.quota_error
+                                         else "正在向 Anthropic 要额度数据…")
             old = {w.get("key"): w for w in q.get("windows") or []}
             if old.get("five_hour") or old.get("seven_day"):
                 bits = [f"{name} 已用 {old[k]['used']:.0f}%" for k, name in (("five_hour", "5 小时"), ("seven_day", "本周"))
@@ -378,12 +379,13 @@ class QuotaPage(QWidget):
             rgb = remain_rgb(remain)
             self.five_big.set_value(remain)
             self._tint("five", self.five_big, rgb)
-            self.five_used.setText(f"已用 {used:.0f}%")
+            used_text = f"已用 {used:.0f}%"
+            self.five_used.setText(used_text)
             self.five_bar.set(remain / 100.0, rgb)
             reset = five.get("resets_at")
             if five.get("after_reset"):
-                self.five_reset.setText("已经重置了")
-                self.five_left.setText("等下一次刷新")
+                self.five_reset.setText("已重置")
+                self.five_left.setText("等刷新（20 秒内会再问一次）")
             elif reset:
                 self.five_reset.setText(f"{fmt_clock(reset)} 重置")
                 self.five_left.setText(f"还有 {fmt_span(reset - now)}")
@@ -431,7 +433,7 @@ class QuotaPage(QWidget):
             if reset:
                 self.week_reset.setText(f"{fmt_clock(reset)} 重置 · 还有 {fmt_span(reset - now)}")
             else:
-                self.week_reset.setText("已经重置了，等下一次刷新" if week.get("after_reset") else "")
+                self.week_reset.setText("已重置，等刷新" if week.get("after_reset") else "")
             win = hub.local_window("seven_day")
             share = hub.other_share("seven_day")
             self.week_local.setVisible(bool(win and win[0]))
@@ -1196,10 +1198,9 @@ class UsagePanel(QWidget):
         bits = []
         q = self.hub.quota
         if q:
-            src = "命令行状态栏" if q.get("source") == "statusline" else "Anthropic"
-            bits.append(f"额度来自 {src}，{fmt_ago(q.get('fetched_at'))}更新")
+            bits.append(f"额度来自 {self.hub.source_text()}，{fmt_ago(q.get('fetched_at'))}更新")
         if self.hub.quota_error:
-            bits.append(self.hub.quota_error)
+            bits.append(f"{self.hub.error_short()}：{self.hub.quota_error}")
         loc = self.hub.local or {}
         if loc.get("ready"):
             bits.append(f"本机记录 {fmt_ago(loc.get('at'))}扫过")
