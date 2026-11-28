@@ -11,6 +11,7 @@ python -m unittest discover -s tests -v
 | [test_codex.py](test_codex.py) | 验证 Codex 事件解析、主动刷新、额度格式兼容与失败回退 |
 | [test_codex_rpc.py](test_codex_rpc.py) | 验证查 Codex 额度只发额度请求、不替你批准任何东西 |
 | [test_codex_stats.py](test_codex_stats.py) | 验证历史统计的去重、日期范围和缓存恢复 |
+| [test_sync.py](test_sync.py) | 验证多设备同步：密钥、只收局域网、跨设备去重、上报器只发数字 |
 | [test_quota.py](test_quota.py) | 验证额度：凭据来源顺序、过期、401 后重读、429 退避、命令行兜底解析、旧数据过期 |
 
 这些测试使用临时记录与本地传输替身，不会向 Claude / Codex 发起模型请求。GUI 运行依赖仍须安装，因为会话模块使用 Qt 信号。没有屏幕的环境（比如云端）先设 `QT_QPA_PLATFORM=offscreen`。

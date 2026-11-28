@@ -1012,6 +1012,87 @@ class SystemPage(QWidget):
 # 面板本体
 # ---------------------------------------------------------------------------
 
+class DevicesPage(QWidget):
+    """每台电脑用了多少、最后一次同步时间、在不在线。"""
+
+    def __init__(self, hub, pet):
+        super().__init__()
+        self.hub = hub
+        self.pet = pet
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+        self.head = make_label("", "sub", wrap=True)
+        lay.addWidget(self.head)
+        self.list_lay = QVBoxLayout()
+        self.list_lay.setSpacing(8)
+        lay.addLayout(self.list_lay)
+        lay.addWidget(make_label("数字是 Claude 按 API 标价估的钱和 token 数；Codex 只算 token。"
+                                 "同一条回复不管几台电脑报上来都只算一次。另一台电脑怎么装上报器，见 README 的「多设备用量」。",
+                                 "tiny", wrap=True))
+        lay.addStretch(1)
+        self._sig = None
+
+    def _row(self, name, sub, cells, online):
+        box, b = make_box()
+        top = QHBoxLayout()
+        top.addWidget(make_label(name, "h"))
+        top.addStretch(1)
+        state = make_label("在线" if online else "离线", "good" if online else "sub")
+        top.addWidget(state)
+        b.addLayout(top)
+        if sub:
+            b.addWidget(make_label(sub, "tiny", wrap=True))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        for col, (title, value) in enumerate(cells):
+            grid.addWidget(make_label(title, "tiny"), 0, col)
+            grid.addWidget(make_label(value, "sub"), 1, col)
+        b.addLayout(grid)
+        return box
+
+    @staticmethod
+    def _cell(r):
+        text = f"{fmt_tokens(r.get('tokens', 0))} · {fmt_money(r.get('cost', 0))}"
+        if r.get("codex_tokens"):
+            text += f"\nCodex {fmt_tokens(r['codex_tokens'])}"
+        return text
+
+    def refresh(self):
+        pet = self.pet
+        sync = getattr(pet, "sync", None)
+        store = getattr(pet, "sync_store", None)
+        rows = store.device_rows() if store is not None else []
+        local = self.hub.local or {}
+        codex_local = getattr(getattr(pet, "codex", None), "local", None) or {}
+        sig = (bool(sync and sync.running), tuple((r["id"], r["last_seen"], r["online"]) for r in rows),
+               local.get("at"), int(time.time() // 30))
+        if sig == self._sig:
+            return
+        self._sig = sig
+        if sync is not None and sync.running:
+            self.head.setText(f"同步中心开着（端口 {sync.port}，只收局域网 / Tailscale）。右键 → 多设备同步 → 显示同步地址和密钥。")
+        elif sync is not None and sync.error:
+            self.head.setText(sync.error)
+        else:
+            self.head.setText("同步中心没开：只显示这台电脑。右键 → 多设备同步 → 在这台电脑开同步中心。")
+        clear_layout(self.list_lay)
+        cells = []
+        for n, title in ((1, "今天"), (7, "近 7 天"), (30, "近 30 天")):
+            r = dict(local.get(f"r{n}") or {})
+            cx = (codex_local.get(f"r{n}") or codex_local.get(f"d{n}") or {}) if isinstance(codex_local, dict) else {}
+            if isinstance(cx, dict) and cx.get("tokens"):
+                r["codex_tokens"] = cx.get("tokens")
+            cells.append((title, self._cell(r)))
+        self.list_lay.addWidget(self._row("这台电脑", "", cells, True))
+        for r in rows:
+            sub = f"最后一次同步：{fmt_ago(r['last_seen'])}"
+            if r.get("platform"):
+                sub += f" · {r['platform']}"
+            cells = [(title, self._cell(r[f"r{n}"])) for n, title in ((1, "今天"), (7, "近 7 天"), (30, "近 30 天"))]
+            self.list_lay.addWidget(self._row(r["name"], sub, cells, r["online"]))
+
+
 class UsagePanel(QWidget):
     def __init__(self, hub, pet):
         super().__init__(None)
@@ -1050,6 +1131,12 @@ class UsagePanel(QWidget):
         self.system_button.setCheckable(True)
         self.system_button.clicked.connect(self.show_system)
         top.addWidget(self.system_button)
+        self.devices_button=QPushButton('设备')
+        self.devices_button.setObjectName('tab')
+        self.devices_button.setCheckable(True)
+        self.devices_button.setToolTip('每台电脑用了多少（多设备同步）')
+        self.devices_button.clicked.connect(self.show_devices)
+        top.addWidget(self.devices_button)
         top.addWidget(self._icon_button("↻", "马上刷新额度", self._refresh_now))
         top.addWidget(self._icon_button("×", "关掉（Esc）", self.hide))
         lay.addLayout(top)
@@ -1084,9 +1171,11 @@ class UsagePanel(QWidget):
 
         self.stack = QStackedWidget()
         self.page_keys=[('claude','quota'),('claude','sessions'),('claude','stats'),
-                        ('codex','quota'),('codex','sessions'),('codex','stats'),('system','system')]
+                        ('codex','quota'),('codex','sessions'),('codex','stats'),('system','system'),
+                        ('devices','devices')]
         self.pages = [QuotaPage(hub),SessionsPage(pet,'claude'),StatsPage(hub,pet),
-                      CodexPage(pet),SessionsPage(pet,'codex'),CodexStatsPage(pet.codex,pet),SystemPage(self.info)]
+                      CodexPage(pet),SessionsPage(pet,'codex'),CodexStatsPage(pet.codex,pet),SystemPage(self.info),
+                      DevicesPage(hub,pet)]
         for page in self.pages:
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
@@ -1116,6 +1205,7 @@ class UsagePanel(QWidget):
         self.timer.start(1000)
         hub.quota_changed.connect(self._on_data)
         hub.local_changed.connect(self._on_data)
+        hub.remote_changed.connect(self._on_data)
         pet.codex.quota_changed.connect(self._on_data)
         pet.codex.status_changed.connect(self._on_data)
         pet.codex.stats_changed.connect(self._on_data)
@@ -1150,20 +1240,28 @@ class UsagePanel(QWidget):
         self.providers.button(0 if provider=='claude' else 1).setChecked(True)
         self.tabs.button(('quota','sessions','stats').index(section)).setChecked(True)
         self.system_button.setChecked(False)
+        self.devices_button.setChecked(False)
         self.stack.setCurrentIndex(self.page_keys.index((provider,section)))
         self.info.set_active(False)
         self.refresh()
 
-    def show_system(self):
-        self.section='system'
+    def _show_extra(self, key):
+        self.section=key
         self.tabs.setExclusive(False)
         for b in self.tabs.buttons():
             b.setChecked(False)
         self.tabs.setExclusive(True)
-        self.stack.setCurrentIndex(self.page_keys.index(('system','system')))
-        self.system_button.setChecked(True)
-        self.info.set_active(self.isVisible())
+        self.stack.setCurrentIndex(self.page_keys.index((key,key)))
+        self.system_button.setChecked(key=='system')
+        self.devices_button.setChecked(key=='devices')
+        self.info.set_active(self.isVisible() and key=='system')
         self.refresh()
+
+    def show_system(self):
+        self._show_extra('system')
+
+    def show_devices(self):
+        self._show_extra('devices')
 
     def show_tab(self, idx):
         # 保留老版本命令行里 pet.bat panel <数字> 的页码。
@@ -1171,6 +1269,8 @@ class UsagePanel(QWidget):
                 4:('codex','quota'),5:('codex','sessions'),6:('codex','stats')}
         if idx==3:
             self.show_system()
+        elif idx==7:
+            self.show_devices()
         elif idx in routes:
             self.navigate(*routes[idx])
 
@@ -1184,13 +1284,15 @@ class UsagePanel(QWidget):
         q = (self.pet.codex.quota if self.provider == 'codex' else self.hub.quota) or {}
         plan = str(q.get("plan") or "").strip()
         self.plan.setText(plan.capitalize())
-        self.plan.setVisible(bool(plan) and self.section!='system')
+        self.plan.setVisible(bool(plan) and self.section not in ('system','devices'))
         self.pages[self.stack.currentIndex()].refresh()
         self.status.setText(self._status_text())
 
     def _status_text(self):
         if self.section=='system':
             return '电脑状态 · Claude 和 Codex 共用'
+        if self.section=='devices':
+            return '各台电脑的用量 · 这台电脑读本机记录，别的电脑靠上报器推送'
         if self.provider == 'codex':
             local=self.pet.codex.local or {}
             return self.pet.codex.error or (self.pet.codex.quota_status() +

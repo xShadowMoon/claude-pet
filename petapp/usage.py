@@ -158,6 +158,19 @@ def usage_cost(model, u, overrides):
     return tokens, cost
 
 
+def cost_for_tokens(model, tok, cw1h=0, speed=None, overrides=None):
+    """按 [输入, 输出, 缓存读, 缓存写] 算美元。返回 (美元, 有没有价格)。给同步中心用。"""
+    inp, out, cr, cw = (list(tok) + [0, 0, 0, 0])[:4]
+    u = {"input_tokens": inp, "output_tokens": out, "cache_read_input_tokens": cr,
+         "cache_creation_input_tokens": cw,
+         "cache_creation": {"ephemeral_1h_input_tokens": min(cw, cw1h or 0)}}
+    if speed:
+        u["speed"] = speed
+    overrides = load_price_overrides() if overrides is None else overrides
+    _, cost = usage_cost(model, u, overrides)
+    return cost, price_for(model, overrides) is not None
+
+
 # ---------------------------------------------------------------------------
 # 本机对话记录
 # ---------------------------------------------------------------------------
@@ -715,6 +728,7 @@ class UsageHub(QObject):
     quota_changed = Signal()
     local_changed = Signal()
     turn_cost = Signal(str, dict)       # 会话 id, {"tokens", "cost", "seconds"}
+    remote_changed = Signal()           # 同步中心收到别的电脑的数据了
 
     def __init__(self, fetch_quota=True, cli_fallback=True, fetcher=None):
         super().__init__()
