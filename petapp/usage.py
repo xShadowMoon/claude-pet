@@ -5,8 +5,10 @@
 
 1. 额度：问 Anthropic 的用量接口（就是 Claude Code 里 /usage 用的那个），拿到
    5 小时窗口和本周的已用百分比、重置时间、附加额度、额外用量、本周用在哪。
-   登录令牌从 ~/.claude/.credentials.json 里读，只读不写，也不替你续期，
-   只发给 api.anthropic.com。令牌过期了就等 Claude Code 自己续上。
+   登录令牌按 环境变量 → ~/.claude/.credentials.json → Windows 凭据管理器 的
+   顺序找（见 claude_auth.py），只读不写，只发给 api.anthropic.com。
+   令牌过期或失效时，跑一次命令行版 Claude Code 的 /usage 兜底（见 usage_cli.py），
+   顺带让 Claude Code 自己把令牌续上。
 2. 用量：扫本机 ~/.claude/projects 下的对话记录，统计每天用了多少 token、
    按 API 标价相当于多少钱。只读本地文件，不联网。
 """
@@ -16,8 +18,6 @@ import glob
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -27,14 +27,17 @@ from collections import deque
 
 from PySide6.QtCore import QObject, Signal
 
-from . import __version__
+from . import __version__, claude_auth, usage_cli
 from .common import (claude_home, data_path, day_key, fmt_clock, fmt_money,
                      fmt_span, fmt_tokens, load_json, parse_iso, save_json)
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 QUOTA_INTERVAL_S = 300      # 平时五分钟问一次
 QUOTA_MIN_GAP_S = 45        # 再急也不比这更勤，免得被限流
-QUOTA_FRESH_S = 30 * 60     # 额度数据超过这么久没更新，就不再当成现在的数字显示
+STALE_SHOW_S = 30 * 60      # 超过半小时的旧额度不当成现在的数字显示
+RATE_BACKOFF_MAX_S = 1800
+CLI_MIN_GAP_S = 10 * 60     # 命令行兜底最多十分钟跑一次
+QUOTA_FRESH_S = STALE_SHOW_S
 SCAN_INTERVAL_S = 30        # 本地记录半分钟扫一次，只读新增的部分
 TURN_DELAY_S = 1.5          # 一轮结束后等一下再算账，对话记录是异步写的
 KEEP_DAYS = 62
@@ -114,6 +117,21 @@ def load_price_overrides():
     return out
 
 
+def save_price_override(model, price, path=None):
+    """把一个模型的价格（每百万 token：输入、输出、缓存读，美元）写进 data/prices.json。price=None 删掉。"""
+    path = path or data_path("prices.json")
+    raw = load_json(path, {}) or {}
+    if not isinstance(raw, dict):
+        raw = {}
+    key = normalize_model(model)
+    if price is None:
+        raw.pop(key, None)
+    else:
+        raw[key] = [float(x) for x in list(price)[:3]]
+    save_json(path, raw)
+    return raw
+
+
 def price_for(model, overrides):
     key = normalize_model(model)
     if key in overrides:
@@ -155,6 +173,19 @@ def usage_cost(model, u, overrides):
     return tokens, cost
 
 
+def cost_for_tokens(model, tok, cw1h=0, speed=None, overrides=None):
+    """按 [输入, 输出, 缓存读, 缓存写] 算美元。返回 (美元, 有没有价格)。给同步中心用。"""
+    inp, out, cr, cw = (list(tok) + [0, 0, 0, 0])[:4]
+    u = {"input_tokens": inp, "output_tokens": out, "cache_read_input_tokens": cr,
+         "cache_creation_input_tokens": cw,
+         "cache_creation": {"ephemeral_1h_input_tokens": min(cw, cw1h or 0)}}
+    if speed:
+        u["speed"] = speed
+    overrides = load_price_overrides() if overrides is None else overrides
+    _, cost = usage_cost(model, u, overrides)
+    return cost, price_for(model, overrides) is not None
+
+
 # ---------------------------------------------------------------------------
 # 本机对话记录
 # ---------------------------------------------------------------------------
@@ -194,6 +225,88 @@ def save_extra_roots(roots):
             fh.write(f"{name}={path}\n")
 
 
+def context_window(model):
+    """模型的上下文窗口有多大：带 [1m] 的和 5 代模型是一百万，其它二十万。"""
+    m = str(model or "").lower()
+    if "[1m]" in m or any(k in m for k in ("opus-5", "sonnet-5", "fable-5", "mythos")):
+        return 1_000_000
+    return 200_000
+
+
+def cache_ttl(u):
+    """这条回复写的提示词缓存能热多久（秒）：写了 1 小时缓存就是 3600，否则 300。"""
+    cc = (u or {}).get("cache_creation") or {}
+    if int(cc.get("ephemeral_5m_input_tokens") or 0) > 0:
+        return 300
+    if int(cc.get("ephemeral_1h_input_tokens") or 0) > 0:
+        return 3600
+    return 300
+
+
+def desktop_app_roots(environ=None):
+    """桌面版 Claude 的数据文件夹（Windows 是 %APPDATA%\\Claude）。"""
+    environ = os.environ if environ is None else environ
+    home = os.path.expanduser("~")
+    roots = []
+    if environ.get("APPDATA"):
+        roots.append(os.path.join(environ["APPDATA"], "Claude"))
+    roots += [os.path.join(home, "AppData", "Roaming", "Claude"),
+              os.path.join(home, "Library", "Application Support", "Claude"),
+              os.path.join(home, ".config", "Claude")]
+    if environ.get("LOCALAPPDATA"):
+        roots += glob.glob(os.path.join(environ["LOCALAPPDATA"], "Claude-Data", "claude_*"))
+    out = []
+    for r in roots:
+        key = os.path.normcase(os.path.abspath(r))
+        if os.path.isdir(r) and key not in {os.path.normcase(os.path.abspath(x)) for x in out}:
+            out.append(r)
+    return out
+
+
+def transcript_roots(environ=None):
+    """所有要扫的对话记录文件夹：命令行版的 projects，加上桌面版 Code / Cowork 自己存的。"""
+    roots = [os.path.join(claude_home(), "projects")]
+    for app in desktop_app_roots(environ):
+        for kind in ("claude-code-sessions", "local-agent-mode-sessions"):
+            base = os.path.join(app, kind)
+            if not os.path.isdir(base):
+                continue
+            for sub in ("projects", "transcripts"):
+                roots += glob.glob(os.path.join(base, "**", ".claude", sub), recursive=True)
+    return roots
+
+
+def desktop_titles(environ=None, cache=None):
+    """桌面版侧边栏里的会话标题：claude-code-sessions/<账号>/<组织>/local_<id>.json 里的 {cliSessionId, title}。"""
+    cache = {} if cache is None else cache
+    out = {}
+    for app in desktop_app_roots(environ):
+        for path in glob.glob(os.path.join(app, "claude-code-sessions", "**", "local_*.json"), recursive=True):
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            sig = (st.st_size, st.st_mtime)
+            hit = cache.get(path)
+            if hit is None or hit[0] != sig:
+                data = load_json(path, {}) or {}
+                sid = data.get("cliSessionId") if isinstance(data, dict) else None
+                title = data.get("title") if isinstance(data, dict) else None
+                hit = cache[path] = (sig, sid, str(title).strip()[:80] if title else "")
+            if hit[1] and hit[2]:
+                out[hit[1]] = hit[2]
+    return out
+
+
+def cleanup_period_days():
+    """Claude Code 多少天后删除对话记录（只读 ~/.claude/settings.json，不改它）。默认 30。"""
+    data = load_json(os.path.join(claude_home(), "settings.json"), {}) or {}
+    try:
+        return int(data.get("cleanupPeriodDays", 30))
+    except (TypeError, ValueError):
+        return 30
+
+
 class TranscriptScanner:
     """增量扫描 ~/.claude/projects 下的对话记录。
 
@@ -205,16 +318,23 @@ class TranscriptScanner:
     def __init__(self):
         self.root = os.path.join(claude_home(), "projects")
         self.extra_roots = load_extra_roots()
+        self.roots = None          # None = 按 transcript_roots() 现找；测试里可以直接指定
         self.cache_path = data_path("usage_cache.json")
         self.overrides = load_price_overrides()
         self.files = {}       # 路径 -> {"pos": 读到哪, "last": 最后一条回复}
         self.days = {}        # 日期 -> 当天汇总
         self.seen = {}        # message.id -> 日期
-        self.titles = {}      # 会话 -> 标题
+        self.titles = {}      # 会话 -> 标题（自己起的 custom-title）
+        self.ai_titles = {}   # 会话 -> 自动起的标题（ai-title）
+        self.model_ids = {}   # 原始模型名 -> 显示名，价格表用
+        self.side_titles = {} # 会话 -> 桌面版侧边栏标题，最后的兜底
+        self._side_cache = {}
         self.places = {}      # 会话 -> 工作目录名，没标题时拿来当名字
         self.sess = {}        # 会话 -> [tokens, 美元]，用来算每一轮花了多少
         self.recent = []      # [时间, tokens, 美元]，只留最近 8 天，算额度窗口用
         self.marks = {}
+        self.ctx = {}         # 会话 -> 最近一条回复的上下文占用 {tok, win, ts, ttl}，不存盘
+        self.out_tok = {}     # 会话 -> 累计输出 token，算 tok/s 用，不存盘
         self.window_starts = {}
         self.ready = False
         self._load()
@@ -229,13 +349,19 @@ class TranscriptScanner:
         self.days = data.get("days") or {}
         self.seen = data.get("seen") or {}
         self.titles = data.get("titles") or {}
+        self.ai_titles = data.get("ai_titles") or {}
+        self.model_ids = data.get("model_ids") or {}
         self.places = data.get("places") or {}
         self.sess = data.get("sess") or {}
         self.recent = data.get("recent") or []
 
     def save(self):
+        # 每日汇总永久保留（Claude Code 默认 30 天后删记录，删了统计也不丢）；
+        # 老日子只去掉逐会话的明细，省地方。去重用的 message.id 只留两个月。
         cutoff = day_key(time.time() - KEEP_DAYS * 86400)
-        self.days = {k: v for k, v in self.days.items() if k >= cutoff}
+        for k, v in self.days.items():
+            if k < cutoff and v.get("sess"):
+                v["sess"] = {}
         self.seen = {k: v for k, v in self.seen.items() if v >= cutoff}
         edge = time.time() - 8 * 86400
         self.recent = [r for r in self.recent if r[0] >= edge]
@@ -245,10 +371,13 @@ class TranscriptScanner:
             alive.update(d.get("sess", {}))
         self.sess = {k: v for k, v in self.sess.items() if k in alive or k in self.marks}
         self.titles = {k: v for k, v in self.titles.items() if k in alive}
+        self.ai_titles = {k: v for k, v in self.ai_titles.items() if k in alive}
         self.places = {k: v for k, v in self.places.items() if k in alive}
         save_json(self.cache_path, {
             "v": CACHE_VERSION, "files": self.files, "days": self.days, "seen": self.seen,
-            "titles": self.titles, "places": self.places, "sess": self.sess, "recent": self.recent,
+            "titles": self.titles, "ai_titles": self.ai_titles, "model_ids": self.model_ids,
+            "places": self.places,
+            "sess": self.sess, "recent": self.recent,
         })
 
     # ---------------- 扫描 ----------------
@@ -256,7 +385,13 @@ class TranscriptScanner:
     def scan_all(self):
         changed = False
         old_edge = time.time() - KEEP_DAYS * 86400
-        for dev, root in [(LOCAL_DEVICE, self.root)] + list(self.extra_roots):
+        local = self.roots if self.roots is not None else transcript_roots()
+        if self.roots is None:
+            try:
+                self.side_titles = desktop_titles(cache=self._side_cache)
+            except Exception:
+                pass
+        for dev, root in [(LOCAL_DEVICE, x) for x in local] + list(self.extra_roots):
             try:
                 paths = glob.glob(os.path.join(root, "**", "*.jsonl"), recursive=True)
             except OSError:
@@ -335,15 +470,18 @@ class TranscriptScanner:
             except ValueError:
                 return False
             return self._assistant(o, info)
-        if b'"type":"custom-title"' in line:
+        if b'"type":"custom-title"' in line or b'"type":"ai-title"' in line:
             try:
                 o = json.loads(line)
             except ValueError:
                 return False
             sid = o.get("sessionId")
-            title = o.get("customTitle")
+            if o.get("type") == "custom-title":
+                title, table = o.get("customTitle"), self.titles
+            else:
+                title, table = o.get("aiTitle"), self.ai_titles
             if sid and title:
-                self.titles[sid] = str(title).strip()[:80]
+                table[sid] = str(title).strip()[:80]
         return False
 
     def _assistant(self, o, info):
@@ -360,9 +498,16 @@ class TranscriptScanner:
         sid = o.get("sessionId") or ""
         key = msg.get("id") or o.get("requestId") or ""
         tok, cost = usage_cost(model, usage, self.overrides)
+        if sid and not o.get("isSidechain"):
+            # 上下文占用 = 这条回复读进去的全部提示词（输入 + 缓存读 + 缓存写）；压缩后自然变小
+            self.ctx[sid] = {"tok": tok[0] + tok[2] + tok[3], "win": context_window(model),
+                             "ts": ts, "ttl": cache_ttl(usage)}
+        self._priced = price_for(model, self.overrides) is not None
+        if model and model not in self.model_ids:
+            self.model_ids[model] = pretty_model(model)
         cwd = o.get("cwd")
         if sid and cwd and sid not in self.places:
-            self.places[sid] = os.path.basename(str(cwd).rstrip("\\/")) or str(cwd)
+            self.places[sid] = re.split(r"[\\/]", str(cwd).rstrip("\\/"))[-1] or str(cwd)
 
         last = info.get("last")
         if key and last and last[0] == key:
@@ -390,7 +535,8 @@ class TranscriptScanner:
         d = self.days.get(day)
         if d is None:
             d = self.days[day] = {"cost": 0.0, "in": 0, "out": 0, "cr": 0, "cw": 0, "msgs": 0,
-                                  "models": {}, "sess": {}, "hours": [0.0] * 24, "htok": [0] * 24}
+                                  "models": {}, "sess": {}, "hours": [0.0] * 24, "htok": [0] * 24,
+                                  "projects": {}, "unpriced": 0}
         inp, out, cr, cw = tok
         total = inp + out + cr + cw
         d["cost"] += cost
@@ -405,7 +551,15 @@ class TranscriptScanner:
         m[0] += cost
         m[1] += total
         m[2] += msgs
+        if not getattr(self, "_priced", True):
+            d["unpriced"] = d.get("unpriced", 0) + total
+        proj = self.places.get(sid) if sid else ""
+        if proj:
+            p = d.setdefault("projects", {}).setdefault(proj, [0.0, 0])
+            p[0] += cost
+            p[1] += total
         if sid:
+            self.out_tok[sid] = self.out_tok.get(sid, 0) + out
             s = d["sess"].setdefault(sid, [0.0, 0])
             s[0] += cost
             s[1] += total
@@ -421,7 +575,8 @@ class TranscriptScanner:
     # ---------------- 汇总 ----------------
 
     def title_of(self, sid):
-        return self.titles.get(sid) or self.places.get(sid) or (sid[:8] if sid else "未知会话")
+        return (self.titles.get(sid) or self.ai_titles.get(sid) or self.side_titles.get(sid)
+                or self.places.get(sid) or (sid[:8] if sid else "未知会话"))
 
     def since(self, start):
         tok, cost = 0, 0.0
@@ -434,15 +589,35 @@ class TranscriptScanner:
     def summary(self, ndays):
         today = datetime.date.today()
         keys = [(today - datetime.timedelta(days=i)).isoformat() for i in range(ndays)][::-1]
-        tot = {"cost": 0.0, "in": 0, "out": 0, "cr": 0, "cw": 0, "msgs": 0}
-        models, sess, series, devs = {}, {}, [], {}
+        return self.summary_keys(keys, hourly=(ndays == 1))
+
+    def summary_month(self):
+        today = datetime.date.today()
+        keys = [today.replace(day=i).isoformat() for i in range(1, today.day + 1)]
+        return self.summary_keys(keys)
+
+    def summary_all(self):
+        if not self.days:
+            return self.summary_keys([])
+        first = datetime.date.fromisoformat(min(self.days))
+        today = datetime.date.today()
+        n = (today - first).days + 1
+        keys = [(first + datetime.timedelta(days=i)).isoformat() for i in range(max(1, n))]
+        out = self.summary_keys(keys)
+        out["series"] = out["series"][-90:]          # 图表只画最近 90 天
+        out["since"] = keys[0]
+        return out
+
+    def summary_keys(self, keys, hourly=False):
+        tot = {"cost": 0.0, "in": 0, "out": 0, "cr": 0, "cw": 0, "msgs": 0, "unpriced": 0}
+        models, sess, projects, series, devs = {}, {}, {}, [], {}
         for day in keys:
             d = self.days.get(day)
             if not d:
                 series.append([day, 0.0, 0])
                 continue
             for f in tot:
-                tot[f] += d[f]
+                tot[f] += d.get(f, 0)
             series.append([day, d["cost"], d["in"] + d["out"] + d["cr"] + d["cw"]])
             for name, vals in d["models"].items():
                 m = models.setdefault(name, [0.0, 0, 0])
@@ -453,26 +628,91 @@ class TranscriptScanner:
                 s = sess.setdefault(sid, [0.0, 0])
                 s[0] += vals[0]
                 s[1] += vals[1]
+            for name, vals in (d.get("projects") or {}).items():
+                p = projects.setdefault(name, [0.0, 0])
+                p[0] += vals[0]
+                p[1] += vals[1]
             for name, vals in (d.get("dev") or {}).items():
                 v = devs.setdefault(name, [0.0, 0])
                 v[0] += vals[0]
                 v[1] += vals[1]
         tot["devices"] = sorted(([name, v[0], v[1]] for name, v in devs.items()), key=lambda r: -r[1])
         tot["tokens"] = tot["in"] + tot["out"] + tot["cr"] + tot["cw"]
+        prompt = tot["in"] + tot["cr"] + tot["cw"]
+        tot["cache_hit"] = (tot["cr"] / prompt) if prompt else None
         tot["models"] = sorted(([name, v[0], v[1], v[2]] for name, v in models.items()), key=lambda r: -r[1])
         tot["sessions"] = sorted(([sid, self.title_of(sid), v[0], v[1]] for sid, v in sess.items()),
                                  key=lambda r: -r[2])[:8]
+        tot["projects"] = sorted(([name, v[0], v[1]] for name, v in projects.items()), key=lambda r: -r[2])[:8]
         tot["nsessions"] = len(sess)
         tot["series"] = series
-        if ndays == 1:
+        if hourly and keys:
             d = self.days.get(keys[-1]) or {}
             tot["hours"] = list(d.get("hours") or [0.0] * 24)
             tot["htok"] = list(d.get("htok") or [0] * 24)
         return tot
 
+    def activity(self, today=None):
+        """一年活跃热力图：最近 371 天每天的 token 数，加上连续使用天数。"""
+        today = today or datetime.date.today()
+        days = []
+        for i in range(370, -1, -1):
+            k = (today - datetime.timedelta(days=i)).isoformat()
+            d = self.days.get(k)
+            days.append([k, (d["in"] + d["out"] + d["cr"] + d["cw"]) if d else 0])
+        cur = 0
+        for k, t in reversed(days):
+            if t > 0:
+                cur += 1
+            elif k == today.isoformat():
+                continue                  # 今天还没用不算断
+            else:
+                break
+        best = run = 0
+        for k in sorted(self.days):
+            d = self.days[k]
+            used = d["in"] + d["out"] + d["cr"] + d["cw"] > 0
+            if used and run and prev_day == datetime.date.fromisoformat(k) - datetime.timedelta(days=1):
+                run += 1
+            elif used:
+                run = 1
+            else:
+                run = 0
+            prev_day = datetime.date.fromisoformat(k)
+            best = max(best, run)
+        return {"days": days, "streak": cur, "best": max(best, cur),
+                "active": sum(1 for _, t in days if t > 0)}
+
+    def session_detail(self, sid):
+        """一个会话的明细：每天花了多少、在哪个项目、什么标题。"""
+        days = []
+        for day in sorted(self.days):
+            v = (self.days[day].get("sess") or {}).get(sid)
+            if v:
+                days.append([day, v[0], v[1]])
+        total = self.sess.get(sid) or [sum(d[2] for d in days), sum(d[1] for d in days)]
+        return {"title": self.title_of(sid), "project": self.places.get(sid, ""),
+                "tokens": total[0], "cost": total[1], "days": days[-14:]}
+
+    def price_rows(self):
+        rows = []
+        for raw, pretty in sorted(self.model_ids.items(), key=lambda kv: kv[1]):
+            price = price_for(raw, self.overrides)
+            rows.append([normalize_model(raw), pretty, list(price) if price else None,
+                         normalize_model(raw) in self.overrides])
+        return rows
+
     def build_snapshot(self):
         snap = {"ready": self.ready, "at": time.time(),
-                "r1": self.summary(1), "r7": self.summary(7), "r30": self.summary(30), "win": {}}
+                "r1": self.summary(1), "r7": self.summary(7), "r30": self.summary(30),
+                "rmonth": self.summary_month(), "rall": self.summary_all(),
+                "activity": self.activity(), "win": {}, "prices": self.price_rows()}
+        try:
+            snap["cleanup_days"] = cleanup_period_days()
+        except Exception:
+            snap["cleanup_days"] = 30
+        sids = {r[0] for k in ("r1", "r7", "r30", "rmonth", "rall") for r in snap[k]["sessions"]}
+        snap["detail"] = {sid: self.session_detail(sid) for sid in sids}
         for key, start in list(self.window_starts.items()):
             snap["win"][key] = self.since(start)
         return snap
@@ -494,23 +734,99 @@ LIMIT_KINDS = {"session": "five_hour", "weekly_all": "seven_day"}
 MIX_NAMES = {"Claude Code": "Claude Code", "Chats": "聊天", "Cowork": "Cowork", "Other": "其它"}
 
 
+# 出错的种类，界面按这个说人话
+ERROR_KINDS = {
+    "login": "需要登录",
+    "none": "需要登录",
+    "expired": "登录过期",
+    "net": "网络问题",
+    "rate": "被限流",
+    "server": "接口出错",
+}
+
+
+LOGIN_HINT = "命令行版 Claude Code 没登录，拿不到额度。在终端里运行 claude auth login 登录一次就好"
+
+
+class QuotaHistory:
+    """额度走势：每次拿到新额度记一笔 [时间, 5 小时已用, 本周已用, 本周重置时间]，留 30 天，存 data/quota_history.json。"""
+
+    KEEP_S = 30 * 86400
+    GAP_S = 4 * 60
+
+    def __init__(self, path=None):
+        self.path = path or data_path("quota_history.json")
+        raw = load_json(self.path, []) or []
+        self.points = [list(p) for p in raw if isinstance(p, list) and len(p) >= 4]
+
+    def add(self, t, five, week, week_reset):
+        if self.points and t - self.points[-1][0] < self.GAP_S and self.points[-1][2] == week:
+            self.points[-1] = [t, five, week, week_reset]
+        else:
+            self.points.append([t, five, week, week_reset])
+        self.points = [p for p in self.points if t - p[0] < self.KEEP_S]
+        try:
+            save_json(self.path, self.points)
+        except Exception:
+            pass
+
+    def daily(self, ndays=14, today=None):
+        """最近几天每天的最高值：[[日期, 5 小时最高, 本周最高]]，没数据的天是 None。"""
+        today = today or datetime.date.today()
+        peaks = {}
+        for t, five, week, _r in self.points:
+            k = day_key(t)
+            cur = peaks.setdefault(k, [None, None])
+            if five is not None:
+                cur[0] = five if cur[0] is None else max(cur[0], five)
+            if week is not None:
+                cur[1] = week if cur[1] is None else max(cur[1], week)
+        out = []
+        for i in range(ndays - 1, -1, -1):
+            k = (today - datetime.timedelta(days=i)).isoformat()
+            five, week = peaks.get(k, [None, None])
+            out.append([k, five, week])
+        return out
+
+    def predict_week(self, used, reset, now=None):
+        """照最近一天的速度，本周额度还有多少秒用完。算不出来返回 None。"""
+        now = time.time() if now is None else now
+        pts = [(t, w) for t, _f, w, r in self.points
+               if w is not None and abs((r or 0) - (reset or 0)) < 3600 and now - t < 86400]
+        if len(pts) < 2 or used >= 100:
+            return None
+        (t0, u0), (t1, u1) = pts[0], pts[-1]
+        if t1 - t0 < 3600 or u1 <= u0:
+            return None
+        return (100.0 - used) / ((u1 - u0) / (t1 - t0))
+
+
 class QuotaError(Exception):
-    def __init__(self, kind, text):
+    def __init__(self, kind, text, retry_after=None):
         super().__init__(text)
         self.kind = kind
         self.text = text
+        self.retry_after = retry_after
+
+    @property
+    def short(self):
+        return ERROR_KINDS.get(self.kind, "额度拿不到")
 
 
 def read_credentials():
-    data = load_json(os.path.join(claude_home(), ".credentials.json"))
-    if not isinstance(data, dict):
+    """老接口：返回 {"token", "expires", "plan", "source"}，没有就 None。"""
+    cred = claude_auth.find()
+    if cred is None:
         return None
-    oauth = data.get("claudeAiOauth") or {}
-    token = oauth.get("accessToken")
-    if not token:
-        return None
-    return {"token": token, "expires": (oauth.get("expiresAt") or 0) / 1000.0,
-            "plan": oauth.get("subscriptionType") or ""}
+    return {"token": cred.token, "expires": cred.expires, "plan": cred.plan, "source": cred.source}
+
+
+def next_backoff(prev, retry_after=None):
+    """被限流后下次多久再问：翻倍，最多半小时；接口说了等多久就至少等那么久。"""
+    wait = min(max(QUOTA_INTERVAL_S, prev * 2), RATE_BACKOFF_MAX_S)
+    if retry_after:
+        wait = max(wait, min(float(retry_after), RATE_BACKOFF_MAX_S))
+    return wait
 
 
 def _money(obj):
@@ -568,45 +884,117 @@ def parse_quota(data, plan=""):
             "money": money, "extra": extra_info, "breakdown": mix}
 
 
-def nudge_cli_refresh():
-    """令牌过期时，让命令行版 Claude Code 自己检查一次登录状态（它会顺手续期）。
-    只是运行它自带的 claude auth status，桌宠自己不碰令牌。"""
-    exe = shutil.which("claude")
-    if not exe:
-        return
+def _retry_after(err):
     try:
-        subprocess.run([exe, "auth", "status"], capture_output=True, timeout=25,
-                       creationflags=0x08000000 if sys.platform.startswith("win") else 0)
-    except Exception:
-        pass
+        val = err.headers.get("Retry-After") if err.headers else None
+        return float(val) if val else None
+    except (TypeError, ValueError):
+        return None
 
 
-def fetch_quota():
-    cred = read_credentials()
-    if cred is None:
-        raise QuotaError("none", "命令行版 Claude Code 没登录，拿不到额度。在终端里运行 claude auth login 登录一次就好")
-    if cred["expires"] and cred["expires"] < time.time() + 30:
-        raise QuotaError("expired", "登录令牌过期了，正在等命令行版 Claude Code 把它续上")
+def fetch_quota_api(cred, opener=None):
+    """拿一份令牌问一次额度接口。401/403 抛 kind="unauthorized"，由上一层决定怎么办。"""
+    opener = opener or urllib.request.urlopen
     req = urllib.request.Request(USAGE_URL, headers={
-        "Authorization": "Bearer " + cred["token"],
+        "Authorization": "Bearer " + cred.token,
         "anthropic-beta": "oauth-2025-04-20",
         "Accept": "application/json",
         "User-Agent": f"claude-pet/{__version__}",
     })
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with opener(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as err:
         if err.code in (401, 403):
-            raise QuotaError("expired", "登录令牌失效了，正在等命令行版 Claude Code 把它续上")
+            raise QuotaError("unauthorized", "登录令牌失效了")
         if err.code == 429:
-            raise QuotaError("rate", "问得太勤被限流了，过一会儿再试")
-        raise QuotaError("net", f"额度接口返回了 {err.code}")
+            raise QuotaError("rate", "问得太勤被限流了，过一会儿再试", _retry_after(err))
+        raise QuotaError("server", f"额度接口返回了 {err.code}")
     except (urllib.error.URLError, OSError, ValueError):
         raise QuotaError("net", "连不上 Anthropic，看看网络")
     if not isinstance(data, dict):
-        raise QuotaError("net", "额度接口返回的东西看不懂")
-    return parse_quota(data, cred["plan"])
+        raise QuotaError("server", "额度接口返回的东西看不懂")
+    snap = parse_quota(data, cred.plan)
+    snap["cred_source"] = cred.source
+    return snap
+
+
+class QuotaFetcher:
+    """决定这一次从哪儿拿额度：先用令牌问接口，不行再用命令行兜底。
+
+    - 令牌没过期：直接问接口。
+    - 接口说 401：重新读一遍凭据（Claude Code 可能刚续过），换了新令牌就再问一次。
+    - 没登录 / 过期 / 401 换不来新令牌 / 快过期：如果允许兜底，跑一次命令行版 /usage；
+      Claude Code 启动时会自己续期，所以下一轮通常就能用新令牌了。
+    - 网络问题、限流：不跑命令行（它也会撞上同样的问题），按原样报错。
+    """
+
+    def __init__(self, finder=None, api=None, cli=None, clock=None):
+        self.finder = finder or claude_auth.find
+        self.api = api or fetch_quota_api
+        self.cli = cli or usage_cli.fetch
+        self.clock = clock or time.time
+        self.cli_allowed = True
+        self.last_cli_at = 0.0
+        self.last_source = ""         # 上一次成功用的是哪个凭据来源 / 命令行
+
+    def _try_cli(self, reason_err):
+        now = self.clock()
+        if not self.cli_allowed:
+            raise reason_err
+        if now - self.last_cli_at < CLI_MIN_GAP_S:
+            raise reason_err
+        self.last_cli_at = now
+        try:
+            snap = self.cli()
+        except usage_cli.CliError as err:
+            raise QuotaError(reason_err.kind, f"{reason_err.text}；命令行兜底也没拿到（{err}）")
+        snap["cred_source"] = "cli"
+        return snap
+
+    def fetch(self):
+        now = self.clock()
+        cred = self.finder()
+        if cred is None:
+            return self._done(self._try_cli(QuotaError(
+                "login", LOGIN_HINT)))
+        if cred.expired(now):
+            return self._done(self._try_cli(QuotaError(
+                "expired", "登录过期了，用一下 Claude Code 它会自己续上")))
+        if cred.expires_soon(now) and cred.source != "env" and self.cli_allowed \
+                and now - self.last_cli_at >= CLI_MIN_GAP_S:
+            # 快过期了：借命令行让 Claude Code 自己续期，顺便拿额度；失败就照常问接口
+            try:
+                return self._done(self._try_cli(QuotaError("expired", "登录快过期了")))
+            except QuotaError:
+                pass
+        try:
+            return self._done(self.api(cred))
+        except QuotaError as err:
+            if err.kind != "unauthorized":
+                raise
+        # 401：被动刷新一次——重新读凭据，令牌换了就再试
+        fresh = self.finder()
+        if fresh is not None and not fresh.expired(now) and fresh.fingerprint() != cred.fingerprint():
+            try:
+                return self._done(self.api(fresh))
+            except QuotaError as err:
+                if err.kind != "unauthorized":
+                    raise
+        return self._done(self._try_cli(QuotaError(
+            "expired", "登录令牌失效了，用一下 Claude Code 它会自己续上")))
+
+    def _done(self, snap):
+        self.last_source = snap.get("cred_source") or ""
+        return snap
+
+
+def fetch_quota():
+    """老接口：问一次额度，失败抛 QuotaError。没登录时直接说怎么登录，不跑命令行。"""
+    fetcher = QuotaFetcher()
+    if fetcher.finder() is None:
+        raise QuotaError("none", LOGIN_HINT)
+    return fetcher.fetch()
 
 
 # ---------------------------------------------------------------------------
@@ -617,14 +1005,19 @@ class UsageHub(QObject):
     quota_changed = Signal()
     local_changed = Signal()
     turn_cost = Signal(str, dict)       # 会话 id, {"tokens", "cost", "seconds"}
+    remote_changed = Signal()           # 同步中心收到别的电脑的数据了
 
-    def __init__(self, fetch_quota=True):
+    def __init__(self, fetch_quota=True, cli_fallback=True, fetcher=None):
         super().__init__()
         self.scanner = TranscriptScanner()
         self.fetch_enabled = bool(fetch_quota)
+        self.fetcher = fetcher or QuotaFetcher()
+        self.fetcher.cli_allowed = bool(cli_fallback)
         self.quota = None
         self.quota_error = ""
+        self.error_kind = ""                 # login / expired / net / rate / server，界面按这个区分
         self.history = deque(maxlen=240)     # (时间, 5 小时已用, 重置时间)，用来估速度
+        self.long_history = QuotaHistory()   # 30 天的额度走势
         self.local = {}
         self._stop = False
         self._recompute = True
@@ -635,7 +1028,6 @@ class UsageHub(QObject):
         self._tasks = []
         self._tlock = threading.Lock()
         self._threads = []
-        self._nudged_at = 0.0
         calib = load_json(data_path("calib.json"))
         self.calib = calib if isinstance(calib, dict) else {}
         cached = load_json(data_path("quota.json"))
@@ -672,6 +1064,39 @@ class UsageHub(QObject):
         self.fetch_enabled = bool(on)
         if on:
             self.refresh_quota(force=True)
+
+    def set_price(self, model, price):
+        """改一个模型的价格。只影响以后读到的回复，已经算过的不重算（旧记录可能已被删）。"""
+        save_price_override(model, price)
+        self.scanner.overrides = load_price_overrides()
+        self._recompute = True
+        self._swake.set()
+
+    def set_cli_fallback(self, on):
+        self.fetcher.cli_allowed = bool(on)
+        if on and self.error_kind in ("login", "expired"):
+            self.fetcher.last_cli_at = 0.0
+            self.refresh_quota(force=True)
+
+    def source_text(self):
+        """额度是从哪儿来的，说给人听。"""
+        q = self.quota or {}
+        src = q.get("source")
+        if src == "statusline":
+            return "命令行状态栏"
+        if src == "cli" or q.get("cred_source") == "cli":
+            return "命令行 /usage 兜底"
+        cred = q.get("cred_source")
+        if cred:
+            return "Anthropic（令牌来自" + claude_auth.SOURCE_LABELS.get(cred, cred) + "）"
+        return "Anthropic"
+
+    def signin_note(self, now=None):
+        """命令行 /usage 说登录快到期了，就给一句"快要重新登录"的提醒。"""
+        return usage_cli.signin_note((self.quota or {}).get("signin_warning"), now)
+
+    def error_short(self):
+        return ERROR_KINDS.get(self.error_kind, "额度拿不到") if self.quota_error else ""
 
     def mark_turn(self, sid, path):
         with self._tlock:
@@ -729,6 +1154,10 @@ class UsageHub(QObject):
     def hud_note(self):
         if self.quota_fresh():
             return ""
+        if self.error_kind in ("login", "none"):
+            return "需要登录"
+        if self.error_kind == "expired":
+            return "登录过期"
         if "没登录" in self.quota_error:
             return "需要登录"
         if "令牌" in self.quota_error:
@@ -740,14 +1169,22 @@ class UsageHub(QObject):
         self.scanner.extra_roots = list(roots)
         self._swake.set()
 
-    def window(self, key):
-        if not self.quota_fresh():
-            return None                # 太久没更新的数字不拿出来冒充现在的
+    def window(self, key, now=None):
+        """一个额度窗口现在该怎么显示。
+
+        - 数据超过半小时：返回 None，旧数字不拿出来冒充现在的（界面用 stale_note 解释）。
+        - 过了重置时间：已用归零，after_reset=True（界面显示"已重置，等刷新"）。
+        """
+        now = time.time() if now is None else now
+        age = self.quota_age(now)
+        if age >= STALE_SHOW_S:
+            return None
         for w in (self.quota or {}).get("windows", []):
             if w.get("key") == key:
                 out = dict(w)
+                out["age"] = age
                 reset = out.get("resets_at")
-                if reset and reset < time.time():
+                if reset and reset < now:
                     out["used"] = 0.0             # 过了重置时间，旧数字就不算了
                     out["after_reset"] = True
                     out["resets_at"] = None
@@ -762,10 +1199,18 @@ class UsageHub(QObject):
                 out.append(x)
         return out
 
-    def quota_age(self):
+    def quota_age(self, now=None):
         if not self.quota:
             return float("inf")
-        return time.time() - (self.quota.get("fetched_at") or 0)
+        now = time.time() if now is None else now
+        return max(0.0, now - (self.quota.get("fetched_at") or 0))
+
+    def age_text(self, now=None):
+        """"X 分钟前的数据"；刚拿到的返回空字符串。"""
+        age = self.quota_age(now)
+        if age == float("inf") or age < 90:
+            return ""
+        return fmt_span(age) + "前的数据"
 
     def local_window(self, key):
         return ((self.local or {}).get("win") or {}).get(key)
@@ -773,6 +1218,10 @@ class UsageHub(QObject):
     def predict(self, key="five_hour"):
         """照最近一个多小时的速度，还有多少秒用完。算不出来返回 None。"""
         w = self.window(key)
+        if key == "seven_day":
+            if not w or w.get("after_reset"):
+                return None
+            return self.long_history.predict_week(w["used"], w.get("resets_at"))
         if key != "five_hour" or not w or w.get("after_reset") or w["used"] >= 100:
             return None
         now = time.time()
@@ -856,13 +1305,21 @@ class UsageHub(QObject):
         f = self.window("five_hour")
         if eta and f and f.get("resets_at") and eta < f["resets_at"] - now:
             lines.append(f"照现在的速度，大约 {fmt_span(eta)} 后用完")
+        weta = self.predict("seven_day")
+        wk = self.window("seven_day")
+        if weta and wk and wk.get("resets_at") and weta < wk["resets_at"] - now:
+            lines.append(f"照这一天的速度，本周额度大约 {fmt_span(weta)} 后用完")
         today = (self.local or {}).get("r1") or {}
         if today.get("tokens"):
             lines.append(f"今天 {fmt_tokens(today['tokens'])} tokens，按 API 价约 {fmt_money(today.get('cost', 0))}")
         if self.stale_note():
             lines.append(self.stale_note())
-        elif self.quota_error:
-            lines.append(self.quota_error)
+        elif self.quota and self.age_text():
+            lines.append(f"（{self.age_text()}，来自{self.source_text()}）")
+        if self.quota_error and not self.stale_note():
+            lines.append(f"{self.error_short()}：{self.quota_error}")
+        if self.signin_note():
+            lines.append("快要重新登录了：" + self.signin_note())
         lines.append("点一下打开用量面板")
         return "\n".join(lines)
 
@@ -899,14 +1356,55 @@ class UsageHub(QObject):
         self._recompute = True
         self._swake.set()
 
-    def _next_due(self, snap):
-        now = time.time()
-        due = now + QUOTA_INTERVAL_S
-        for w in snap.get("windows", []):
+    def _next_due(self, snap, base=None, now=None):
+        """下次什么时候问：默认 base 秒后；如果中间有窗口到点重置，重置后 20 秒就再问一次。"""
+        now = time.time() if now is None else now
+        due = now + (QUOTA_INTERVAL_S if base is None else base)
+        for w in (snap or {}).get("windows", []):
             reset = w.get("resets_at")
             if reset and now < reset + 20 < due:
-                due = reset + 20                  # 到点重置了马上再问一次
+                due = reset + 20
         return due
+
+    def _quota_once(self, backoff):
+        """问一次，更新状态，返回 (下次问的时间, 新的限流退避秒数)。方便单独测。"""
+        now = time.time()
+        self._last_fetch = now
+        try:
+            snap = self.fetcher.fetch()
+        except QuotaError as err:
+            self.quota_error = err.text
+            self.error_kind = err.kind if err.kind in ERROR_KINDS else "expired"
+            if err.kind == "rate":
+                backoff = next_backoff(backoff, err.retry_after)
+                return now + backoff, backoff
+            wait = 90 if err.kind == "net" else 120
+            return self._next_due(self.quota, wait, now), backoff
+        except Exception as err:
+            self.quota_error = f"额度数据出错了：{err.__class__.__name__}"
+            self.error_kind = "server"
+            return self._next_due(self.quota, 120, now), backoff
+        self.quota_error = ""
+        self.error_kind = ""
+        five = next((w for w in snap["windows"] if w["key"] == "five_hour"), None)
+        if five:
+            self.history.append((snap["fetched_at"], five["used"], five.get("resets_at") or 0))
+        snap["history"] = [list(h) for h in list(self.history)[-60:]]
+        week = next((w for w in snap["windows"] if w["key"] == "seven_day"), None)
+        if five or week:
+            self.long_history.add(snap["fetched_at"], five["used"] if five else None,
+                                  week["used"] if week else None, (week or {}).get("resets_at") or 0)
+        old = self.quota or {}
+        if snap.get("source") != "cli" and old.get("signin_warning"):
+            snap["signin_warning"] = old["signin_warning"]   # 接口不报这个，沿用命令行上次说的
+        if not snap.get("money") and old.get("money") and snap.get("source") == "cli":
+            # 命令行兜底拿不到附加额度这些，沿用上次的
+            for k in ("money", "extra", "breakdown", "plan"):
+                snap[k] = old.get(k) or snap.get(k)
+        self.quota = snap
+        save_json(data_path("quota.json"), snap)
+        self._set_window_starts(snap)
+        return self._next_due(snap), QUOTA_INTERVAL_S
 
     def _quota_loop(self):
         backoff = QUOTA_INTERVAL_S
@@ -919,34 +1417,7 @@ class UsageHub(QObject):
             if not self.fetch_enabled:
                 self._qdue = time.time() + 30
                 continue
-            self._last_fetch = time.time()
-            try:
-                snap = fetch_quota()
-            except QuotaError as err:
-                self.quota_error = err.text
-                if err.kind == "rate":
-                    backoff = min(backoff * 2, 1800)
-                    self._qdue = time.time() + backoff
-                elif err.kind == "expired" and time.time() - self._nudged_at > 600:
-                    self._nudged_at = time.time()
-                    nudge_cli_refresh()
-                    self._qdue = time.time() + 5
-                else:
-                    self._qdue = time.time() + (90 if err.kind == "net" else 120)
-            except Exception as err:
-                self.quota_error = f"额度数据出错了：{err}"
-                self._qdue = time.time() + 120
-            else:
-                backoff = QUOTA_INTERVAL_S
-                self.quota_error = ""
-                five = next((w for w in snap["windows"] if w["key"] == "five_hour"), None)
-                if five:
-                    self.history.append((snap["fetched_at"], five["used"], five.get("resets_at") or 0))
-                snap["history"] = [list(h) for h in list(self.history)[-60:]]
-                self.quota = snap
-                save_json(data_path("quota.json"), snap)
-                self._set_window_starts(snap)
-                self._qdue = self._next_due(snap)
+            self._qdue, backoff = self._quota_once(backoff)
             self.quota_changed.emit()
 
     # ---------------- 后台：本机记录 ----------------
@@ -965,15 +1436,17 @@ class UsageHub(QObject):
                 self.scanner.scan_session(path)
             except Exception:
                 pass
-            cur = list(self.scanner.sess.get(sid) or [0, 0.0])
+            cur = list(self.scanner.sess.get(sid) or [0, 0.0]) + [self.scanner.out_tok.get(sid, 0)]
             if kind == "mark":
                 self.scanner.marks[sid] = cur
                 continue
             base = self.scanner.marks.get(sid)
             self.scanner.marks[sid] = cur
             if base is not None:
+                out = cur[2] - base[2] if len(base) > 2 else 0
                 self.turn_cost.emit(sid, {"tokens": cur[0] - base[0], "cost": cur[1] - base[1],
-                                          "seconds": seconds})
+                                          "seconds": seconds, "out": out,
+                                          "ctx": dict(self.scanner.ctx.get(sid) or {})})
         return bool(due)
 
     def _scan_loop(self):

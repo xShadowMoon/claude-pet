@@ -270,3 +270,48 @@ def single_instance(name="Local\\ClaudePet.SingleInstance"):
     except Exception:
         pass
     return True
+
+
+def foreground_fullscreen():
+    """前台窗口是不是全屏的（游戏、全屏视频、演示）。是就返回它占的矩形 (左, 上, 右, 下)，不是返回 None。
+
+    桌面、任务栏、桌宠自己的窗口不算。只读，不碰别的窗口。
+    """
+    if not IS_WIN:
+        return None
+    try:
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        user32.MonitorFromWindow.restype = ctypes.c_void_p
+        user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        cls = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, cls, 64)
+        if cls.value in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+            return None
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if int(pid.value) == kernel32.GetCurrentProcessId():
+            return None
+        rect = wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return None
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                        ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+        mon = user32.MonitorFromWindow(hwnd, 2)          # MONITOR_DEFAULTTONEAREST
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        if not user32.GetMonitorInfoW(mon, ctypes.byref(info)):
+            return None
+        m = info.rcMonitor
+        if rect.left <= m.left and rect.top <= m.top and rect.right >= m.right and rect.bottom >= m.bottom:
+            return (m.left, m.top, m.right, m.bottom)
+    except Exception:
+        return None
+    return None
