@@ -36,7 +36,7 @@ from .ambient import Ambient
 from .animator import Animator
 from .approval import ApprovalCard
 from .bubble import Bubble
-from .common import APP_DIR, ASSET_DIR, data_path, fmt_clock, fmt_money, fmt_span, fmt_tokens
+from .common import APP_DIR, ASSET_DIR, data_path, fmt_clock, fmt_money, fmt_span, fmt_tokens, set_proxy
 from .codex import CodexMonitor
 from .hud import QuotaHud
 from .server import BRIDGE, PENDING, STATUS, EventServer
@@ -83,7 +83,9 @@ TRAY_RGB = {"waiting": STATE_RGB["waiting"], "error": STATE_RGB["error"],
             "working": STATE_RGB["working"], "done": STATE_RGB["done"]}
 PANEL_TABS = {"额度": 0, "quota": 0, "统计": 1, "用量": 1, "stats": 1, "会话": 2, "sessions": 2,
               "电脑": 3, "system": 3, "codex": 4, "Codex": 4,
-              "codex-sessions":5,"codex-stats":6}
+              "codex-sessions": 5, "codex-stats": 6,
+              "设备": 7, "devices": 7,
+              "其它": 8, "providers": 8, "gemini": 8, "Gemini": 8, "antigravity": 8}
 
 STAT_LABELS = [
     ("sessions", "开过的会话"),
@@ -161,6 +163,8 @@ class Pet(QWidget):
         self.sound_on = st.value("sound", False, type=bool)
         self.idle_cleanup_min = int(st.value("idle_cleanup", 30))
         self.codex_on = st.value("codex", True, type=bool)
+        set_proxy(st.value("proxy_url", ""))
+        self._paint_sig = None
 
         # ---- 动画 ----
         self.anim = Animator(ASSET_DIR)
@@ -776,19 +780,55 @@ class Pet(QWidget):
     # ---------------- 额度来源插件 ----------------
 
     def rebuild_providers(self):
-        """按设置重新建一遍提供方（加了 / 删了 DeepSeek、自定义接口之后调用）。"""
+        """按设置重新建一遍提供方（加了 / 删了 Antigravity、DeepSeek、自定义接口之后调用）。"""
         for p in self.providers.values():
-            if p.kind not in ("claude", "codex"):
+            try:
                 p.stop()
+            except Exception:
+                pass
+            for sig, slot in ((p.alert, self._provider_alert), (p.changed, self._sync_extra_hud)):
+                try:
+                    sig.disconnect(slot)
+                except (RuntimeError, TypeError):
+                    pass
+            try:
+                p.deleteLater()
+            except Exception:
+                pass
         ctx = quota_providers.Context(hub=self.usage, codex=self.codex, settings=self.settings,
                                       secrets=self.secrets)
         self.providers = quota_providers.build(ctx)
         for p in self.providers.values():
             p.alert.connect(self._provider_alert)
+            if p.kind not in ("claude", "codex"):
+                p.changed.connect(self._sync_extra_hud)
             p.start()
         if getattr(self, "strip", None) is not None:
-            self.strip.refresh()
+            self.strip.bind_providers()
+            self.strip.refresh(force=True)
             self.strip.apply_visibility()
+        self._sync_extra_hud()
+        if getattr(self, "panel", None) is not None and hasattr(self.panel, "bind_providers"):
+            self.panel.bind_providers()
+
+    def _sync_extra_hud(self):
+        """把非 Claude/Codex 提供方的状态同步到头顶血条和托盘提示。"""
+        now = time.time()
+        extra = [p.state(now) for p in self.providers.values() if p.kind not in ("claude", "codex")]
+        self.hud.set_extra_providers(extra)
+        self._update_tray(force_tip=True)
+
+    def set_proxy_url(self, url):
+        normalized = set_proxy(url)
+        self.settings.setValue("proxy_url", normalized)
+        return normalized
+
+    def set_alert_prefs(self, low_pct, refill_alerts):
+        self.settings.setValue("quota_alert_low_pct", float(low_pct))
+        self.settings.setValue("quota_refill_alerts", bool(refill_alerts))
+        for p in self.providers.values():
+            if hasattr(p, "apply_alert_settings"):
+                p.apply_alert_settings(self.settings)
 
     def provider_configs(self):
         return quota_providers.provider_configs(self.settings)
@@ -799,7 +839,10 @@ class Pet(QWidget):
 
     def _provider_alert(self, text):
         if self.quota_alerts_on and not self.dnd:
-            self.say(text, 6000)
+            if "回满" in text or "刷新" in text:
+                self.play_once("cheer", text, hold_ms=5500)
+            else:
+                self.say(text, 6000)
 
     def open_provider_page(self, page, pid=""):
         self.open_panel(force_show=True)
@@ -1087,7 +1130,12 @@ class Pet(QWidget):
         self._settle_visuals(dt)
         self._update_visual()
         self._sync_geometry()
-        self.update()
+        pix_key = self._pix.cacheKey() if not self._pix.isNull() else 0
+        paint_sig = (pix_key, self.anchor_in_window(), round(self.lean, 3), round(self.squash, 3),
+                     self.facing, self._flip)
+        if paint_sig != self._paint_sig:
+            self._paint_sig = paint_sig
+            self.update()
         self._place_hud(now)
         if self.bubble.isVisible():
             self._place_bubble()
@@ -2043,6 +2091,12 @@ class Pet(QWidget):
         lines = [f"Claude + Codex · {STATES[self.state]['label']}", "Claude：" + self.usage.brief()]
         if self.codex_on:
             lines.append("Codex：" + self.codex.brief())
+        for p in getattr(self, "providers", {}).values():
+            if p.kind in ("claude", "codex"):
+                continue
+            st = p.state()
+            if st["windows"]:
+                lines.append(f"{st['name']}：{quota_providers.win_value_text(st['windows'][0])}")
         if self.tracker.sessions:
             lines.append(self._sessions_line())
         tip = "\n".join(lines)

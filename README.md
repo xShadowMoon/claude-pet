@@ -159,14 +159,17 @@
 - 拿不到数据的格子是灰的，写着原因：需要登录、登录过期、密钥不对、还没填密钥……不会拿旧数字冒充。
 - 和头顶血条是同一份数据，两个可以分开开关：右键菜单 → 显示 →“屏幕顶部额度条”/“鼠标悬停时显示额度血条”。
 
-### 其它额度来源：DeepSeek、自定义接口
+### 其它额度来源：Gemini (Antigravity)、DeepSeek、自定义接口
 
 用量面板右上角点 **其它**：
 
+- **Gemini (Antigravity)**：勾上“显示 Antigravity 额度”。开着 Antigravity CLI（`agy`）或桌面端时，桌宠通过本机回环 RPC 自动读取分组额度（Gemini / Claude·GPT / 5 小时 / 本周），零配置、不耗 token；可选点“连接 Google 账号（后台直连）”走 PKCE 授权，令牌存在 Windows 凭据管理器，关掉 CLI 后也能持续更新。
+- **网络代理与通用提醒**：可配独立代理地址（只用于 Claude / Google / 外部额度接口，不影响本机 RPC 和局域网同步）；可设百分比低额度阈值和“回满 100% / 恢复时提醒”，全平台生效。
 - **DeepSeek**：勾上“显示 DeepSeek 余额”，把 API 密钥粘进去点保存。桌宠十分钟问一次 `GET https://api.deepseek.com/user/balance`，显示人民币 / 美元余额，以及其中赠送和充值各多少。余额低于你设的线（默认 10）时提醒一次。
-- **自定义接口**：填名字、网址、请求头（一行一个 `名字: 值`）和 JSON 路径（比如 `data.balance`、`data.items[0].left`），选这个数是余额、已用百分比还是剩余百分比。
-- **密钥放哪**：存在 Windows 凭据管理器里（目标名 `claude-pet/…`）；凭据管理器用不了才放 `data\secrets.json`（`data\` 不进 git）。界面上只说“已保存”，不显示明文，也不写进日志。自定义接口的网址和请求头也按密钥存。
-- **以后想加别的**（OpenRouter、Kimi、智谱……）：在 `petapp/providers/` 里加一个模块，写一个 `Provider` 子类、用 `@register("名字")` 登记，主程序不用改。格式说明在 `petapp/providers/__init__.py` 开头。
+- **自定义接口**：内置 OpenRouter / NewAPI / 硅基流动 / Kimi 预设模板，支持 `GET` / `POST`、请求体、JSON 路径、重置时间路径、满格值、实时“测试连接”和“编辑”。
+- **密钥放哪**：存在 Windows 凭据管理器里（目标名 `claude-pet/…`）；凭据管理器用不了才放 `data\secrets.json`（`data\` 不进 git）。界面上只说“已保存”，不显示明文，也不写进日志。自定义接口的网址、请求头和请求体也按密钥存。
+- **头顶血条联动**：已开启的 Antigravity / DeepSeek / 自定义来源会自动同步到悬停头顶血条与屏幕顶部额度条。
+- **以后想加别的**：在 `petapp/providers/` 里加一个模块，写一个 `Provider` 子类、用 `@register("名字")` 登记，主程序不用改。格式说明在 `petapp/providers/__init__.py` 开头。
 
 ### 用量面板
 

@@ -51,6 +51,12 @@ class ClaudeProvider(Provider):
     def refresh(self, force=False):
         self.hub.refresh_quota(force=force)
 
+    def stop(self):
+        try:
+            self.hub.quota_changed.disconnect(self.changed.emit)
+        except (RuntimeError, TypeError):
+            pass
+
 
 @register("claude")
 def make(ctx, conf):

@@ -136,6 +136,79 @@ class StripWidgetTests(unittest.TestCase):
         for want in ("显示哪些", "顺序", "显示重置倒计时", "回到顶部正中间", "关掉顶部额度条"):
             self.assertIn(want, names)
 
+    def test_signal_driven_refresh(self):
+        p = provs()
+        w = S.QuotaStrip(lambda: p, FakeSettings(), fullscreen_check=lambda: None)
+        self.addCleanup(w.deleteLater)
+        self.assertEqual(w.cells[0]["value"], "剩 60%")
+        p["claude"].wins[0]["used"] = 75.0
+        p["claude"].changed.emit()
+        self.assertEqual(w.cells[0]["value"], "剩 25%")
+
+    def test_hud_dynamic_extra_providers(self):
+        from petapp.hud import QuotaHud, ROW_H
+        hud = QuotaHud()
+        self.addCleanup(hud.deleteLater)
+        base_h = hud.height()
+        p = provs()
+        hud.set_extra_providers([p["deepseek"].state()])
+        self.assertEqual(hud.height(), base_h + ROW_H)
+        self.assertIn("DeepSeek", hud.toolTip())
+        hud.set_extra_providers([])
+        self.assertEqual(hud.height(), base_h)
+
+    def test_providers_page_ui_smoke(self):
+        from petapp import common
+        from petapp.panel import ProvidersPage
+        from petapp.secret_store import MemoryStore, SecretStore
+
+        class FakePet:
+            def __init__(self):
+                self.settings = FakeSettings()
+                self.secrets = SecretStore(primary=False, fallback=MemoryStore())
+                self.providers = {}
+                self.confs = [{"id": "claude", "kind": "claude"}, {"id": "codex", "kind": "codex"}]
+                self.proxy = ""
+                self.alert_args = None
+
+            def provider_configs(self):
+                return list(self.confs)
+
+            def save_provider_configs(self, conf):
+                self.confs = list(conf)
+
+            def set_proxy_url(self, url):
+                self.proxy = common.normalize_proxy(url)
+                self.settings.setValue("proxy_url", self.proxy)
+                return self.proxy
+
+            def set_alert_prefs(self, low, refill):
+                self.alert_args = (low, refill)
+
+        pet = FakePet()
+        page = ProvidersPage(pet)
+        self.addCleanup(page.deleteLater)
+        page.refresh()
+        # 1. 勾选 Antigravity
+        page.ag_on.setChecked(True)
+        self.assertTrue(any(c["kind"] == "antigravity" for c in pet.confs))
+        # 2. 保存代理
+        page.proxy_edit.setText("127.0.0.1:7890")
+        page._save_proxy()
+        self.assertEqual(pet.proxy, "http://127.0.0.1:7890")
+        # 3. 预设填入 + 新增 + 编辑
+        idx = page.cu_preset.findData("openrouter")
+        page.cu_preset.setCurrentIndex(idx)
+        self.assertEqual(page.cu_name.text(), "OpenRouter")
+        page._add_custom()
+        self.assertTrue(any(c["kind"] == "custom" and c["name"] == "OpenRouter" for c in pet.confs))
+        cid = next(c["id"] for c in pet.confs if c["kind"] == "custom")
+        page._edit_custom(cid)
+        self.assertEqual(page._editing_custom, cid)
+        page.cu_name.setText("OR-Edited")
+        page._add_custom()
+        self.assertTrue(any(c["id"] == cid and c["name"] == "OR-Edited" for c in pet.confs))
+
 
 if __name__ == "__main__":
     unittest.main()
