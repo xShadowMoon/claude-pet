@@ -81,6 +81,15 @@ def parse_iso(text):
 # 去哪找记录
 # ---------------------------------------------------------------------------
 
+def codex_tokens(u):
+    """Codex 的用量字典 -> [输入, 输出, 其中缓存, 其中思考]。"""
+    u = u if isinstance(u, dict) else {}
+    inp = max(0, int(u.get("input_tokens") or 0))
+    out = max(0, int(u.get("output_tokens") or 0))
+    return [inp, out, min(inp, max(0, int(u.get("cached_input_tokens") or 0))),
+            min(out, max(0, int(u.get("reasoning_output_tokens") or 0)))]
+
+
 def claude_roots():
     """命令行版和桌面版 Claude 的对话记录文件夹。"""
     home = os.path.expanduser("~")
@@ -216,16 +225,55 @@ class Scanner:
         if typ == "turn_context":
             info["model"] = p.get("model") or info.get("model") or ""
             return 0
-        if typ != "token_usage_record" or not isinstance(p.get("usage"), dict) or not p.get("response_id"):
-            return 0
-        u = p["usage"]
-        inp = int(u.get("input_tokens") or 0)
-        out = int(u.get("output_tokens") or 0)
-        rec = {"h": id_hash("codex", p["response_id"]), "p": "codex",
+        if typ == "token_usage_record" and isinstance(p.get("usage"), dict):
+            # 新格式：每次请求一条，带 response_id
+            total = codex_tokens(p.get("thread_token_usage")) if isinstance(p.get("thread_token_usage"), dict) else None
+            if total is not None:
+                prev = info.get("prev") or [0, 0, 0, 0]
+                if sum(total[:2]) and sum(total[:2]) <= sum(prev[:2]):
+                    return 0                  # 同一次请求已经按旧格式 token_count 算过了
+                info["prev"] = total
+            else:
+                prev = info.get("prev") or [0, 0, 0, 0]
+                info["prev"] = [a + b for a, b in zip(prev, codex_tokens(p["usage"]))]
+            key = p.get("response_id") or ("line:" + hashlib.sha256(
+                json.dumps(o, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest())
+            return self._codex_rec(key, o, info, codex_tokens(p["usage"]))
+        if typ == "event_msg" and p.get("type") == "token_count":
+            # 旧格式：event_msg / token_count，info.last_token_usage 是这一次请求，
+            # total_token_usage 是累计数，用累计数判断这一次是不是已经算过
+            data = p.get("info") or {}
+            if not isinstance(data, dict):
+                return 0
+            total = data.get("total_token_usage")
+            last = data.get("last_token_usage")
+            prev = info.get("prev") or [0, 0, 0, 0]
+            if isinstance(total, dict):
+                cur = codex_tokens(total)
+                if sum(cur[:2]) < sum(prev[:2]):
+                    prev = [0, 0, 0, 0]       # Codex 重启后累计数会从头算
+                if sum(cur[:2]) <= sum(prev[:2]):
+                    return 0                  # 累计数没变，是重复的快照或者新格式已经算过
+                info["prev"] = cur
+                vals = codex_tokens(last) if isinstance(last, dict) else [max(0, a - b) for a, b in zip(cur, prev)]
+                mark = [o.get("timestamp"), cur]
+            elif isinstance(last, dict):
+                if info.get("prev"):
+                    return 0                  # 没有累计数没法和新格式对账，宁可少算不重复算
+                vals = codex_tokens(last)
+                mark = [o.get("timestamp"), vals]
+            else:
+                return 0
+            if not sum(vals[:2]):
+                return 0
+            key = "legacy:" + hashlib.sha256(json.dumps(mark, separators=(",", ":")).encode("utf-8")).hexdigest()
+            return self._codex_rec(key, o, info, vals)
+        return 0
+
+    def _codex_rec(self, key, o, info, vals):
+        rec = {"h": id_hash("codex", key), "p": "codex",
                "ts": parse_iso(o.get("timestamp")) or time.time(), "m": info.get("model") or "",
-               "proj": info.get("proj") or "", "sid": info.get("sid") or "",
-               "t": [inp, out, min(inp, int(u.get("cached_input_tokens") or 0)),
-                     min(out, int(u.get("reasoning_output_tokens") or 0))]}
+               "proj": info.get("proj") or "", "sid": info.get("sid") or "", "t": vals}
         return self._put(rec)
 
     def batch(self):

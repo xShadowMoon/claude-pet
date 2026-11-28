@@ -1091,6 +1091,10 @@ class UsageHub(QObject):
             return "Anthropic（令牌来自" + claude_auth.SOURCE_LABELS.get(cred, cred) + "）"
         return "Anthropic"
 
+    def signin_note(self, now=None):
+        """命令行 /usage 说登录快到期了，就给一句"快要重新登录"的提醒。"""
+        return usage_cli.signin_note((self.quota or {}).get("signin_warning"), now)
+
     def error_short(self):
         return ERROR_KINDS.get(self.error_kind, "额度拿不到") if self.quota_error else ""
 
@@ -1314,6 +1318,8 @@ class UsageHub(QObject):
             lines.append(f"（{self.age_text()}，来自{self.source_text()}）")
         if self.quota_error and not self.stale_note():
             lines.append(f"{self.error_short()}：{self.quota_error}")
+        if self.signin_note():
+            lines.append("快要重新登录了：" + self.signin_note())
         lines.append("点一下打开用量面板")
         return "\n".join(lines)
 
@@ -1389,6 +1395,8 @@ class UsageHub(QObject):
             self.long_history.add(snap["fetched_at"], five["used"] if five else None,
                                   week["used"] if week else None, (week or {}).get("resets_at") or 0)
         old = self.quota or {}
+        if snap.get("source") != "cli" and old.get("signin_warning"):
+            snap["signin_warning"] = old["signin_warning"]   # 接口不报这个，沿用命令行上次说的
         if not snap.get("money") and old.get("money") and snap.get("source") == "cli":
             # 命令行兜底拿不到附加额度这些，沿用上次的
             for k in ("money", "extra", "breakdown", "plan"):

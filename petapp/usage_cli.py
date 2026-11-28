@@ -165,12 +165,29 @@ def _section(line):
     return None
 
 
+_TZ = re.compile(r"\(\s*([A-Za-z_]+(?:/[A-Za-z0-9_+\-]+)+|UTC|GMT)\s*\)")
+
+
+def _zone(text):
+    """括号里写的时区（比如 America/Los_Angeles）；认不出来或者系统没有时区库就返回 None，按本机时区算。"""
+    m = _TZ.search(str(text or ""))
+    if not m:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(m.group(1))
+    except Exception:
+        return None
+
+
 def parse_reset(text, now=None):
-    """把 "6pm"、"6:30pm"、"Oct 29, 6pm"、"Oct 29" 这类重置时间转成 Unix 秒（按本机时区）。"""
+    """把 "6pm"、"6:30pm"、"Oct 29, 6pm"、"Oct 29" 这类重置时间转成 Unix 秒。
+    后面括号里写了时区（"(America/Los_Angeles)"）就按那个时区，否则按本机时区。"""
     now = time.time() if now is None else now
+    tz = _zone(text)
     t = re.sub(r"\(.*?\)", "", str(text or "")).strip().lower().strip(" .,")
     t = t.replace("at ", "")
-    base = datetime.datetime.fromtimestamp(now)
+    base = datetime.datetime.fromtimestamp(now, tz) if tz else datetime.datetime.fromtimestamp(now)
     m = re.match(r"^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$", t)
     if m:
         hour = int(m.group(1)) % 12 + (12 if m.group(3) == "pm" else 0)
@@ -195,6 +212,48 @@ def parse_reset(text, now=None):
             cand = cand.replace(year=cand.year + 1)
         return cand.timestamp()
     return None
+
+
+_SIGNIN = re.compile(r"^\s*warning\s*:\s*(.*sign[- ]?in.*)$", re.I)
+_BETWEEN = re.compile(r"between\s+(.+?)\s+and\s+(.+?)(?:\s*[.;]\s|\s*[.;]?$|\s*,\s+(?:run|please|use)\b)", re.I)
+
+
+def parse_signin_warning(text, now=None):
+    """/usage 开头那行 "Warning: this sign-in ends between … and …"：登录快到期了，要重新登录。
+    返回 {"text": 原文, "from": 秒或 None, "to": 秒或 None}，没有这行返回 None。"""
+    for line in str(text or "").replace("\r", "\n").split("\n"):
+        line = _ANSI.sub("", line).strip()
+        m = _SIGNIN.match(line)
+        if not m:
+            continue
+        out = {"text": line[:300], "from": None, "to": None}
+        b = _BETWEEN.search(m.group(1))
+        if b:
+            tz_tail = _TZ.search(m.group(1))
+            tail = f" ({tz_tail.group(1)})" if tz_tail else ""
+            out["from"] = parse_reset(b.group(1) + ("" if "(" in b.group(1) else tail), now)
+            out["to"] = parse_reset(b.group(2) + ("" if "(" in b.group(2) else tail), now)
+        return out
+    return None
+
+
+def signin_note(warn, now=None):
+    """给界面的一句中文提醒；过了期限或者没有提醒返回空字符串。"""
+    if not warn:
+        return ""
+    now = time.time() if now is None else now
+    if warn.get("to") and warn["to"] < now - 86400:
+        return ""
+    def fmt(t):
+        d = datetime.datetime.fromtimestamp(t)
+        return f"{d.month}月{d.day}日 {d:%H:%M}"
+    if warn.get("from") and warn.get("to"):
+        when = f"会在 {fmt(warn['from'])} 到 {fmt(warn['to'])} 之间到期"
+    elif warn.get("to"):
+        when = f"最晚 {fmt(warn['to'])} 到期"
+    else:
+        when = "快到期了"
+    return f"命令行版 Claude Code 的登录{when}，到时候在终端里运行 claude auth login 重新登录一次"
 
 
 def parse_usage_text(text, now=None):
@@ -243,4 +302,5 @@ def fetch(exe=None, runner=None, now=None):
         w["label"] = WINDOW_LABELS.get(w["key"], "其它限额")
     wins.sort(key=lambda w: order.index(w["key"]) if w["key"] in order else 99)
     return {"fetched_at": time.time() if now is None else now, "source": "cli", "plan": "",
-            "windows": wins, "money": [], "extra": {}, "breakdown": []}
+            "windows": wins, "money": [], "extra": {}, "breakdown": [],
+            "signin_warning": parse_signin_warning(text, now)}

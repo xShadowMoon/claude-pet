@@ -259,6 +259,48 @@ class CliParseTests(TempData):
         self.assertEqual(wins["seven_day"]["used"], 55)
         self.assertEqual(wins["seven_day_opus"]["used"], 3)
 
+    REAL = ("Warning: this sign-in ends between Dec 2, 9am and Dec 3, 9am (America/Los_Angeles)."
+            " Run /login to stay signed in.\n\n"
+            "Current session: 40% used · resets Nov 27, 11:30pm (America/Los_Angeles)\n"
+            "Current week (all models): 62% used · resets Dec 1, 8pm (America/Los_Angeles)\n\n"
+            "Last 24h · 27 requests\n"
+            "96%  Start fresh…\n")
+
+    def test_real_usage_output(self):
+        now = datetime.datetime(2026, 11, 27, 12, 0, tzinfo=datetime.timezone.utc).timestamp()
+        wins = {w["key"]: w for w in usage_cli.parse_usage_text(self.REAL, now)}
+        self.assertEqual(set(wins), {"five_hour", "seven_day"})
+        self.assertEqual(wins["five_hour"]["used"], 40)
+        self.assertEqual(wins["seven_day"]["used"], 62)
+        utc = datetime.timezone.utc
+        # 按 America/Los_Angeles 算：11 月 27 日 23:30 太平洋时间 = 11 月 28 日 07:30 UTC
+        self.assertEqual(datetime.datetime.fromtimestamp(wins["five_hour"]["resets_at"], utc),
+                         datetime.datetime(2026, 11, 28, 7, 30, tzinfo=utc))
+        self.assertEqual(datetime.datetime.fromtimestamp(wins["seven_day"]["resets_at"], utc),
+                         datetime.datetime(2026, 12, 2, 4, 0, tzinfo=utc))
+
+    def test_real_usage_signin_warning(self):
+        now = datetime.datetime(2026, 11, 27, 12, 0, tzinfo=datetime.timezone.utc).timestamp()
+        warn = usage_cli.parse_signin_warning(self.REAL, now)
+        self.assertIn("sign-in ends between", warn["text"])
+        utc = datetime.timezone.utc
+        self.assertEqual(datetime.datetime.fromtimestamp(warn["from"], utc).day, 2)
+        self.assertEqual(datetime.datetime.fromtimestamp(warn["to"], utc), datetime.datetime(2026, 12, 3, 17, 0, tzinfo=utc))
+        note = usage_cli.signin_note(warn, now)
+        self.assertIn("claude auth login", note)
+        self.assertIn("到期", note)
+        self.assertEqual(usage_cli.signin_note(warn, warn["to"] + 3 * 86400), "")   # 过期很久就不提了
+        self.assertIsNone(usage_cli.parse_signin_warning("Current session: 4% used", now))
+        # 截断的写法（只有 between 没有 and）也认得出是登录提醒
+        warn = usage_cli.parse_signin_warning("Warning: this sign-in ends between …\nCurrent session: 4% used", now)
+        self.assertIsNotNone(warn)
+        self.assertIn("快到期", usage_cli.signin_note(warn, now))
+        # 整条走 fetch：快照里带上提醒，面板/提示里能看到
+        snap = usage_cli.fetch(exe="claude", runner=lambda cmd, **kw: mock.Mock(stdout=self.REAL.encode("utf-8"), stderr=b""),
+                              now=now)
+        self.assertEqual(len(snap["windows"]), 2)
+        self.assertIsNotNone(snap["signin_warning"])
+
     def test_reset_rolls_over(self):
         t = usage_cli.parse_reset("1pm", self.NOW)          # 已经过了 13 点 -> 明天
         self.assertGreater(t, self.NOW)
@@ -357,6 +399,17 @@ class HubTests(TempData):
         self.assertEqual(backoff, 600)
         self.assertEqual(h.error_short(), "被限流")
         self.assertAlmostEqual(due - time.time(), 600, delta=2)
+
+    def test_signin_warning_kept_until_cli_says_otherwise(self):
+        warn = {"text": "Warning: this sign-in ends between …", "from": None, "to": time.time() + 86400}
+        h = self.hub(QuotaFetcher(finder=lambda: Credential("t", time.time() + 3600), api=lambda c: snap()))
+        h.quota = dict(snap("cli"), signin_warning=warn)
+        h._quota_once(300)                                  # 接口拿到的新数据不带提醒，沿用
+        self.assertIn("claude auth login", h.signin_note())
+        self.assertIn("快要重新登录", h.tooltip())
+        h.fetcher = QuotaFetcher(finder=lambda: None, cli=lambda: dict(snap("cli"), signin_warning=None))
+        h._quota_once(300)                                  # 命令行这次没说，就不提了
+        self.assertEqual(h.signin_note(), "")
 
     def test_success_clears_error_and_records_source(self):
         h = self.hub(QuotaFetcher(finder=lambda: None, cli=lambda: snap("cli")))
