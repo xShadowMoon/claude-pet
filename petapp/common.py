@@ -60,6 +60,55 @@ def day_key(ts=None):
 
 
 # ---------------------------------------------------------------------------
+# 代理设置（仅用于外部额度接口，不影响本机回环和局域网同步）
+# ---------------------------------------------------------------------------
+
+_PROXY_URL = ""
+
+
+def normalize_proxy(url):
+    text = str(url or "").strip()
+    if not text:
+        return ""
+    if "://" not in text:
+        text = "http://" + text
+    return text
+
+
+def set_proxy(url):
+    global _PROXY_URL
+    _PROXY_URL = normalize_proxy(url)
+    return _PROXY_URL
+
+
+def get_proxy():
+    return _PROXY_URL
+
+
+def make_url_opener(proxy=None, ssl_context=None):
+    """返回兼容 urlopen(req, timeout=...) 的调用函数；未设代理时沿用系统默认。"""
+    import urllib.request
+    p = normalize_proxy(_PROXY_URL if proxy is None else proxy)
+    handlers = []
+    if p:
+        handlers.append(urllib.request.ProxyHandler({"http": p, "https": p}))
+    if ssl_context is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=ssl_context))
+    if not handlers:
+        return urllib.request.urlopen
+    return urllib.request.build_opener(*handlers).open
+
+
+def make_direct_opener(ssl_context=None):
+    """直连本机 127.0.0.1 用，显式绕过系统代理和自定义代理。"""
+    import urllib.request
+    handlers = [urllib.request.ProxyHandler({})]
+    if ssl_context is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=ssl_context))
+    return urllib.request.build_opener(*handlers).open
+
+
+# ---------------------------------------------------------------------------
 # 格式化
 # ---------------------------------------------------------------------------
 

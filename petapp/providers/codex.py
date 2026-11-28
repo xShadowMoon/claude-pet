@@ -46,6 +46,13 @@ class CodexProvider(Provider):
     def refresh(self, force=False):
         self.monitor.refresh_quota(force=force)
 
+    def stop(self):
+        for sig in (self.monitor.quota_changed, self.monitor.status_changed):
+            try:
+                sig.disconnect(self.changed.emit)
+            except (RuntimeError, TypeError):
+                pass
+
 
 @register("codex")
 def make(ctx, conf):

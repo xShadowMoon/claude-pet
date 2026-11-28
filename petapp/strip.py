@@ -139,6 +139,8 @@ class QuotaStrip(QWidget):
         self._press_pos = None
         self._dragged = False
         self._fs_hidden = False
+        self._bound = []
+        self._render_sig = None
         self._font = QFont()
         self._font.setFamilies(["Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI"])
         self._font.setPixelSize(12)
@@ -150,23 +152,61 @@ class QuotaStrip(QWidget):
         self._collapse_timer.setSingleShot(True)
         self._collapse_timer.timeout.connect(lambda: self.set_expanded(False))
         self._tick = QTimer(self)
-        self._tick.timeout.connect(self.refresh)
-        self._tick.start(1000)
+        self._tick.timeout.connect(self._on_tick)
+        self._tick.start(10000)             # 倒计时只精确到分钟，10 秒核一次即可，省电不空转
         self._fs_timer = QTimer(self)
         self._fs_timer.timeout.connect(self._check_fullscreen)
         self._fs_timer.start(1500)
-        self.refresh()
+        self.bind_providers()
+        self.refresh(force=True)
 
     # ---------------- 数据 ----------------
+
+    def bind_providers(self):
+        """监听提供方的 changed 信号，数据变了立刻刷新，不靠每秒盲刷。"""
+        for p in self._bound:
+            try:
+                p.changed.disconnect(self._on_provider_changed)
+            except (RuntimeError, TypeError):
+                pass
+        self._bound = []
+        for p in self.providers().values():
+            try:
+                p.changed.connect(self._on_provider_changed)
+                self._bound.append(p)
+            except Exception:
+                pass
+
+    def _on_provider_changed(self):
+        if self.prefs.enabled:
+            self.refresh()
+
+    def _on_tick(self):
+        if self.isVisible():
+            self.refresh()
 
     def provider_ids(self):
         return list(self.providers().keys())
 
-    def refresh(self):
+    @staticmethod
+    def _cell_sig(cell):
+        return (
+            cell["id"], cell["name"], cell["icon"], cell["grey"], cell["reason"],
+            cell["value"], round(cell["frac"], 3) if cell["frac"] is not None else None,
+            cell["level"], cell["countdown"], cell["age"],
+            tuple((r["label"], r["value"], r["level"], r["reset"], r["detail"]) for r in cell["rows"]),
+        )
+
+    def refresh(self, force=False):
         now = time.time()
         provs = self.providers()
-        self.cells = [cell_model(provs[i].state(now), now, self.prefs.countdown)
-                      for i in self.prefs.visible(list(provs)) if i in provs]
+        cells = [cell_model(provs[i].state(now), now, self.prefs.countdown)
+                 for i in self.prefs.visible(list(provs)) if i in provs]
+        sig = (self.expanded, tuple(self._cell_sig(c) for c in cells))
+        self.cells = cells
+        if not force and sig == self._render_sig:
+            return
+        self._render_sig = sig
         self._relayout()
         self.update()
 
@@ -174,6 +214,7 @@ class QuotaStrip(QWidget):
         """开着、没被全屏挡、有格子可画，才显示。"""
         want = self.prefs.enabled and not self._fs_hidden and bool(self.cells)
         if want and not self.isVisible():
+            self.refresh()
             self.show()
             self.raise_()
         elif not want and self.isVisible():
@@ -182,7 +223,7 @@ class QuotaStrip(QWidget):
     def set_enabled(self, on):
         self.prefs.enabled = bool(on)
         self.prefs.save()
-        self.refresh()
+        self.refresh(force=True)
         self.apply_visibility()
 
     # ---------------- 尺寸和位置 ----------------
