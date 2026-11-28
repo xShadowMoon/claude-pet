@@ -46,7 +46,11 @@ def main():
     setup_log()
     parser = argparse.ArgumentParser(description="Claude 桌宠")
     parser.add_argument("--port", type=int, default=None, help="本地事件端口，默认 47828")
+    parser.add_argument("--after", type=int, default=None, help="等这个进程退出后再启动（重启时用）")
     args = parser.parse_args()
+
+    if args.after:
+        winutil.wait_for_exit(args.after, 15.0)
 
     if args.port:
         QSettings("ClaudePet", "ClaudePet").setValue("port", args.port)

@@ -106,6 +106,14 @@ class ChatTests(unittest.TestCase):
 
 
 class TransportTests(unittest.TestCase):
+    def test_quota_read_only_sends_account_request_without_starting_turn(self):
+        transport = CodexTransport(lambda *_: None)
+        transport._connect = Mock()
+        transport.rpc = Mock(return_value={'rateLimits': {}})
+        self.assertEqual(transport.read_rate_limits('.'), {'rateLimits': {}})
+        transport._connect.assert_called_once_with('.', quota_only=True)
+        transport.rpc.assert_called_once_with('account/rateLimits/read', {}, timeout=20)
+
     def test_claude_prompt_is_stdin_never_shell_or_argv(self):
         prompt = '中文 "quoted" & $(do not execute)'
         events=[]

@@ -11,6 +11,7 @@
 import math
 import os
 import random
+import subprocess
 import sys
 import time
 from collections import OrderedDict
@@ -27,7 +28,8 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
 )
-from PySide6.QtWidgets import QApplication, QMenu, QPushButton, QSystemTrayIcon, QWidget
+from PySide6.QtWidgets import (QApplication, QFileDialog, QInputDialog, QMenu, QPushButton,
+                               QSystemTrayIcon, QWidget)
 
 from . import winutil
 from .ambient import Ambient
@@ -211,6 +213,7 @@ class Pet(QWidget):
         self.codex.enabled = self.codex_on
         self.codex.updated.connect(self.on_codex)
         self.codex.quota_changed.connect(self.on_codex_quota)
+        self.codex.status_changed.connect(self.on_codex_quota)
         self._codex_marks = {}
         self.chat = ChatHub()
         self.mini = None
@@ -492,13 +495,16 @@ class Pet(QWidget):
         self.hud.set_codex(five=five['used'] if five else None,
                            five_reset=five.get('resets_at') if five else None,
                            week=week['used'] if week else None,
-                           stale=self.codex.quota_age() > 1200 or bool(five and five.get('expired')),
+                           stale=any(w and (w.get('stale') or w.get('expired')) for w in (five, week)),
                            tip=self.codex.tooltip(), enabled=self.codex_on)
         STATUS['codex_usage'] = {'brief': self.codex.brief(), 'quota': self.codex.quota,
-                                 'enabled': self.codex_on, 'error': self.codex.error}
+                                 'enabled': self.codex_on, 'error': self.codex.error,
+                                 'quota_error': self.codex.quota_error,
+                                 'refreshing': self.codex.quota_refreshing,
+                                 'status': self.codex.quota_status()}
         if self.quota_alerts_on and not self.dnd and self.codex.quota_age() < 1200:
             for w in (five, week):
-                if not w or w.get('expired'):
+                if not w or w.get('expired') or w.get('stale'):
                     continue
                 level = next((n for n in (100, 95, 80) if w['used'] >= n), 0)
                 key = (w['key'], w.get('resets_at'))
@@ -820,7 +826,7 @@ class Pet(QWidget):
             five_reset=five.get("resets_at") if five else None,
             week=week["used"] if week else None,
             stale=stale,
-            note="额度拿不到" if self.usage.quota_error else "额度 ?",
+            note=self.usage.hud_note() or "额度 ?",
             tip=self.usage.tooltip(),
         )
         self._check_quota_alerts(five, week)
@@ -1602,6 +1608,15 @@ class Pet(QWidget):
         act = QAction("马上刷新额度", cc_menu)
         act.triggered.connect(lambda: self.usage.refresh_quota(force=True))
         cc_menu.addAction(act)
+        dev_menu = cc_menu.addMenu("别的电脑的用量记录")
+        for name, path in self.usage.scanner.extra_roots:
+            act = QAction(f"移除 {name}（{path}）", dev_menu)
+            act.triggered.connect(lambda _=False, p=path: self.remove_extra_root(p))
+            dev_menu.addAction(act)
+        act = QAction("添加一个记录文件夹…", dev_menu)
+        act.triggered.connect(self.add_extra_root)
+        dev_menu.addAction(act)
+        self._info(dev_menu, "选那台电脑的 .claude\\projects（共享或同步过来的）")
 
         cx_menu = menu.addMenu("Codex")
         self._check(cx_menu, "同时跟随 Codex（读取本机记录）", "codex_on", "codex")
@@ -1643,10 +1658,50 @@ class Pet(QWidget):
         act = QAction("回到右下角", menu)
         act.triggered.connect(self.reset_position)
         menu.addAction(act)
+        act = QAction("重启桌宠", menu)
+        act.triggered.connect(self.restart_app)
+        menu.addAction(act)
         act = QAction("退出", menu)
         act.triggered.connect(self.quit_app)
         menu.addAction(act)
         return menu
+
+    def add_extra_root(self):
+        path = QFileDialog.getExistingDirectory(None, "选另一台电脑的 .claude\\projects 文件夹")
+        if not path:
+            return
+        path = os.path.normpath(path)
+        if os.path.normcase(path) == os.path.normcase(self.usage.scanner.root):
+            self.say("这是这台电脑自己的记录，本来就在算了", 4000)
+            return
+        default = "另一台电脑"
+        name, ok = QInputDialog.getText(None, "给这台电脑起个名字", "显示在用量统计里的名字：", text=default)
+        if not ok:
+            return
+        roots = [r for r in self.usage.scanner.extra_roots if os.path.normcase(r[1]) != os.path.normcase(path)]
+        roots.append((name.strip() or default, path))
+        self.usage.set_extra_roots(roots)
+        self.say(f"好，{name.strip() or default}的用量也一起算了", 4000)
+
+    def remove_extra_root(self, path):
+        roots = [r for r in self.usage.scanner.extra_roots if r[1] != path]
+        self.usage.set_extra_roots(roots)
+        self.say("以后不读这个文件夹了，已经算进去的历史记录还留着", 4500)
+
+    def restart_app(self):
+        """先起一只新的（它会等这只退干净），再退出。改了代码或者显示卡住的时候用。"""
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable]
+        else:
+            cmd = [sys.executable, os.path.join(APP_DIR, "main.py")]
+        cmd += ["--after", str(os.getpid())]
+        flags = 0x00000008 | 0x00000200 if sys.platform.startswith("win") else 0   # 脱离这只，独立运行
+        try:
+            subprocess.Popen(cmd, cwd=APP_DIR, creationflags=flags, close_fds=True)
+        except Exception as err:
+            self.say(f"重启失败：{err}", 5000)
+            return
+        self.quit_app()
 
     def _manual_state(self, key):
         self._overlay_until = 0.0
@@ -1910,6 +1965,8 @@ class Pet(QWidget):
             self.open_panel(force_show=True, tab=int(q.get("tab") or 0))
         elif what == "hide_panel" and self.panel is not None:
             self.panel.hide()
+        elif what == "restart":
+            self.restart_app()
         elif what == 'mini':
             self.open_mini(force_show=True,tab=int(q.get('tab') or 0))
 
