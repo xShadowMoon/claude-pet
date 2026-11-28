@@ -10,7 +10,7 @@
 | [approval.py](approval.py) | 展示 Claude 权限确认、提问和计划审批卡片 |
 | [bubble.py](bubble.py) | 绘制角色气泡及每轮用量提示 |
 | [chat.py](chat.py) | 连接双助手 Mini 聊天并处理流式回复与审批 |
-| [codex.py](codex.py) | 读取 Codex 会话状态、额度和任务变化 |
+| [codex.py](codex.py) | 读取 Codex 会话状态，主动查询账户额度并处理缓存 |
 | [codex_stats.py](codex_stats.py) | 增量汇总 Codex 历史用量并防止重复计数 |
 | [common.py](common.py) | 提供共享路径、时间金额格式和主题配色 |
 | [hotkey.py](hotkey.py) | 注册 Mini 全局快捷键并处理组合键冲突 |

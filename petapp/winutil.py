@@ -240,6 +240,24 @@ def focus_window(hwnd):
         return False
 
 
+def wait_for_exit(pid, timeout_s=15.0):
+    """等一个进程退出。重启的时候，新的一只要等旧的那只把锁和端口放掉。"""
+    if not IS_WIN:
+        import time
+        time.sleep(1.5)
+        return
+    try:
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+        handle = kernel32.OpenProcess(0x00100000, False, int(pid))      # SYNCHRONIZE
+        if handle:
+            kernel32.WaitForSingleObject(handle, int(timeout_s * 1000))
+            kernel32.CloseHandle(handle)
+    except Exception:
+        pass
+
+
 def single_instance(name="Local\\ClaudePet.SingleInstance"):
     """拿到锁返回 True；已经有一只在跑就返回 False。锁跟着进程走，退出自动释放。"""
     if not IS_WIN:

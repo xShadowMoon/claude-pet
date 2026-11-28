@@ -216,17 +216,26 @@ class CodexTransport:
             with self._lock:
                 self._pending.pop(rid, None)
 
-    def _connect(self, cwd):
+    def _connect(self, cwd, *, quota_only=False):
         if self.process and self.process.poll() is None:
             return
-        self.process = subprocess.Popen([cli_path('codex'), 'app-server'], **process_options(cwd))
+        command = [cli_path('codex')]
+        if quota_only:
+            command += ['-c', 'notify=[]']
+        self.process = subprocess.Popen(command + ['app-server'], **process_options(cwd))
         proc = self.process
         threading.Thread(target=lambda:self._stderr.extend(proc.stderr), daemon=True).start()
         threading.Thread(target=self._read, args=(proc,), daemon=True).start()
-        self.rpc('initialize', {'clientInfo':{'name':'claude_pet_mini','title':'Claude + Codex Mini','version':__version__},
-                                'capabilities':{'experimentalApi':True}})
+        name = 'claude_pet_quota' if quota_only else 'claude_pet_mini'
+        self.rpc('initialize', {'clientInfo':{'name':name,'title':'Claude + Codex Mini','version':__version__},
+                                'capabilities':{'experimentalApi':True}}, timeout=15 if quota_only else 45)
         self._write({'method':'initialized','params':{}})
         self.thread_id = ''
+
+    def read_rate_limits(self, cwd):
+        """Only account reads: no conversation, model turn, or completion toast."""
+        self._connect(cwd, quota_only=True)
+        return self.rpc('account/rateLimits/read', {}, timeout=20)
 
     def send(self, text, cwd, session_id):
         self._cancel.clear()
