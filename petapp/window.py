@@ -51,7 +51,8 @@ from .states import (
     WALK_STATES,
 )
 from . import usage_cli
-from .usage import UsageHub
+from . import sync_hub
+from .usage import UsageHub, cost_for_tokens
 
 TICK_MS = 16                    # 约 60 帧
 GRAVITY = 1500.0                # 像素/秒²
@@ -138,6 +139,7 @@ class Pet(QWidget):
         self.quota_alerts_on = st.value("quota_alerts", True, type=bool)
         self.fetch_quota_on = st.value("fetch_quota", True, type=bool)
         self.cli_fallback_on = st.value("cli_fallback", True, type=bool)
+        self.sync_hub_on = st.value("sync_hub", False, type=bool)
         self.approvals_on = st.value("approvals", True, type=bool)
         self.approval_wait = int(st.value("approval_wait", 120))
         self.dnd = st.value("dnd", False, type=bool)
@@ -259,6 +261,10 @@ class Pet(QWidget):
         self._build_tray()
         self.usage.start()
         self.codex.start()
+        self.sync = None
+        self.sync_store = sync_hub.SyncStore(cost_fn=self._sync_cost)
+        if self.sync_hub_on:
+            self.start_sync_hub(quiet=True)
         QTimer.singleShot(350, self.on_codex_quota)
         QTimer.singleShot(300, self.on_quota)        # 先用上次存下的额度把血条画出来
 
@@ -755,6 +761,88 @@ class Pet(QWidget):
             self.panel.show_tab(tab)
         self.panel.show_near(self.frameGeometry())
         self.usage.refresh_quota()
+
+    # ==================================================================
+    # 多设备同步中心
+    # ==================================================================
+
+    def _sync_cost(self, model, tok, cw1h, speed):
+        return cost_for_tokens(model, tok, cw1h, speed, self.usage.scanner.overrides)
+
+    def _local_id_hashes(self):
+        """本机已经算过的回复（哈希），别的电脑报上来的同一条不再算。"""
+        out = set()
+        for provider, seen in (("claude", self.usage.scanner.seen),
+                               ("codex", getattr(getattr(self.codex, "stats", None), "seen", {}) or {})):
+            for _ in range(3):
+                try:
+                    keys = list(seen)
+                    break
+                except RuntimeError:          # 后台线程正好在改，再试一次
+                    keys = []
+            cache = self._hash_cache.setdefault(provider, {})
+            for k in keys:
+                h = cache.get(k)
+                if h is None:
+                    h = cache[k] = sync_hub.id_hash(provider, k)
+                out.add(h)
+        return out
+
+    def start_sync_hub(self, quiet=False):
+        if self.sync is not None and self.sync.running:
+            return True
+        self._hash_cache = {}
+        self.sync = sync_hub.SyncHub(self.sync_store, local_ids_fn=self._local_id_hashes,
+                                     on_change=self.usage.remote_changed.emit)
+        ok = self.sync.start()
+        if not ok and not quiet:
+            self.say(self.sync.error, 6000)
+        return ok
+
+    def set_sync_hub(self, on):
+        self.sync_hub_on = bool(on)
+        self.settings.setValue("sync_hub", self.sync_hub_on)
+        if on:
+            if self.start_sync_hub():
+                self.show_sync_info()
+        elif self.sync is not None:
+            self.sync.stop()
+            self.sync = None
+
+    def sync_info_text(self):
+        if self.sync is None or not self.sync.running:
+            return "同步中心没开。右键 → 多设备同步 → 在这台电脑开同步中心。"
+        addrs = sync_hub.local_addresses()
+        lines = ["在另一台电脑上运行 agent.bat，按提示填下面两样："]
+        if addrs:
+            lines.append("同步中心地址（选一个那台电脑连得到的）：")
+            for addr, kind in addrs:
+                lines.append(f"    {addr}:{self.sync.port}    （{kind}）")
+        else:
+            lines.append(f"没找到局域网 / Tailscale 地址；端口是 {self.sync.port}")
+        lines.append("密钥：")
+        lines.append("    " + self.sync.secret)
+        lines.append("")
+        lines.append("密钥只存在这台电脑的 data\\sync_secret.txt 里，不会上传。别发到公开的地方。")
+        lines.append("只接受局域网和 Tailscale 的连接；审批接口不在这里，外面的电脑碰不到。")
+        return "\n".join(lines)
+
+    def show_sync_info(self):
+        from PySide6.QtWidgets import QMessageBox
+        box = QMessageBox(QMessageBox.Information, "多设备同步", self.sync_info_text())
+        box.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        copy = box.addButton("复制密钥", QMessageBox.ActionRole)
+        box.addButton("关闭", QMessageBox.AcceptRole)
+        box.exec()
+        if box.clickedButton() is copy and self.sync is not None:
+            QApplication.clipboard().setText(self.sync.secret)
+
+    def rotate_sync_secret(self):
+        if self.sync is None or not self.sync.running:
+            return
+        self.sync.rotate_secret()
+        self.say("换好新密钥了，另一台电脑要重新填（agent.bat --setup）", 6000)
+        self.show_sync_info()
 
     def on_quota(self):
         five = self.usage.window("five_hour")
@@ -1548,6 +1636,27 @@ class Pet(QWidget):
         dev_menu.addAction(act)
         self._info(dev_menu, "选那台电脑的 .claude\\projects（共享或同步过来的）")
 
+        sy_menu = menu.addMenu("多设备同步")
+        hub_on = QAction("在这台电脑开同步中心", sy_menu)
+        hub_on.setCheckable(True)
+        hub_on.setChecked(bool(self.sync and self.sync.running))
+        hub_on.toggled.connect(self.set_sync_hub)
+        sy_menu.addAction(hub_on)
+        act = QAction("显示同步地址和密钥…", sy_menu)
+        act.triggered.connect(self.show_sync_info)
+        act.setEnabled(bool(self.sync and self.sync.running))
+        sy_menu.addAction(act)
+        act = QAction("换一个新密钥", sy_menu)
+        act.triggered.connect(self.rotate_sync_secret)
+        act.setEnabled(bool(self.sync and self.sync.running))
+        sy_menu.addAction(act)
+        act = QAction("看各台电脑的用量", sy_menu)
+        act.triggered.connect(lambda: self.open_panel(force_show=True, tab=7))
+        sy_menu.addAction(act)
+        if self.sync is not None and self.sync.error:
+            self._info(sy_menu, self.sync.error)
+        self._info(sy_menu, f"只接受局域网 / Tailscale，端口 {sync_hub.DEFAULT_PORT}")
+
         cx_menu = menu.addMenu("Codex")
         self._check(cx_menu, "同时跟随 Codex（读取本机记录）", "codex_on", "codex")
         act = QAction("Codex 额度和用量", cx_menu)
@@ -1913,5 +2022,9 @@ class Pet(QWidget):
             self.panel.hide()
         self.usage.stop()
         self.codex.stop()
+        if self.sync is not None:
+            self.sync.stop()
+        else:
+            self.sync_store.save()
         self.server.stop()
         QApplication.quit()
