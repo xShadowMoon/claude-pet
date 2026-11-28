@@ -117,6 +117,21 @@ def load_price_overrides():
     return out
 
 
+def save_price_override(model, price, path=None):
+    """把一个模型的价格（每百万 token：输入、输出、缓存读，美元）写进 data/prices.json。price=None 删掉。"""
+    path = path or data_path("prices.json")
+    raw = load_json(path, {}) or {}
+    if not isinstance(raw, dict):
+        raw = {}
+    key = normalize_model(model)
+    if price is None:
+        raw.pop(key, None)
+    else:
+        raw[key] = [float(x) for x in list(price)[:3]]
+    save_json(path, raw)
+    return raw
+
+
 def price_for(model, overrides):
     key = normalize_model(model)
     if key in overrides:
@@ -209,6 +224,69 @@ def save_extra_roots(roots):
         for name, path in roots:
             fh.write(f"{name}={path}\n")
 
+def desktop_app_roots(environ=None):
+    """桌面版 Claude 的数据文件夹（Windows 是 %APPDATA%\\Claude）。"""
+    environ = os.environ if environ is None else environ
+    home = os.path.expanduser("~")
+    roots = []
+    if environ.get("APPDATA"):
+        roots.append(os.path.join(environ["APPDATA"], "Claude"))
+    roots += [os.path.join(home, "AppData", "Roaming", "Claude"),
+              os.path.join(home, "Library", "Application Support", "Claude"),
+              os.path.join(home, ".config", "Claude")]
+    if environ.get("LOCALAPPDATA"):
+        roots += glob.glob(os.path.join(environ["LOCALAPPDATA"], "Claude-Data", "claude_*"))
+    out = []
+    for r in roots:
+        key = os.path.normcase(os.path.abspath(r))
+        if os.path.isdir(r) and key not in {os.path.normcase(os.path.abspath(x)) for x in out}:
+            out.append(r)
+    return out
+
+
+def transcript_roots(environ=None):
+    """所有要扫的对话记录文件夹：命令行版的 projects，加上桌面版 Code / Cowork 自己存的。"""
+    roots = [os.path.join(claude_home(), "projects")]
+    for app in desktop_app_roots(environ):
+        for kind in ("claude-code-sessions", "local-agent-mode-sessions"):
+            base = os.path.join(app, kind)
+            if not os.path.isdir(base):
+                continue
+            for sub in ("projects", "transcripts"):
+                roots += glob.glob(os.path.join(base, "**", ".claude", sub), recursive=True)
+    return roots
+
+
+def desktop_titles(environ=None, cache=None):
+    """桌面版侧边栏里的会话标题：claude-code-sessions/<账号>/<组织>/local_<id>.json 里的 {cliSessionId, title}。"""
+    cache = {} if cache is None else cache
+    out = {}
+    for app in desktop_app_roots(environ):
+        for path in glob.glob(os.path.join(app, "claude-code-sessions", "**", "local_*.json"), recursive=True):
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            sig = (st.st_size, st.st_mtime)
+            hit = cache.get(path)
+            if hit is None or hit[0] != sig:
+                data = load_json(path, {}) or {}
+                sid = data.get("cliSessionId") if isinstance(data, dict) else None
+                title = data.get("title") if isinstance(data, dict) else None
+                hit = cache[path] = (sig, sid, str(title).strip()[:80] if title else "")
+            if hit[1] and hit[2]:
+                out[hit[1]] = hit[2]
+    return out
+
+
+def cleanup_period_days():
+    """Claude Code 多少天后删除对话记录（只读 ~/.claude/settings.json，不改它）。默认 30。"""
+    data = load_json(os.path.join(claude_home(), "settings.json"), {}) or {}
+    try:
+        return int(data.get("cleanupPeriodDays", 30))
+    except (TypeError, ValueError):
+        return 30
+
 
 class TranscriptScanner:
     """增量扫描 ~/.claude/projects 下的对话记录。
@@ -221,12 +299,17 @@ class TranscriptScanner:
     def __init__(self):
         self.root = os.path.join(claude_home(), "projects")
         self.extra_roots = load_extra_roots()
+        self.roots = None          # None = 按 transcript_roots() 现找；测试里可以直接指定
         self.cache_path = data_path("usage_cache.json")
         self.overrides = load_price_overrides()
         self.files = {}       # 路径 -> {"pos": 读到哪, "last": 最后一条回复}
         self.days = {}        # 日期 -> 当天汇总
         self.seen = {}        # message.id -> 日期
-        self.titles = {}      # 会话 -> 标题
+        self.titles = {}      # 会话 -> 标题（自己起的 custom-title）
+        self.ai_titles = {}   # 会话 -> 自动起的标题（ai-title）
+        self.model_ids = {}   # 原始模型名 -> 显示名，价格表用
+        self.side_titles = {} # 会话 -> 桌面版侧边栏标题，最后的兜底
+        self._side_cache = {}
         self.places = {}      # 会话 -> 工作目录名，没标题时拿来当名字
         self.sess = {}        # 会话 -> [tokens, 美元]，用来算每一轮花了多少
         self.recent = []      # [时间, tokens, 美元]，只留最近 8 天，算额度窗口用
@@ -245,13 +328,19 @@ class TranscriptScanner:
         self.days = data.get("days") or {}
         self.seen = data.get("seen") or {}
         self.titles = data.get("titles") or {}
+        self.ai_titles = data.get("ai_titles") or {}
+        self.model_ids = data.get("model_ids") or {}
         self.places = data.get("places") or {}
         self.sess = data.get("sess") or {}
         self.recent = data.get("recent") or []
 
     def save(self):
+        # 每日汇总永久保留（Claude Code 默认 30 天后删记录，删了统计也不丢）；
+        # 老日子只去掉逐会话的明细，省地方。去重用的 message.id 只留两个月。
         cutoff = day_key(time.time() - KEEP_DAYS * 86400)
-        self.days = {k: v for k, v in self.days.items() if k >= cutoff}
+        for k, v in self.days.items():
+            if k < cutoff and v.get("sess"):
+                v["sess"] = {}
         self.seen = {k: v for k, v in self.seen.items() if v >= cutoff}
         edge = time.time() - 8 * 86400
         self.recent = [r for r in self.recent if r[0] >= edge]
@@ -261,10 +350,13 @@ class TranscriptScanner:
             alive.update(d.get("sess", {}))
         self.sess = {k: v for k, v in self.sess.items() if k in alive or k in self.marks}
         self.titles = {k: v for k, v in self.titles.items() if k in alive}
+        self.ai_titles = {k: v for k, v in self.ai_titles.items() if k in alive}
         self.places = {k: v for k, v in self.places.items() if k in alive}
         save_json(self.cache_path, {
             "v": CACHE_VERSION, "files": self.files, "days": self.days, "seen": self.seen,
-            "titles": self.titles, "places": self.places, "sess": self.sess, "recent": self.recent,
+            "titles": self.titles, "ai_titles": self.ai_titles, "model_ids": self.model_ids,
+            "places": self.places,
+            "sess": self.sess, "recent": self.recent,
         })
 
     # ---------------- 扫描 ----------------
@@ -272,7 +364,13 @@ class TranscriptScanner:
     def scan_all(self):
         changed = False
         old_edge = time.time() - KEEP_DAYS * 86400
-        for dev, root in [(LOCAL_DEVICE, self.root)] + list(self.extra_roots):
+        local = self.roots if self.roots is not None else transcript_roots()
+        if self.roots is None:
+            try:
+                self.side_titles = desktop_titles(cache=self._side_cache)
+            except Exception:
+                pass
+        for dev, root in [(LOCAL_DEVICE, x) for x in local] + list(self.extra_roots):
             try:
                 paths = glob.glob(os.path.join(root, "**", "*.jsonl"), recursive=True)
             except OSError:
@@ -351,15 +449,18 @@ class TranscriptScanner:
             except ValueError:
                 return False
             return self._assistant(o, info)
-        if b'"type":"custom-title"' in line:
+        if b'"type":"custom-title"' in line or b'"type":"ai-title"' in line:
             try:
                 o = json.loads(line)
             except ValueError:
                 return False
             sid = o.get("sessionId")
-            title = o.get("customTitle")
+            if o.get("type") == "custom-title":
+                title, table = o.get("customTitle"), self.titles
+            else:
+                title, table = o.get("aiTitle"), self.ai_titles
             if sid and title:
-                self.titles[sid] = str(title).strip()[:80]
+                table[sid] = str(title).strip()[:80]
         return False
 
     def _assistant(self, o, info):
@@ -376,9 +477,12 @@ class TranscriptScanner:
         sid = o.get("sessionId") or ""
         key = msg.get("id") or o.get("requestId") or ""
         tok, cost = usage_cost(model, usage, self.overrides)
+        self._priced = price_for(model, self.overrides) is not None
+        if model and model not in self.model_ids:
+            self.model_ids[model] = pretty_model(model)
         cwd = o.get("cwd")
         if sid and cwd and sid not in self.places:
-            self.places[sid] = os.path.basename(str(cwd).rstrip("\\/")) or str(cwd)
+            self.places[sid] = re.split(r"[\\/]", str(cwd).rstrip("\\/"))[-1] or str(cwd)
 
         last = info.get("last")
         if key and last and last[0] == key:
@@ -406,7 +510,8 @@ class TranscriptScanner:
         d = self.days.get(day)
         if d is None:
             d = self.days[day] = {"cost": 0.0, "in": 0, "out": 0, "cr": 0, "cw": 0, "msgs": 0,
-                                  "models": {}, "sess": {}, "hours": [0.0] * 24, "htok": [0] * 24}
+                                  "models": {}, "sess": {}, "hours": [0.0] * 24, "htok": [0] * 24,
+                                  "projects": {}, "unpriced": 0}
         inp, out, cr, cw = tok
         total = inp + out + cr + cw
         d["cost"] += cost
@@ -421,6 +526,13 @@ class TranscriptScanner:
         m[0] += cost
         m[1] += total
         m[2] += msgs
+        if not getattr(self, "_priced", True):
+            d["unpriced"] = d.get("unpriced", 0) + total
+        proj = self.places.get(sid) if sid else ""
+        if proj:
+            p = d.setdefault("projects", {}).setdefault(proj, [0.0, 0])
+            p[0] += cost
+            p[1] += total
         if sid:
             s = d["sess"].setdefault(sid, [0.0, 0])
             s[0] += cost
@@ -437,7 +549,8 @@ class TranscriptScanner:
     # ---------------- 汇总 ----------------
 
     def title_of(self, sid):
-        return self.titles.get(sid) or self.places.get(sid) or (sid[:8] if sid else "未知会话")
+        return (self.titles.get(sid) or self.ai_titles.get(sid) or self.side_titles.get(sid)
+                or self.places.get(sid) or (sid[:8] if sid else "未知会话"))
 
     def since(self, start):
         tok, cost = 0, 0.0
@@ -450,15 +563,35 @@ class TranscriptScanner:
     def summary(self, ndays):
         today = datetime.date.today()
         keys = [(today - datetime.timedelta(days=i)).isoformat() for i in range(ndays)][::-1]
-        tot = {"cost": 0.0, "in": 0, "out": 0, "cr": 0, "cw": 0, "msgs": 0}
-        models, sess, series, devs = {}, {}, [], {}
+        return self.summary_keys(keys, hourly=(ndays == 1))
+
+    def summary_month(self):
+        today = datetime.date.today()
+        keys = [today.replace(day=i).isoformat() for i in range(1, today.day + 1)]
+        return self.summary_keys(keys)
+
+    def summary_all(self):
+        if not self.days:
+            return self.summary_keys([])
+        first = datetime.date.fromisoformat(min(self.days))
+        today = datetime.date.today()
+        n = (today - first).days + 1
+        keys = [(first + datetime.timedelta(days=i)).isoformat() for i in range(max(1, n))]
+        out = self.summary_keys(keys)
+        out["series"] = out["series"][-90:]          # 图表只画最近 90 天
+        out["since"] = keys[0]
+        return out
+
+    def summary_keys(self, keys, hourly=False):
+        tot = {"cost": 0.0, "in": 0, "out": 0, "cr": 0, "cw": 0, "msgs": 0, "unpriced": 0}
+        models, sess, projects, series, devs = {}, {}, {}, [], {}
         for day in keys:
             d = self.days.get(day)
             if not d:
                 series.append([day, 0.0, 0])
                 continue
             for f in tot:
-                tot[f] += d[f]
+                tot[f] += d.get(f, 0)
             series.append([day, d["cost"], d["in"] + d["out"] + d["cr"] + d["cw"]])
             for name, vals in d["models"].items():
                 m = models.setdefault(name, [0.0, 0, 0])
@@ -469,26 +602,91 @@ class TranscriptScanner:
                 s = sess.setdefault(sid, [0.0, 0])
                 s[0] += vals[0]
                 s[1] += vals[1]
+            for name, vals in (d.get("projects") or {}).items():
+                p = projects.setdefault(name, [0.0, 0])
+                p[0] += vals[0]
+                p[1] += vals[1]
             for name, vals in (d.get("dev") or {}).items():
                 v = devs.setdefault(name, [0.0, 0])
                 v[0] += vals[0]
                 v[1] += vals[1]
         tot["devices"] = sorted(([name, v[0], v[1]] for name, v in devs.items()), key=lambda r: -r[1])
         tot["tokens"] = tot["in"] + tot["out"] + tot["cr"] + tot["cw"]
+        prompt = tot["in"] + tot["cr"] + tot["cw"]
+        tot["cache_hit"] = (tot["cr"] / prompt) if prompt else None
         tot["models"] = sorted(([name, v[0], v[1], v[2]] for name, v in models.items()), key=lambda r: -r[1])
         tot["sessions"] = sorted(([sid, self.title_of(sid), v[0], v[1]] for sid, v in sess.items()),
                                  key=lambda r: -r[2])[:8]
+        tot["projects"] = sorted(([name, v[0], v[1]] for name, v in projects.items()), key=lambda r: -r[2])[:8]
         tot["nsessions"] = len(sess)
         tot["series"] = series
-        if ndays == 1:
+        if hourly and keys:
             d = self.days.get(keys[-1]) or {}
             tot["hours"] = list(d.get("hours") or [0.0] * 24)
             tot["htok"] = list(d.get("htok") or [0] * 24)
         return tot
 
+    def activity(self, today=None):
+        """一年活跃热力图：最近 371 天每天的 token 数，加上连续使用天数。"""
+        today = today or datetime.date.today()
+        days = []
+        for i in range(370, -1, -1):
+            k = (today - datetime.timedelta(days=i)).isoformat()
+            d = self.days.get(k)
+            days.append([k, (d["in"] + d["out"] + d["cr"] + d["cw"]) if d else 0])
+        cur = 0
+        for k, t in reversed(days):
+            if t > 0:
+                cur += 1
+            elif k == today.isoformat():
+                continue                  # 今天还没用不算断
+            else:
+                break
+        best = run = 0
+        for k in sorted(self.days):
+            d = self.days[k]
+            used = d["in"] + d["out"] + d["cr"] + d["cw"] > 0
+            if used and run and prev_day == datetime.date.fromisoformat(k) - datetime.timedelta(days=1):
+                run += 1
+            elif used:
+                run = 1
+            else:
+                run = 0
+            prev_day = datetime.date.fromisoformat(k)
+            best = max(best, run)
+        return {"days": days, "streak": cur, "best": max(best, cur),
+                "active": sum(1 for _, t in days if t > 0)}
+
+    def session_detail(self, sid):
+        """一个会话的明细：每天花了多少、在哪个项目、什么标题。"""
+        days = []
+        for day in sorted(self.days):
+            v = (self.days[day].get("sess") or {}).get(sid)
+            if v:
+                days.append([day, v[0], v[1]])
+        total = self.sess.get(sid) or [sum(d[2] for d in days), sum(d[1] for d in days)]
+        return {"title": self.title_of(sid), "project": self.places.get(sid, ""),
+                "tokens": total[0], "cost": total[1], "days": days[-14:]}
+
+    def price_rows(self):
+        rows = []
+        for raw, pretty in sorted(self.model_ids.items(), key=lambda kv: kv[1]):
+            price = price_for(raw, self.overrides)
+            rows.append([normalize_model(raw), pretty, list(price) if price else None,
+                         normalize_model(raw) in self.overrides])
+        return rows
+
     def build_snapshot(self):
         snap = {"ready": self.ready, "at": time.time(),
-                "r1": self.summary(1), "r7": self.summary(7), "r30": self.summary(30), "win": {}}
+                "r1": self.summary(1), "r7": self.summary(7), "r30": self.summary(30),
+                "rmonth": self.summary_month(), "rall": self.summary_all(),
+                "activity": self.activity(), "win": {}, "prices": self.price_rows()}
+        try:
+            snap["cleanup_days"] = cleanup_period_days()
+        except Exception:
+            snap["cleanup_days"] = 30
+        sids = {r[0] for k in ("r1", "r7", "r30", "rmonth", "rall") for r in snap[k]["sessions"]}
+        snap["detail"] = {sid: self.session_detail(sid) for sid in sids}
         for key, start in list(self.window_starts.items()):
             snap["win"][key] = self.since(start)
         return snap
@@ -786,6 +984,13 @@ class UsageHub(QObject):
         self.fetch_enabled = bool(on)
         if on:
             self.refresh_quota(force=True)
+
+    def set_price(self, model, price):
+        """改一个模型的价格。只影响以后读到的回复，已经算过的不重算（旧记录可能已被删）。"""
+        save_price_override(model, price)
+        self.scanner.overrides = load_price_overrides()
+        self._recompute = True
+        self._swake.set()
 
     def set_cli_fallback(self, on):
         self.fetcher.cli_allowed = bool(on)
