@@ -240,6 +240,94 @@ class ProviderTests(unittest.TestCase):
         st = Bad("bad", "坏的").state()
         self.assertEqual((st["ok"], st["error"]), (False, "接口出错"))
 
+    def test_antigravity_registered_and_custom_post_with_presets(self):
+        self.assertIn("antigravity", P.REGISTRY)
+        self.assertTrue(any(k == "openrouter" for k, _, _ in custom.PRESETS))
+        sec = self.secrets()
+        sec.set_json("custom_p1", {"url": "https://example.test/query",
+                                   "headers": {"X-Key": "k1"}, "body": '{"scope":"quota"}'})
+        seen = []
+        payload = {"quota": {"used": 35, "reset": 2000000000}}
+        p = custom.CustomProvider("p1", "POST接口", sec, path="quota.used", mode="used",
+                                  reset_path="quota.reset", method="POST",
+                                  opener=opener_for(payload, seen=seen))
+        p.poll_once(now=1000.0)
+        self.assertEqual(seen[0].get_method(), "POST")
+        self.assertEqual(seen[0].data, b'{"scope":"quota"}')
+        st = p.state(now=1000.0)
+        self.assertTrue(st["ok"])
+        self.assertEqual(st["windows"][0]["used"], 35.0)
+        self.assertEqual(st["windows"][0]["resets_at"], 2000000000.0)
+
+    def test_universal_quota_alerts_and_backoff_and_reset_schedule(self):
+        state = {"used": 50.0, "code": None, "reset": 1060.0}
+
+        class Demo(P.PollingProvider):
+            INTERVAL_S = 300
+            RETRY_S = 60
+
+            def fetch(self):
+                if state["code"]:
+                    raise P.ProviderError("rate", "429", retry_after=150)
+                return [{"key": "five", "label": "5 小时", "used": state["used"], "resets_at": state["reset"], "unit": "%"}]
+
+        p = Demo("demo", "演示")
+        alerts = []
+        p.alert.connect(alerts.append)
+        # 1. 首次建立基准（50% 剩余），不弹窗；重置在 1060s -> 下次轮询提前到 1080s
+        due = p.poll_once(now=1000.0)
+        self.assertEqual(due, 1080.0)
+        self.assertEqual(alerts, [])
+        # 2. 跌破 20% 提醒一次，继续低不重复
+        state["used"] = 85.0
+        state["reset"] = 2000.0
+        p.poll_once(now=1100.0)
+        p.poll_once(now=1200.0)
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("15%", alerts[0])
+        # 3. 回满 100% 触发回满提醒（不再重复触发普通恢复）
+        state["used"] = 0.0
+        p.poll_once(now=1300.0)
+        self.assertEqual(len(alerts), 2)
+        self.assertIn("回满", alerts[1])
+        # 4. 429 限流遵守 retry_after 并指数退避
+        state["code"] = 429
+        due = p.poll_once(now=1400.0)
+        self.assertGreaterEqual(due, 1400.0 + 300.0)
+
+    def test_claude_and_codex_stop_disconnects_signals(self):
+        hub = FakeHub()
+        cp = P.REGISTRY["claude"](P.Context(hub=hub), {"id": "claude"})
+        hits = []
+        cp.changed.connect(lambda: hits.append(1))
+        hub.quota_changed.emit()
+        self.assertEqual(len(hits), 1)
+        cp.stop()
+        hub.quota_changed.emit()
+        self.assertEqual(len(hits), 1)
+
+        mon = FakeCodex([])
+        xp = P.REGISTRY["codex"](P.Context(codex=mon), {"id": "codex"})
+        xhits = []
+        xp.changed.connect(lambda: xhits.append(1))
+        mon.quota_changed.emit()
+        self.assertEqual(len(xhits), 1)
+        xp.stop()
+        mon.quota_changed.emit()
+        self.assertEqual(len(xhits), 1)
+
+    def test_proxy_helpers(self):
+        from petapp import common
+        old = common.get_proxy()
+        try:
+            self.assertEqual(common.normalize_proxy("127.0.0.1:7890"), "http://127.0.0.1:7890")
+            self.assertEqual(common.set_proxy("http://127.0.0.1:7890"), "http://127.0.0.1:7890")
+            self.assertEqual(common.get_proxy(), "http://127.0.0.1:7890")
+            self.assertTrue(callable(common.make_url_opener()))
+            self.assertTrue(callable(common.make_direct_opener()))
+        finally:
+            common.set_proxy(old)
+
 
 class SecretStoreTests(unittest.TestCase):
     def test_falls_back_to_file_store(self):

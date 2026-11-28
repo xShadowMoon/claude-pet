@@ -9,9 +9,10 @@
 - 电脑：CPU、内存、显卡、系统盘、电池、网速。
 """
 
+import threading
 import time
 
-from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPainterPath
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame,
                                QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
@@ -1381,20 +1382,101 @@ class DevicesPage(QWidget):
 
 
 class ProvidersPage(QWidget):
-    """其它额度：DeepSeek、自定义接口的余额 / 额度，和它们的设置。密钥只说"已保存"，不显示明文。"""
+    """其它额度：Gemini (Antigravity)、DeepSeek、自定义接口、代理与通用提醒设置。密钥不显示明文。"""
+
+    _async_done = Signal(str, object)
 
     def __init__(self, pet):
         super().__init__()
         self.pet = pet
+        self._editing_custom = ""
+        self._oauth_busy = False
+        self._async_done.connect(self._on_async_done)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
-        lay.addWidget(make_label("屏幕顶部额度条里，每个来源一格；在条上点右键可以选显示哪些、调顺序。", "tiny", wrap=True))
+        lay.addWidget(make_label("屏幕顶部额度条与头顶血条共用这里的数据；在顶部条右键可调显示与顺序。", "tiny", wrap=True))
         self.list_lay = QVBoxLayout()
         self.list_lay.setSpacing(8)
         lay.addLayout(self.list_lay)
         self._sig = None
         self._focus = ""
+
+        # ---- Gemini / Antigravity ----
+        box, b = make_box()
+        head = QHBoxLayout()
+        head.addWidget(make_label("✦ Gemini (Antigravity)", "h"))
+        head.addStretch(1)
+        self.ag_on = QCheckBox("显示 Antigravity 额度")
+        self.ag_on.toggled.connect(self._toggle_antigravity)
+        head.addWidget(self.ag_on)
+        b.addLayout(head)
+        b.addWidget(make_label("开着 Antigravity CLI（agy）或桌面端时自动本机读取，零配置；"
+                               "可选连接 Google 账号，关掉 CLI 后也能继续查。", "tiny", wrap=True))
+        row = QHBoxLayout()
+        row.addWidget(make_label("来源", "sub"))
+        self.ag_mode = QComboBox()
+        from .providers.antigravity import MODES as AG_MODES
+        for k, v in AG_MODES.items():
+            self.ag_mode.addItem(v, k)
+        saved_mode = str(pet.settings.value("antigravity_mode", "auto") or "auto")
+        idx = self.ag_mode.findData(saved_mode)
+        if idx >= 0:
+            self.ag_mode.setCurrentIndex(idx)
+        self.ag_mode.currentIndexChanged.connect(self._set_ag_mode)
+        row.addWidget(self.ag_mode, 1)
+        b.addLayout(row)
+        row = QHBoxLayout()
+        self.ag_login_btn = QPushButton("连接 Google 账号（后台直连）")
+        self.ag_login_btn.setObjectName("soft")
+        self.ag_login_btn.clicked.connect(self._start_ag_oauth)
+        row.addWidget(self.ag_login_btn)
+        self.ag_drop_btn = QPushButton("断开账号")
+        self.ag_drop_btn.setObjectName("soft")
+        self.ag_drop_btn.clicked.connect(self._drop_ag_oauth)
+        row.addWidget(self.ag_drop_btn)
+        row.addStretch(1)
+        b.addLayout(row)
+        self.ag_info = make_label("", "tiny", wrap=True)
+        b.addWidget(self.ag_info)
+        lay.addWidget(box)
+
+        # ---- 网络代理 & 通用提醒 ----
+        box, b = make_box()
+        b.addWidget(make_label("网络代理与通用提醒", "h"))
+        row = QHBoxLayout()
+        self.proxy_edit = QLineEdit()
+        self.proxy_edit.setPlaceholderText("代理地址，如 http://127.0.0.1:7890（留空走系统默认）")
+        self.proxy_edit.setText(str(pet.settings.value("proxy_url", "") or ""))
+        row.addWidget(self.proxy_edit, 1)
+        btn = QPushButton("保存")
+        btn.setObjectName("soft")
+        btn.clicked.connect(self._save_proxy)
+        row.addWidget(btn)
+        btn = QPushButton("清除")
+        btn.setObjectName("soft")
+        btn.clicked.connect(self._clear_proxy)
+        row.addWidget(btn)
+        b.addLayout(row)
+        self.proxy_msg = make_label("仅用于 Claude / Google / 外部额度接口，不影响本机 RPC 和局域网同步。", "tiny", wrap=True)
+        b.addWidget(self.proxy_msg)
+        row = QHBoxLayout()
+        row.addWidget(make_label("剩余低于", "sub"))
+        self.low_pct_spin = QDoubleSpinBox()
+        self.low_pct_spin.setRange(0, 95)
+        self.low_pct_spin.setDecimals(0)
+        self.low_pct_spin.setSuffix("%")
+        self.low_pct_spin.setValue(self._float(pet.settings.value("quota_alert_low_pct", 20.0), 20.0))
+        self.low_pct_spin.valueChanged.connect(self._save_alert_prefs)
+        row.addWidget(self.low_pct_spin)
+        self.refill_cb = QCheckBox("回满 100% / 恢复时提醒")
+        raw_refill = pet.settings.value("quota_refill_alerts", True)
+        self.refill_cb.setChecked(raw_refill.lower() in ("1", "true", "yes") if isinstance(raw_refill, str) else bool(raw_refill))
+        self.refill_cb.toggled.connect(self._save_alert_prefs)
+        row.addWidget(self.refill_cb)
+        row.addStretch(1)
+        b.addLayout(row)
+        lay.addWidget(box)
 
         # ---- DeepSeek ----
         box, b = make_box()
@@ -1436,40 +1518,84 @@ class ProvidersPage(QWidget):
 
         # ---- 自定义接口 ----
         box, b = make_box()
-        b.addWidget(make_label("加一个自定义接口", "h"))
-        b.addWidget(make_label("填网址、请求头（一行一个“名字: 值”）和 JSON 路径（比如 data.balance）。"
-                               "网址和请求头里的密钥跟上面一样存在本机，不进日志。", "tiny", wrap=True))
+        head = QHBoxLayout()
+        self.cu_title = make_label("加一个自定义接口", "h")
+        head.addWidget(self.cu_title)
+        head.addStretch(1)
+        self.cu_preset = QComboBox()
+        from .providers.custom import METHODS, MODES, PRESETS
+        for key, label, _ in PRESETS:
+            self.cu_preset.addItem(label, key)
+        self.cu_preset.currentIndexChanged.connect(self._apply_preset)
+        head.addWidget(self.cu_preset)
+        b.addLayout(head)
+        b.addWidget(make_label("支持 GET / POST、预设模板与实时测试；网址、请求头和请求体存在本机密钥库，不进日志。",
+                               "tiny", wrap=True))
         grid = QGridLayout()
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(5)
         self.cu_name = QLineEdit()
         self.cu_name.setPlaceholderText("名字，比如 OpenRouter")
+        self.cu_method = QComboBox()
+        for m in METHODS:
+            self.cu_method.addItem(m, m)
+        self.cu_method.currentIndexChanged.connect(self._sync_custom_method)
         self.cu_url = QLineEdit()
         self.cu_url.setPlaceholderText("https://…")
         self.cu_headers = QPlainTextEdit()
         self.cu_headers.setPlaceholderText("Authorization: Bearer …")
-        self.cu_headers.setFixedHeight(54)
+        self.cu_headers.setFixedHeight(50)
+        self.cu_body = QPlainTextEdit()
+        self.cu_body.setPlaceholderText('{"key": "value"}（仅 POST 需要）')
+        self.cu_body.setFixedHeight(44)
+        self.cu_body_lab = make_label("请求体", "sub")
         self.cu_path = QLineEdit()
         self.cu_path.setPlaceholderText("data.balance")
+        self.cu_reset_path = QLineEdit()
+        self.cu_reset_path.setPlaceholderText("可选，如 data.resets_at")
         self.cu_unit = QLineEdit()
         self.cu_unit.setPlaceholderText("USD / CNY / 次")
+        self.cu_full = QDoubleSpinBox()
+        self.cu_full.setRange(0, 10000000)
+        self.cu_full.setDecimals(2)
+        self.cu_full.setToolTip("余额模式下画进度条的满格值，0 表示只看是否大于 0")
         self.cu_mode = QComboBox()
-        from .providers.custom import MODES
         for k, v in MODES.items():
             self.cu_mode.addItem(v, k)
-        for r, (title, w) in enumerate((("名字", self.cu_name), ("网址", self.cu_url), ("请求头", self.cu_headers),
-                                        ("JSON 路径", self.cu_path), ("单位", self.cu_unit),
-                                        ("这个数是", self.cu_mode))):
-            grid.addWidget(make_label(title, "sub"), r, 0)
+        rows = (
+            ("名字", self.cu_name),
+            ("方式", self.cu_method),
+            ("网址", self.cu_url),
+            ("请求头", self.cu_headers),
+            (self.cu_body_lab, self.cu_body),
+            ("JSON 路径", self.cu_path),
+            ("重置路径", self.cu_reset_path),
+            ("单位", self.cu_unit),
+            ("满格值", self.cu_full),
+            ("这个数是", self.cu_mode),
+        )
+        for r, (title, w) in enumerate(rows):
+            lab = title if isinstance(title, QLabel) else make_label(title, "sub")
+            grid.addWidget(lab, r, 0)
             grid.addWidget(w, r, 1)
         b.addLayout(grid)
+        self._sync_custom_method()
         row = QHBoxLayout()
         self.cu_msg = make_label("", "tiny", wrap=True)
         row.addWidget(self.cu_msg, 1)
-        btn = QPushButton("加上")
-        btn.setObjectName("soft")
-        btn.clicked.connect(self._add_custom)
-        row.addWidget(btn)
+        self.cu_test_btn = QPushButton("测试连接")
+        self.cu_test_btn.setObjectName("soft")
+        self.cu_test_btn.clicked.connect(self._test_custom)
+        row.addWidget(self.cu_test_btn)
+        self.cu_cancel_btn = QPushButton("取消编辑")
+        self.cu_cancel_btn.setObjectName("soft")
+        self.cu_cancel_btn.hide()
+        self.cu_cancel_btn.clicked.connect(self._cancel_edit_custom)
+        row.addWidget(self.cu_cancel_btn)
+        self.cu_save_btn = QPushButton("加上")
+        self.cu_save_btn.setObjectName("soft")
+        self.cu_save_btn.clicked.connect(self._add_custom)
+        row.addWidget(self.cu_save_btn)
         b.addLayout(row)
         lay.addWidget(box)
         lay.addStretch(1)
@@ -1485,6 +1611,72 @@ class ProvidersPage(QWidget):
 
     def _confs(self):
         return self.pet.provider_configs()
+
+    def _toggle_antigravity(self, on):
+        conf = [c for c in self._confs() if c["kind"] != "antigravity"]
+        if on:
+            mode = str(self.ag_mode.currentData() or "auto")
+            conf.append({"id": "antigravity", "kind": "antigravity", "name": "Gemini (AG)", "mode": mode})
+        if [c["id"] for c in conf] != [c["id"] for c in self._confs()]:
+            self.pet.save_provider_configs(conf)
+            self._sig = None
+            self.refresh()
+
+    def _set_ag_mode(self):
+        mode = str(self.ag_mode.currentData() or "auto")
+        self.pet.settings.setValue("antigravity_mode", mode)
+        conf = self._confs()
+        changed = False
+        for c in conf:
+            if c.get("kind") == "antigravity":
+                c["mode"] = mode
+                changed = True
+        if changed:
+            self.pet.save_provider_configs(conf)
+        p = self.pet.providers.get("antigravity")
+        if p is not None and hasattr(p, "set_mode"):
+            p.set_mode(mode)
+        self._sig = None
+        self.refresh()
+
+    def _start_ag_oauth(self):
+        if self._oauth_busy:
+            return
+        self._oauth_busy = True
+        self.ag_login_btn.setEnabled(False)
+        self.ag_info.setText("正在打开浏览器授权 Google 账号，完成后会自动回到这里……")
+
+        def worker():
+            from . import antigravity as ag
+            try:
+                cred = ag.start_oauth_login()
+                self._async_done.emit("ag_oauth", {"ok": True, "cred": cred})
+            except Exception as err:
+                self._async_done.emit("ag_oauth", {"ok": False, "error": str(err)})
+
+        threading.Thread(target=worker, daemon=True, name="ag-oauth-login").start()
+
+    def _drop_ag_oauth(self):
+        from .providers.antigravity import SECRET_NAME
+        self.pet.secrets.remove(SECRET_NAME)
+        p = self.pet.providers.get("antigravity")
+        if p is not None:
+            p.account_email = ""
+            p.refresh(force=True)
+        self._sig = None
+        self.refresh()
+
+    def _save_proxy(self):
+        url = self.pet.set_proxy_url(self.proxy_edit.text())
+        self.proxy_edit.setText(url)
+        self.proxy_msg.setText(f"已启用代理：{url}" if url else "已切回系统默认网络")
+
+    def _clear_proxy(self):
+        self.proxy_edit.clear()
+        self._save_proxy()
+
+    def _save_alert_prefs(self):
+        self.pet.set_alert_prefs(self.low_pct_spin.value(), self.refill_cb.isChecked())
 
     def _toggle_deepseek(self, on):
         conf = [c for c in self._confs() if c["kind"] != "deepseek"]
@@ -1523,6 +1715,128 @@ class ProvidersPage(QWidget):
         if p is not None:
             p.set_low(value)
 
+    def _sync_custom_method(self):
+        is_post = str(self.cu_method.currentData() or "GET").upper() == "POST"
+        self.cu_body_lab.setVisible(is_post)
+        self.cu_body.setVisible(is_post)
+
+    def _apply_preset(self):
+        from .providers.custom import PRESETS
+        key = self.cu_preset.currentData()
+        preset = next((d for k, _, d in PRESETS if k == key), None)
+        if not preset:
+            return
+        self.cu_name.setText(preset.get("name", ""))
+        midx = self.cu_method.findData(preset.get("method", "GET"))
+        if midx >= 0:
+            self.cu_method.setCurrentIndex(midx)
+        self.cu_url.setText(preset.get("url", ""))
+        self.cu_headers.setPlainText(preset.get("headers", ""))
+        self.cu_body.setPlainText(preset.get("body", ""))
+        self.cu_path.setText(preset.get("path", ""))
+        self.cu_reset_path.setText(preset.get("reset_path", ""))
+        self.cu_unit.setText(preset.get("unit", ""))
+        self.cu_full.setValue(float(preset.get("full") or 0))
+        mode_idx = self.cu_mode.findData(preset.get("mode", "balance"))
+        if mode_idx >= 0:
+            self.cu_mode.setCurrentIndex(mode_idx)
+        self.cu_msg.setText("已填入预设，把密钥/域名替换成你的就能测试连接")
+
+    def _test_custom(self):
+        from .providers.custom import fetch_custom_window, parse_headers
+        url = self.cu_url.text().strip()
+        path = self.cu_path.text().strip()
+        if not url or not path:
+            self.cu_msg.setText("先填好网址和 JSON 路径再测")
+            return
+        headers = parse_headers(self.cu_headers.toPlainText())
+        method = str(self.cu_method.currentData() or "GET")
+        body = self.cu_body.toPlainText()
+        mode = str(self.cu_mode.currentData() or "balance")
+        unit = self.cu_unit.text().strip()
+        reset_path = self.cu_reset_path.text().strip()
+        full = self.cu_full.value()
+        self.cu_test_btn.setEnabled(False)
+        self.cu_msg.setText("正在测试连接……")
+
+        def worker():
+            try:
+                win = fetch_custom_window(url, headers, path, mode=mode, unit=unit,
+                                          reset_path=reset_path, full=full, method=method, body=body)
+                self._async_done.emit("custom_test", {"ok": True, "win": win})
+            except Exception as err:
+                self._async_done.emit("custom_test", {"ok": False, "error": str(err)})
+
+        threading.Thread(target=worker, daemon=True, name="custom-test").start()
+
+    def _on_async_done(self, kind, payload):
+        if kind == "ag_oauth":
+            self._oauth_busy = False
+            self.ag_login_btn.setEnabled(True)
+            if payload.get("ok"):
+                from .providers.antigravity import SECRET_NAME
+                cred = payload["cred"]
+                self.pet.secrets.set_json(SECRET_NAME, cred)
+                if not self.ag_on.isChecked():
+                    self.ag_on.setChecked(True)
+                p = self.pet.providers.get("antigravity")
+                if p is not None:
+                    p.refresh(force=True)
+                email = cred.get("email") or "已连接"
+                self.ag_info.setText(f"Google 账号连接成功（{email}），正在刷新额度……")
+                self._sig = None
+                self.refresh()
+            else:
+                self.ag_info.setText("连接失败：" + str(payload.get("error") or "未知错误"))
+        elif kind == "custom_test":
+            self.cu_test_btn.setEnabled(True)
+            if payload.get("ok"):
+                from .providers import win_value_text
+                win = payload["win"]
+                extra = f"，重置时间已识别" if win.get("resets_at") else ""
+                self.cu_msg.setText(f"测试成功：{win.get('label', '')} {win_value_text(win)}{extra}")
+            else:
+                self.cu_msg.setText("测试失败：" + str(payload.get("error") or "未知错误"))
+
+    def _edit_custom(self, pid):
+        from .providers.custom import format_headers
+        conf = next((c for c in self._confs() if c.get("id") == pid and c.get("kind") == "custom"), None)
+        if conf is None:
+            return
+        sec = self.pet.secrets.get_json("custom_" + pid, {}) or {}
+        self._editing_custom = pid
+        self.cu_title.setText(f"编辑自定义接口：{conf.get('name') or pid}")
+        self.cu_save_btn.setText("保存修改")
+        self.cu_cancel_btn.show()
+        self.cu_name.setText(conf.get("name") or "")
+        midx = self.cu_method.findData(str(conf.get("method") or "GET").upper())
+        if midx >= 0:
+            self.cu_method.setCurrentIndex(midx)
+        self.cu_url.setText(sec.get("url") or "")
+        self.cu_headers.setPlainText(format_headers(sec.get("headers")))
+        self.cu_body.setPlainText(sec.get("body") or "")
+        self.cu_path.setText(conf.get("path") or "")
+        self.cu_reset_path.setText(conf.get("reset_path") or "")
+        self.cu_unit.setText(conf.get("unit") or "")
+        self.cu_full.setValue(float(conf.get("full") or 0))
+        mode_idx = self.cu_mode.findData(conf.get("mode") or "balance")
+        if mode_idx >= 0:
+            self.cu_mode.setCurrentIndex(mode_idx)
+        self.cu_msg.setText("改完后点“保存修改”即可生效")
+
+    def _cancel_edit_custom(self):
+        self._editing_custom = ""
+        self.cu_title.setText("加一个自定义接口")
+        self.cu_save_btn.setText("加上")
+        self.cu_cancel_btn.hide()
+        for w in (self.cu_name, self.cu_url, self.cu_path, self.cu_reset_path, self.cu_unit):
+            w.clear()
+        self.cu_headers.clear()
+        self.cu_body.clear()
+        self.cu_full.setValue(0)
+        self.cu_method.setCurrentIndex(0)
+        self.cu_msg.setText("")
+
     def _add_custom(self):
         from .providers.custom import parse_headers
         name = self.cu_name.text().strip()
@@ -1531,23 +1845,46 @@ class ProvidersPage(QWidget):
         if not name or not path or not url.lower().startswith(("https://", "http://")):
             self.cu_msg.setText("名字、以 https:// 开头的网址和 JSON 路径都要填")
             return
-        ids = {c["id"] for c in self._confs()}
-        n = 1
-        while f"custom{n}" in ids:
-            n += 1
-        pid = f"custom{n}"
-        self.pet.secrets.set_json("custom_" + pid, {"url": url, "headers": parse_headers(self.cu_headers.toPlainText())})
-        conf = self._confs() + [{"id": pid, "kind": "custom", "name": name, "path": path,
-                                 "unit": self.cu_unit.text().strip(), "mode": self.cu_mode.currentData()}]
-        self.pet.save_provider_configs(conf)
-        for w in (self.cu_name, self.cu_url, self.cu_path, self.cu_unit):
-            w.clear()
-        self.cu_headers.clear()
-        self.cu_msg.setText(f"加上了“{name}”，几秒后就去问一次")
+        method = str(self.cu_method.currentData() or "GET").upper()
+        item = {
+            "kind": "custom",
+            "name": name,
+            "method": method,
+            "path": path,
+            "reset_path": self.cu_reset_path.text().strip(),
+            "unit": self.cu_unit.text().strip(),
+            "full": float(self.cu_full.value()),
+            "mode": self.cu_mode.currentData(),
+        }
+        confs = self._confs()
+        if self._editing_custom:
+            pid = self._editing_custom
+            item["id"] = pid
+            confs = [item if c["id"] == pid else c for c in confs]
+            msg = f"已更新“{name}”，马上刷新"
+        else:
+            ids = {c["id"] for c in confs}
+            n = 1
+            while f"custom{n}" in ids:
+                n += 1
+            pid = f"custom{n}"
+            item["id"] = pid
+            confs = confs + [item]
+            msg = f"加上了“{name}”，几秒后就去问一次"
+        self.pet.secrets.set_json("custom_" + pid, {
+            "url": url,
+            "headers": parse_headers(self.cu_headers.toPlainText()),
+            "body": self.cu_body.toPlainText() if method == "POST" else "",
+        })
+        self.pet.save_provider_configs(confs)
+        self._cancel_edit_custom()
+        self.cu_msg.setText(msg)
         self._sig = None
         self.refresh()
 
     def _remove(self, pid):
+        if self._editing_custom == pid:
+            self._cancel_edit_custom()
         conf = [c for c in self._confs() if c["id"] != pid]
         if pid.startswith("custom"):
             self.pet.secrets.remove("custom_" + pid)
@@ -1573,13 +1910,17 @@ class ProvidersPage(QWidget):
             btn.clicked.connect(lambda _=False, i=st["id"]: self.pet.providers[i].refresh(force=True))
             head.addWidget(btn)
         if st["kind"] == "custom":
+            edit_btn = QPushButton("编辑")
+            edit_btn.setObjectName("soft")
+            edit_btn.clicked.connect(lambda _=False, i=st["id"]: self._edit_custom(i))
+            head.addWidget(edit_btn)
             btn = QPushButton("删掉")
             btn.setObjectName("soft")
             btn.clicked.connect(lambda _=False, i=st["id"]: self._remove(i))
             head.addWidget(btn)
         b.addLayout(head)
         if not st["windows"]:
-            b.addWidget(make_label(st["error"] or "等数据", "warn" if st["error_kind"] in ("key", "login", "expired") else "sub"))
+            b.addWidget(make_label(st["error"] or "等数据", "warn" if st["error_kind"] in ("key", "login", "expired", "verify") else "sub"))
             if st["error_text"] and st["error_text"] != st["error"]:
                 b.addWidget(make_label(st["error_text"], "tiny", wrap=True))
         for w in st["windows"]:
@@ -1606,6 +1947,7 @@ class ProvidersPage(QWidget):
         return box
 
     def refresh(self):
+        from .providers.antigravity import SECRET_NAME as AG_SECRET
         from .providers.deepseek import SECRET_NAME
         from .secret_store import WHERE_TEXT
         pet = self.pet
@@ -1616,9 +1958,27 @@ class ProvidersPage(QWidget):
             self._sig = sig
             clear_layout(self.list_lay)
             if not states:
-                self.list_lay.addWidget(make_label("还没有别的额度来源。在下面填 DeepSeek 密钥，或者加一个自定义接口。", "sub", wrap=True))
+                self.list_lay.addWidget(make_label("还没有别的额度来源。在下面勾选 Antigravity、填 DeepSeek 密钥，或者加一个自定义接口。", "sub", wrap=True))
             for st in states:
                 self.list_lay.addWidget(self._box(st))
+        has_ag = any(c["kind"] == "antigravity" for c in self._confs())
+        if self.ag_on.isChecked() != has_ag:
+            self.ag_on.blockSignals(True)
+            self.ag_on.setChecked(has_ag)
+            self.ag_on.blockSignals(False)
+        if not self._oauth_busy:
+            ag_cred = pet.secrets.get_json(AG_SECRET)
+            ag_p = pet.providers.get("antigravity")
+            if isinstance(ag_cred, dict) and ag_cred.get("access_token"):
+                email = (ag_p.account_email if ag_p else "") or ag_cred.get("email") or "已保存"
+                plan = f" · {ag_p.account_plan}" if ag_p and ag_p.account_plan else ""
+                src = f" · 当前来源：{ag_p.last_source}" if ag_p and ag_p.last_source else ""
+                self.ag_info.setText(f"Google 账号已连接（{email}{plan}）{src}")
+                self.ag_drop_btn.setEnabled(True)
+            else:
+                src = f"当前来源：{ag_p.last_source}" if ag_p and ag_p.last_source else "未连接 Google 账号（仅在 Antigravity CLI/桌面端运行时自动探测）"
+                self.ag_info.setText(src)
+                self.ag_drop_btn.setEnabled(False)
         has_ds = any(c["kind"] == "deepseek" for c in self._confs())
         if self.ds_on.isChecked() != has_ds:
             self.ds_on.blockSignals(True)
@@ -1634,6 +1994,7 @@ class UsagePanel(QWidget):
         super().__init__(None)
         self.hub = hub
         self.pet = pet
+        self._bound_providers = []
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setWindowTitle("Claude + Codex 用量")
@@ -1676,7 +2037,7 @@ class UsagePanel(QWidget):
         self.more_button=QPushButton('其它')
         self.more_button.setObjectName('tab')
         self.more_button.setCheckable(True)
-        self.more_button.setToolTip('其它额度来源：DeepSeek、自定义接口')
+        self.more_button.setToolTip('其它额度来源：Gemini (Antigravity)、DeepSeek、自定义接口与代理')
         self.more_button.clicked.connect(lambda: self.show_providers())
         top.addWidget(self.more_button)
         top.addWidget(self._icon_button("↻", "马上刷新额度", self._refresh_now))
@@ -1751,7 +2112,24 @@ class UsagePanel(QWidget):
         pet.codex.quota_changed.connect(self._on_data)
         pet.codex.status_changed.connect(self._on_data)
         pet.codex.stats_changed.connect(self._on_data)
+        self.bind_providers()
         self.select_provider(self.provider)
+
+    def bind_providers(self):
+        for p in self._bound_providers:
+            try:
+                p.changed.disconnect(self._on_data)
+            except (RuntimeError, TypeError):
+                pass
+        self._bound_providers = []
+        for p in getattr(self.pet, "providers", {}).values():
+            if p.kind in ("claude", "codex"):
+                continue
+            try:
+                p.changed.connect(self._on_data)
+                self._bound_providers.append(p)
+            except Exception:
+                pass
 
     def _icon_button(self, text, tip, slot):
         btn = QPushButton(text)
@@ -1762,6 +2140,14 @@ class UsagePanel(QWidget):
         return btn
 
     def _refresh_now(self):
+        if self.section == "providers":
+            count = 0
+            for p in getattr(self.pet, "providers", {}).values():
+                if p.kind not in ("claude", "codex"):
+                    p.refresh(force=True)
+                    count += 1
+            self.status.setText(f"正在刷新 {count} 个额度来源……" if count else "没有可刷新的其它额度来源")
+            return
         (self.pet.codex if self.provider=='codex' else self.hub).refresh_quota(force=True)
         self.status.setText("正在刷新……")
 
