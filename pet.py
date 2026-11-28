@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""通过命令行控制桌宠、Mini、面板和小组件。
+"""通过命令行控制桌宠、面板和小组件。
 
 不管你在用 chat、Cowork、还是在剪视频，敲一句就能让桌宠换状态。
 任何能跑命令的东西都能调它，脚本、快捷方式、别的程序都行。
@@ -20,7 +20,6 @@
     pet.bat usage               看额度还剩多少、今天用了多少
     pet.bat sessions            看每个 Claude / Codex 会话在干什么
     pet.bat panel [页]           打开面板：额度 / 统计 / 会话 / 电脑 / codex
-    pet.bat mini [tasks]        打开迷你聊天窗，或迷你任务页
     pet.bat widget <名字> <值> [秒]   在面板里放个小组件，比如 pet.bat widget 构建 通过 600
     pet.bat status              打印她现在的状态
     pet.bat                     列出所有能用的词
@@ -55,7 +54,7 @@ ALIASES = {
     "idle": "wake", "待机": "wake", "wake": "wake",
     "away": "away", "back": "back",
 }
-SPECIAL = ["say", "run", "usage", "sessions", "panel", "widget", "status", "mini"]
+SPECIAL = ["say", "run", "usage", "sessions", "panel", "widget", "status"]
 
 # 这几个是"桌宠自己的"事件，不该被算进 Claude Code 的统计
 LOCAL_DONE = {"done": "cmd_done", "tool_failed": "cmd_failed", "tool_bash": "cmd_start"}
@@ -131,13 +130,6 @@ def main():
             return not_running(port, err)
         print(f"她现在：{st.get('state')}（常驻 {st.get('base')}）")
         return 0
-
-    if word == 'mini':
-        try:
-            call('/e/mini',port,{'text':' '.join(rest)})
-            return 0
-        except Exception as err:
-            return not_running(port,err)
 
     if word in ("usage", "额度", "用量"):
         try:

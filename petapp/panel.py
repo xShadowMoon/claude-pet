@@ -719,7 +719,7 @@ class SessionsPage(QWidget):
         lay.addWidget(self.widget_box)
         note='只列出 Claude 会话。点一个会话打开原窗口；需要确认时仍可用桌宠的确认卡片。'
         if provider=='codex':
-            note='只列出 Codex 会话。外部会话的确认请回原窗口处理；Mini 发起的请求可在 Mini 内处理。'
+            note='只列出 Codex 会话。需要确认时请回原窗口处理。'
         lay.addWidget(make_label(note, "tiny", wrap=True))
         lay.addStretch(1)
 
@@ -1164,7 +1164,7 @@ class UsagePanel(QWidget):
         self.refresh()
 
     def show_tab(self, idx):
-        # Preserve the public CLI/mini shortcuts from earlier releases.
+        # 保留老版本命令行里 pet.bat panel <数字> 的页码。
         routes={0:('claude','quota'),1:('claude','stats'),2:('claude','sessions'),
                 4:('codex','quota'),5:('codex','sessions'),6:('codex','stats')}
         if idx==3:

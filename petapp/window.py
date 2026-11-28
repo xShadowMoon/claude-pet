@@ -38,8 +38,6 @@ from .approval import ApprovalCard
 from .bubble import Bubble
 from .common import APP_DIR, ASSET_DIR, data_path, fmt_clock, fmt_money, fmt_span, fmt_tokens
 from .codex import CodexMonitor
-from .chat import ChatHub
-from .hotkey import MiniHotkey
 from .hud import QuotaHud
 from .server import BRIDGE, PENDING, STATUS, EventServer
 from .sessions import STATE_RGB, Session, SessionTracker, clip, project_of
@@ -215,10 +213,6 @@ class Pet(QWidget):
         self.codex.quota_changed.connect(self.on_codex_quota)
         self.codex.status_changed.connect(self.on_codex_quota)
         self._codex_marks = {}
-        self.chat = ChatHub()
-        self.mini = None
-        self._mini_request_keys = set()
-        self.chat.changed.connect(self._mini_changed)
         self.card = ApprovalCard()
         self.card.decided.connect(self.on_card_decided)
         self.card.focus_requested.connect(self.focus_session)
@@ -261,8 +255,6 @@ class Pet(QWidget):
         self._last_tick = time.time()
 
         self._build_tray()
-        self.mini_hotkey = MiniHotkey(self.open_mini)
-        self._mini_changed()
         self.usage.start()
         self.codex.start()
         QTimer.singleShot(350, self.on_codex_quota)
@@ -315,13 +307,9 @@ class Pet(QWidget):
 
     def _derived_base(self):
         """按会话和专注模式，现在该摆什么常驻表情。都没有就返回 None。"""
-        if self.chat.requests:
-            return 'waiting'
         shown = self.tracker.display()
         if shown:
             return shown
-        if any(self.chat.busy.values()):
-            return 'thinking'
         if self.focus_on:
             return "working" if self.focus_phase == "work" else "resting"
         return None
@@ -339,9 +327,6 @@ class Pet(QWidget):
 
     def trigger(self, name, data, from_hook=True):
         data = data or {}
-        if name == 'mini':
-            self.open_mini(force_show=True, tab=1 if data.get('text') in ('tasks','任务') else 0)
-            return
         if name == "say":
             text = (data.get("text") or "").strip()
             if text:
@@ -448,17 +433,6 @@ class Pet(QWidget):
             self.tracker.sessions.pop(sid,None)
             self._refresh_views()
             return
-        for record in self.chat.records.values():
-            if record.get('provider')!='codex' or 'codex:'+record.get('session_id','')!=sid:
-                continue
-            if record.get('last_status') in ('completed','interrupted','error') and \
-                    data.get('last_event_at',0)<=record.get('finished_at',0):
-                status=record['last_status']
-                data=dict(data,state='error' if status=='error' else 'idle',kind='idle',
-                          turn_started_at=None,activity='Mini 已停止' if status=='interrupted' else 'Mini 已结束')
-                if status!='completed':
-                    data['event']=None
-            break
         now = time.time()
         if data.get('bootstrap') and data['state'] == 'idle' and self.idle_cleanup_min and \
                 now - data['last_event_at'] > self.idle_cleanup_min * 60:
@@ -778,45 +752,6 @@ class Pet(QWidget):
         self.panel.show_near(self.frameGeometry())
         self.usage.refresh_quota()
 
-    def open_mini(self, force_show=False, tab=None):
-        from .mini import MiniWindow
-        if self.mini is None:
-            self.mini = MiniWindow(self)
-        if self.mini.isVisible() and not force_show and tab is None:
-            self.mini.hide()
-            return
-        if tab is not None:
-            self.mini.show_tab(tab)
-        self.mini.show_near(self.frameGeometry())
-        STATUS.setdefault('mini',{})['visible']=True
-
-    def _mini_changed(self):
-        for provider in ('claude','codex'):
-            record=self.chat.record(provider)
-            if not self.chat.busy[provider] and record.get('last_status') in ('completed','interrupted','error'):
-                sid=('codex:' if provider=='codex' else '')+record.get('session_id','')
-                s=self.tracker.sessions.get(sid)
-                if s is not None and s.last_event_at<=record.get('finished_at',0):
-                    s.state='error' if record['last_status']=='error' else 'idle'
-                    s.kind='idle'
-                    s.turn_started_at=None
-                    s.waiting_for=''
-                    s.activity=self.chat.activity[provider]
-        STATUS['mini'] = {'busy':dict(self.chat.busy),'activity':dict(self.chat.activity),
-                          'waiting':len(self.chat.requests),
-                          'visible':bool(self.mini is not None and self.mini.isVisible()),
-                          'hotkey':getattr(getattr(self,'mini_hotkey',None),'label','点桌宠打开')}
-        keys = set(self.chat.requests)
-        new_requests = keys - self._mini_request_keys
-        self._mini_request_keys = keys
-        if new_requests and not self.dnd:
-            self.open_mini(force_show=True,tab=0)
-            request = next(iter(self.chat.requests.values()))
-            self.mini.select_provider(request['provider'])
-            self.base_state = 'waiting'
-            self._overlay_until = 0.
-            self._apply_state('waiting')
-
     def on_quota(self):
         five = self.usage.window("five_hour")
         week = self.usage.window("seven_day")
@@ -1006,14 +941,6 @@ class Pet(QWidget):
             self.stats = {}
             self._save_stats()
         self.tracker.cleanup(self.idle_cleanup_min * 60, now)
-        if self.chat.requests:
-            # A live Mini approval is more authoritative than delayed JSONL events.
-            for (provider,_),req in self.chat.requests.items():
-                record = self.chat.record(provider)
-                sid = ('codex:' if provider == 'codex' else '') + record.get('session_id','')
-                s = self.tracker.sessions.get(sid)
-                if s is not None:
-                    s.state, s.kind, s.waiting_for = 'waiting','waiting','Mini 在等你处理'
         for wid, w in list(self.widgets.items()):
             if w["ttl"] and now - w["at"] > w["ttl"]:
                 del self.widgets[wid]
@@ -1441,7 +1368,6 @@ class Pet(QWidget):
 
         if not was_drag:
             self.play_once("patted")
-            self.open_mini()
         else:
             self._throw()
             self._save_position()
@@ -1536,13 +1462,6 @@ class Pet(QWidget):
 
     def build_menu(self):
         menu = QMenu(self)
-        mini = QAction('迷你聊天 / 任务窗口',menu)
-        mini.triggered.connect(lambda:self.open_mini(force_show=True))
-        menu.addAction(mini)
-        hotkey = getattr(self,'mini_hotkey',None)
-        if hotkey:
-            self._info(menu, 'Mini 快捷键：' + hotkey.label)
-
         self._info(menu, f"当前：{STATES[self.state]['label']}{self.focus_left_text()}")
         self._info(menu, self.usage.brief())
         self._info(menu, self._sessions_line())
@@ -1933,7 +1852,7 @@ class Pet(QWidget):
 
     def _on_tray(self, reason):
         if reason == QSystemTrayIcon.Trigger:
-            self.open_mini()
+            self.open_panel()
         elif reason == QSystemTrayIcon.DoubleClick:
             self.show()
             self.raise_()
@@ -1955,7 +1874,7 @@ class Pet(QWidget):
             folder = data_path("debug")
             os.makedirs(folder, exist_ok=True)
             for name, w in (("pet", self), ("hud", self.hud), ("bubble", self.bubble),
-                            ("card", self.card), ("panel", self.panel), ("mini",self.mini)):
+                            ("card", self.card), ("panel", self.panel)):
                 path = os.path.join(folder, name + ".png")
                 if w is not None and w.isVisible():
                     w.grab().save(path)
@@ -1967,8 +1886,6 @@ class Pet(QWidget):
             self.panel.hide()
         elif what == "restart":
             self.restart_app()
-        elif what == 'mini':
-            self.open_mini(force_show=True,tab=int(q.get('tab') or 0))
 
     # ==================================================================
     def quit_app(self):
@@ -1981,10 +1898,6 @@ class Pet(QWidget):
         self.card.hide()
         if self.panel is not None:
             self.panel.hide()
-        if self.mini is not None:
-            self.mini.hide()
-        self.mini_hotkey.close()
-        self.chat.close()
         self.usage.stop()
         self.codex.stop()
         self.server.stop()
