@@ -21,7 +21,7 @@
 | [states.py](states.py) | 定义角色动作和事件到表情的映射 |
 | [sync_hub.py](sync_hub.py) | 多设备同步中心：只收局域网 / Tailscale、要密钥、按回复哈希跨设备去重 |
 | [sysinfo.py](sysinfo.py) | 采集 CPU、内存、显卡、磁盘和网速 |
-| [usage.py](usage.py) | 获取 Claude 额度并汇总本机 token 与估算费用 |
+| [usage.py](usage.py) | 获取 Claude 额度，汇总本机和桌面版的 token 与估算费用（每日汇总永久保留）、价格表 |
 | [usage_cli.py](usage_cli.py) | 令牌不能用时跑一次命令行版 `/usage` 读额度，顺带让 Claude Code 自己续期 |
 | [window.py](window.py) | 协调桌宠渲染、物理交互、悬停血条与双助手 |
 | [winutil.py](winutil.py) | 处理 Windows 窗口定位、进程关系和单实例锁 |
