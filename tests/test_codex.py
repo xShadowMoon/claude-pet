@@ -6,8 +6,9 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest.mock import Mock, patch
 
-from petapp.codex import CodexReader, normalize_limits, tool_description
+from petapp.codex import CodexMonitor, CodexReader, normalize_limits, tool_description
 from petapp.sessions import SessionTracker
 
 
@@ -122,6 +123,34 @@ class CodexReaderTests(unittest.TestCase):
         self.assertIsNone(normalize_limits({}, self.now))
         self.assertIsNone(normalize_limits(None, self.now))
 
+    def test_account_rpc_uses_codex_bucket_and_camelcase(self):
+        raw = {'rateLimits': {'limitId': 'premium', 'primary': {'usedPercent': 99}},
+               'rateLimitsByLimitId': {'codex': {'limitId': 'codex', 'planType': 'plus',
+                   'primary': {'usedPercent': 12, 'windowDurationMins': 300, 'resetsAt': self.now + 500},
+                   'secondary': {'usedPercent': 34, 'windowDurationMins': 10080}}}}
+        q = normalize_limits(raw, self.now, source='codex_account')
+        self.assertEqual(q['source'], 'codex_account')
+        self.assertEqual(q['plan'], 'plus')
+        self.assertEqual([w['used'] for w in q['windows']], [12, 34])
+        self.assertEqual(q['windows'][0]['resets_at'], self.now + 500)
+
+    def test_sparse_update_preserves_weekly_observation_age(self):
+        previous = normalize_limits({'primary': {'used_percent': 10},
+                                     'secondary': {'used_percent': 20}, 'plan_type': 'plus'}, self.now)
+        q = normalize_limits({'primary': {'used_percent': 30}, 'secondary': None,
+                              'plan_type': None}, self.now + 600, previous)
+        self.assertEqual(q['plan'], 'plus')
+        self.assertEqual(q['windows'][1]['used'], 20)
+        self.assertEqual(q['windows'][1]['fetched_at'], self.now)
+        self.assertEqual(q['windows'][0]['fetched_at'], self.now + 600)
+
+    def test_other_bucket_and_invalid_numbers_do_not_replace_codex(self):
+        self.assertIsNone(normalize_limits({'limit_id': 'premium',
+                                           'primary': {'used_percent': 100}}, self.now))
+        self.assertIsNone(normalize_limits({'primary': {'used_percent': float('nan')}}, self.now))
+        self.assertIsNone(normalize_limits({'primary': {'used_percent': 10,
+                                                        'resets_at': float('inf')}}, self.now))
+
     def test_desktop_file_changes_map(self):
         self.poll()
         self.write('event_msg', {'type':'item_completed', 'item':{'type':'FileChange',
@@ -156,6 +185,69 @@ class CodexReaderTests(unittest.TestCase):
         self.poll()
         self.path.unlink()
         self.assertEqual(self.poll(),[{'id':'codex:abc','removed':True}])
+
+
+class CodexQuotaTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cache = patch('petapp.codex.load_json', return_value=None)
+        self.cache.start()
+        self.save = patch('petapp.codex.save_json').start()
+        self.monitor = CodexMonitor(Path(self.tmp.name))
+        self.transport = patch('petapp.chat.CodexTransport').start().return_value
+
+    def tearDown(self):
+        patch.stopall()
+        self.tmp.cleanup()
+
+    def test_account_query_updates_both_bars_and_closes_connection(self):
+        self.transport.read_rate_limits.return_value = {'rateLimits': {
+            'limitId': 'codex', 'primary': {'usedPercent': 23}, 'secondary': {'usedPercent': 45}}}
+        self.assertTrue(self.monitor._fetch_quota())
+        self.assertEqual(self.monitor.window('five_hour')['used'], 23)
+        self.assertEqual(self.monitor.window('seven_day')['used'], 45)
+        self.assertEqual(self.monitor.quota['source'], 'codex_account')
+        self.transport.close.assert_called_once()
+        self.assertFalse(self.monitor.quota_refreshing)
+
+    def test_query_failure_retains_cached_values_and_reports_error(self):
+        old = normalize_limits({'primary': {'used_percent': 40}}, time.time() - 1000)
+        self.monitor.quota = old
+        self.transport.read_rate_limits.side_effect = RuntimeError('offline')
+        self.assertFalse(self.monitor._fetch_quota())
+        self.assertIs(self.monitor.quota, old)
+        self.assertIn('offline', self.monitor.quota_error)
+        self.assertTrue(self.monitor.window('five_hour')['stale'])
+        self.assertIn('待更新', self.monitor.brief())
+        self.transport.close.assert_called_once()
+
+    def test_empty_reply_never_invents_full_allowance(self):
+        self.transport.read_rate_limits.return_value = {'rateLimits': {'primary': None, 'secondary': None}}
+        self.assertFalse(self.monitor._fetch_quota())
+        self.assertIsNone(self.monitor.window('five_hour'))
+
+    def test_older_transcript_cannot_overwrite_account_result(self):
+        latest = normalize_limits({'primary': {'used_percent': 60}}, 2000, source='codex_account')
+        self.monitor._accept_quota(latest)
+        self.monitor._accept_quota(normalize_limits({'primary': {'used_percent': 10}}, 1000))
+        self.assertEqual(self.monitor.quota['windows'][0]['used'], 60)
+
+    def test_sparse_log_cannot_regress_newer_weekly_account_value(self):
+        account = normalize_limits({'primary': {'used_percent': 30},
+                                    'secondary': {'used_percent': 40}}, 2000, source='codex_account')
+        stale = normalize_limits({'primary': {'used_percent': 10},
+                                  'secondary': {'used_percent': 20}}, 1000)
+        self.monitor._accept_quota(account)
+        log = normalize_limits({'primary': {'used_percent': 35}}, 2100, stale)
+        self.monitor._accept_quota(log)
+        self.assertEqual(self.monitor.window('five_hour')['used'], 35)
+        self.assertEqual(self.monitor.window('seven_day')['used'], 40)
+        self.assertEqual(self.monitor.window('seven_day')['fetched_at'], 2000)
+
+    def test_refresh_wakes_account_worker_as_well_as_log_reader(self):
+        self.monitor.refresh_quota(force=True)
+        self.assertTrue(self.monitor._quota_wake.is_set())
+        self.assertTrue(self.monitor._wake.is_set())
 
 
 if __name__ == '__main__':

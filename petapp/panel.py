@@ -354,7 +354,7 @@ class QuotaPage(QWidget):
         q = hub.quota or {}
         five = hub.window("five_hour")
         week = hub.window("seven_day")
-        has = bool(q.get("windows"))
+        has = bool(hub.windows())
         self.empty.setVisible(not has)
         for w in (self.money_box, self.mix_box):
             w.setVisible(has)
@@ -362,7 +362,13 @@ class QuotaPage(QWidget):
             self.five_box.hide()
             self.week_box.hide()
             self.other_box.hide()
-            self.empty.setText(hub.quota_error or "正在向 Anthropic 要额度数据…")
+            text = hub.stale_note() or hub.quota_error or "正在向 Anthropic 要额度数据…"
+            old = {w.get("key"): w for w in q.get("windows") or []}
+            if old.get("five_hour") or old.get("seven_day"):
+                bits = [f"{name} 已用 {old[k]['used']:.0f}%" for k, name in (("five_hour", "5 小时"), ("seven_day", "本周"))
+                        if old.get(k)]
+                text += "\n\n上次拿到的数字：" + "，".join(bits) + "。现在是多少不知道。"
+            self.empty.setText(text)
             return
 
         self.five_box.setVisible(five is not None)
@@ -402,6 +408,11 @@ class QuotaPage(QWidget):
                 text = f"这个窗口里本机记录到 {fmt_tokens(win[0])} tokens，按 API 价约 {fmt_money(win[1])}"
                 if per:
                     text += f"（1% ≈ {fmt_money(per)}）"
+            share = hub.other_share("five_hour")
+            if share:
+                text = (text + "\n" if win and win[0] else "") + \
+                    f"已用的 {used:.0f}% 里，这台电脑大约占 {share[0]:.0f}%，另外约 {share[1]:.0f}% 是在别处用的（别的电脑、网页、手机）"
+            if (win and win[0]) or share:
                 self.five_local.setText(text)
                 self.five_local.show()
             else:
@@ -422,9 +433,13 @@ class QuotaPage(QWidget):
             else:
                 self.week_reset.setText("已经重置了，等下一次刷新" if week.get("after_reset") else "")
             win = hub.local_window("seven_day")
+            share = hub.other_share("seven_day")
             self.week_local.setVisible(bool(win and win[0]))
             if win and win[0]:
-                self.week_local.setText(f"这一周本机记录到 {fmt_tokens(win[0])} tokens，按 API 价约 {fmt_money(win[1])}")
+                text = f"这一周本机记录到 {fmt_tokens(win[0])} tokens，按 API 价约 {fmt_money(win[1])}"
+                if share:
+                    text += f"\n已用的 {used:.0f}% 里，这台电脑大约占 {share[0]:.0f}%，另外约 {share[1]:.0f}% 是在别处用的"
+                self.week_local.setText(text)
 
         self._fill_others([w for w in hub.windows() if w["key"] not in ("five_hour", "seven_day")])
 
@@ -590,8 +605,12 @@ class StatsPage(QWidget):
         self._key = key
         s = snap.get(self.range) or {}
         self.money.set_value(s.get("cost", 0.0))
-        self.totals.setText(f"{fmt_tokens(s.get('tokens', 0))} tokens · {s.get('msgs', 0)} 条回复 · "
-                            f"{s.get('nsessions', 0)} 个会话")
+        totals = (f"{fmt_tokens(s.get('tokens', 0))} tokens · {s.get('msgs', 0)} 条回复 · "
+                  f"{s.get('nsessions', 0)} 个会话")
+        devices = s.get("devices") or []
+        if len(devices) > 1:        # 接了别的电脑的记录，就分开列出每台各用了多少
+            totals += "\n" + "　".join(f"{name} {fmt_money(c)}（{fmt_tokens(t)}）" for name, c, t in devices)
+        self.totals.setText(totals)
         for k, lab in self.tok.items():
             lab.setText(fmt_tokens(s.get(k, 0)))
         if self.range == "r1":
@@ -764,8 +783,8 @@ class CodexPage(QWidget):
         self.tokens = make_label("", "sub", wrap=True)
         col.addWidget(self.tokens)
         lay.addWidget(box)
-        lay.addWidget(make_label("额度来自 Codex 自己保存的本机记录，工作时自动更新。"
-                                "暂停使用后数字可能较旧，下一次 Codex 请求会刷新。\n"
+        lay.addWidget(make_label("每 2 分钟向 Codex 查询账户额度，也会读取本机用量记录。"
+                                "点击右上角 ↻ 可以立即查询；失败时保留上次数据并显示提示。\n"
                                 "这里显示实际 token 数，不把订阅额度换算成美元。", "tiny", wrap=True))
         lay.addStretch(1)
 
@@ -773,21 +792,24 @@ class CodexPage(QWidget):
         hub = self.pet.codex
         plan = (hub.quota or {}).get('plan')
         self.info.setText(('Codex · ' + plan.capitalize() if plan else 'Codex') + '\n' +
-                          (hub.error or ('本机记录 · ' + fmt_ago((hub.quota or {}).get('fetched_at')) + '更新')))
+                          (hub.error or hub.quota_status()))
         for key, (value, bar, note) in self.rows.items():
             w = hub.window(key)
             if not w:
                 value.setText('等待 Codex 用量记录')
                 bar.set(0, MUTED)
-                note.setText('在 Codex 里发送一条消息后，会自动读到用量。')
+                note.setText(hub.quota_error or '正在查询账户额度，也可以点右上角 ↻ 重试。')
                 continue
             remain = max(0., 100. - w['used'])
-            value.setText(f"剩 {remain:.0f}% · 已用 {w['used']:.0f}%")
+            cached = '（缓存）' if w.get('expired') or w.get('stale') else ''
+            value.setText(f"剩 {remain:.0f}% · 已用 {w['used']:.0f}%{cached}")
             bar.set(remain / 100., remain_rgb(remain))
             reset = w.get('resets_at')
             text = f'{fmt_clock(reset)} 重置' if reset else '没有重置时间'
             if w.get('expired'):
                 text += ' · 已过重置时间，等待 Codex 新数据'
+            elif w.get('stale'):
+                text += ' · 数据较旧，请刷新'
             elif reset:
                 text += f' · 还有 {fmt_span(reset - time.time())}'
             note.setText(text)
@@ -1093,6 +1115,7 @@ class UsagePanel(QWidget):
         hub.quota_changed.connect(self._on_data)
         hub.local_changed.connect(self._on_data)
         pet.codex.quota_changed.connect(self._on_data)
+        pet.codex.status_changed.connect(self._on_data)
         pet.codex.stats_changed.connect(self._on_data)
         self.select_provider(self.provider)
 
@@ -1168,7 +1191,8 @@ class UsagePanel(QWidget):
             return '电脑状态 · Claude 和 Codex 共用'
         if self.provider == 'codex':
             local=self.pet.codex.local or {}
-            return self.pet.codex.error or ('仅 Codex 数据 · '+fmt_ago(local.get('at'))+'整理')
+            return self.pet.codex.error or (self.pet.codex.quota_status() +
+                                           ' · 本机统计 ' + fmt_ago(local.get('at'))+'整理')
         bits = []
         q = self.hub.quota
         if q:

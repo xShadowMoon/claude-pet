@@ -16,6 +16,9 @@ import glob
 import json
 import os
 import re
+import shutil
+import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -31,6 +34,7 @@ from .common import (claude_home, data_path, day_key, fmt_clock, fmt_money,
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 QUOTA_INTERVAL_S = 300      # 平时五分钟问一次
 QUOTA_MIN_GAP_S = 45        # 再急也不比这更勤，免得被限流
+QUOTA_FRESH_S = 30 * 60     # 额度数据超过这么久没更新，就不再当成现在的数字显示
 SCAN_INTERVAL_S = 30        # 本地记录半分钟扫一次，只读新增的部分
 TURN_DELAY_S = 1.5          # 一轮结束后等一下再算账，对话记录是异步写的
 KEEP_DAYS = 62
@@ -155,6 +159,41 @@ def usage_cost(model, u, overrides):
 # 本机对话记录
 # ---------------------------------------------------------------------------
 
+LOCAL_DEVICE = "这台电脑"
+
+
+def extra_roots_path():
+    return data_path("extra_roots.txt")
+
+
+def load_extra_roots():
+    """别的电脑同步 / 共享过来的对话记录文件夹。每行一个：名字=路径。"""
+    out = []
+    try:
+        with open(extra_roots_path(), "r", encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        line = line.strip().lstrip("\ufeff")
+        if not line or line.startswith("#"):
+            continue
+        name, sep, path = line.partition("=")
+        if not sep:
+            name, path = "", line
+        path = path.strip().strip('"')
+        if path:
+            out.append((name.strip() or os.path.basename(path.rstrip("\\/")) or "另一台电脑", path))
+    return out
+
+
+def save_extra_roots(roots):
+    with open(extra_roots_path(), "w", encoding="utf-8") as fh:
+        fh.write("# 别的电脑的 Claude Code 对话记录文件夹（那台电脑的 .claude\\projects），每行：名字=路径\n")
+        for name, path in roots:
+            fh.write(f"{name}={path}\n")
+
+
 class TranscriptScanner:
     """增量扫描 ~/.claude/projects 下的对话记录。
 
@@ -165,6 +204,7 @@ class TranscriptScanner:
 
     def __init__(self):
         self.root = os.path.join(claude_home(), "projects")
+        self.extra_roots = load_extra_roots()
         self.cache_path = data_path("usage_cache.json")
         self.overrides = load_price_overrides()
         self.files = {}       # 路径 -> {"pos": 读到哪, "last": 最后一条回复}
@@ -216,20 +256,25 @@ class TranscriptScanner:
     def scan_all(self):
         changed = False
         old_edge = time.time() - KEEP_DAYS * 86400
-        for path in glob.glob(os.path.join(self.root, "**", "*.jsonl"), recursive=True):
-            key = os.path.normcase(os.path.abspath(path))
-            info = self.files.get(key)
+        for dev, root in [(LOCAL_DEVICE, self.root)] + list(self.extra_roots):
             try:
-                st = os.stat(path)
+                paths = glob.glob(os.path.join(root, "**", "*.jsonl"), recursive=True)
             except OSError:
-                continue
-            if info is not None and info.get("pos") == st.st_size:
-                continue
-            if info is None and st.st_mtime < old_edge:
-                self.files[key] = {"pos": st.st_size, "last": None}
-                continue
-            if self.scan_file(path):
-                changed = True
+                continue            # 共享盘没连上之类的，下次再试
+            for path in paths:
+                key = os.path.normcase(os.path.abspath(path))
+                info = self.files.get(key)
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                if info is not None and info.get("pos") == st.st_size:
+                    continue
+                if info is None and st.st_mtime < old_edge:
+                    self.files[key] = {"pos": st.st_size, "last": None}
+                    continue
+                if self.scan_file(path, dev):
+                    changed = True
         self.ready = True
         return changed
 
@@ -241,11 +286,12 @@ class TranscriptScanner:
             changed = self.scan_file(f) or changed
         return changed
 
-    def scan_file(self, path):
+    def scan_file(self, path, dev=LOCAL_DEVICE):
         key = os.path.normcase(os.path.abspath(path))
         info = self.files.get(key)
         if info is None:
             info = self.files[key] = {"pos": 0, "last": None}
+        self._dev = dev
         try:
             size = os.path.getsize(path)
         except OSError:
@@ -366,6 +412,10 @@ class TranscriptScanner:
             st = self.sess.setdefault(sid, [0, 0.0])
             st[0] += total
             st[1] += cost
+        dev = getattr(self, "_dev", LOCAL_DEVICE)
+        v = d.setdefault("dev", {}).setdefault(dev, [0.0, 0])
+        v[0] += cost
+        v[1] += total
         self.recent.append([ts, total, cost])
 
     # ---------------- 汇总 ----------------
@@ -385,7 +435,7 @@ class TranscriptScanner:
         today = datetime.date.today()
         keys = [(today - datetime.timedelta(days=i)).isoformat() for i in range(ndays)][::-1]
         tot = {"cost": 0.0, "in": 0, "out": 0, "cr": 0, "cw": 0, "msgs": 0}
-        models, sess, series = {}, {}, []
+        models, sess, series, devs = {}, {}, [], {}
         for day in keys:
             d = self.days.get(day)
             if not d:
@@ -403,6 +453,11 @@ class TranscriptScanner:
                 s = sess.setdefault(sid, [0.0, 0])
                 s[0] += vals[0]
                 s[1] += vals[1]
+            for name, vals in (d.get("dev") or {}).items():
+                v = devs.setdefault(name, [0.0, 0])
+                v[0] += vals[0]
+                v[1] += vals[1]
+        tot["devices"] = sorted(([name, v[0], v[1]] for name, v in devs.items()), key=lambda r: -r[1])
         tot["tokens"] = tot["in"] + tot["out"] + tot["cr"] + tot["cw"]
         tot["models"] = sorted(([name, v[0], v[1], v[2]] for name, v in models.items()), key=lambda r: -r[1])
         tot["sessions"] = sorted(([sid, self.title_of(sid), v[0], v[1]] for sid, v in sess.items()),
@@ -513,12 +568,25 @@ def parse_quota(data, plan=""):
             "money": money, "extra": extra_info, "breakdown": mix}
 
 
+def nudge_cli_refresh():
+    """令牌过期时，让命令行版 Claude Code 自己检查一次登录状态（它会顺手续期）。
+    只是运行它自带的 claude auth status，桌宠自己不碰令牌。"""
+    exe = shutil.which("claude")
+    if not exe:
+        return
+    try:
+        subprocess.run([exe, "auth", "status"], capture_output=True, timeout=25,
+                       creationflags=0x08000000 if sys.platform.startswith("win") else 0)
+    except Exception:
+        pass
+
+
 def fetch_quota():
     cred = read_credentials()
     if cred is None:
-        raise QuotaError("none", "没找到 Claude Code 的登录信息，在命令行里登录一次就有了")
+        raise QuotaError("none", "命令行版 Claude Code 没登录，拿不到额度。在终端里运行 claude auth login 登录一次就好")
     if cred["expires"] and cred["expires"] < time.time() + 30:
-        raise QuotaError("auth", "登录令牌过期了，用一下 Claude Code 它会自己续上")
+        raise QuotaError("expired", "登录令牌过期了，正在等命令行版 Claude Code 把它续上")
     req = urllib.request.Request(USAGE_URL, headers={
         "Authorization": "Bearer " + cred["token"],
         "anthropic-beta": "oauth-2025-04-20",
@@ -530,7 +598,7 @@ def fetch_quota():
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as err:
         if err.code in (401, 403):
-            raise QuotaError("auth", "登录令牌失效了，用一下 Claude Code 它会自己续上")
+            raise QuotaError("expired", "登录令牌失效了，正在等命令行版 Claude Code 把它续上")
         if err.code == 429:
             raise QuotaError("rate", "问得太勤被限流了，过一会儿再试")
         raise QuotaError("net", f"额度接口返回了 {err.code}")
@@ -567,6 +635,9 @@ class UsageHub(QObject):
         self._tasks = []
         self._tlock = threading.Lock()
         self._threads = []
+        self._nudged_at = 0.0
+        calib = load_json(data_path("calib.json"))
+        self.calib = calib if isinstance(calib, dict) else {}
         cached = load_json(data_path("quota.json"))
         if isinstance(cached, dict) and isinstance(cached.get("windows"), list):
             self.quota = cached
@@ -643,7 +714,35 @@ class UsageHub(QObject):
 
     # ---------------- 查询 ----------------
 
+    def quota_fresh(self):
+        return self.quota_age() < QUOTA_FRESH_S
+
+    def stale_note(self):
+        """额度数字不能信的时候，给界面一句解释；能信就返回空。"""
+        if self.quota_fresh():
+            return ""
+        why = self.quota_error or "额度数据还没拿到"
+        if self.quota and self.quota.get("fetched_at"):
+            why += f"（上次更新是{fmt_span(self.quota_age())}前，旧数字不显示了）"
+        return why
+
+    def hud_note(self):
+        if self.quota_fresh():
+            return ""
+        if "没登录" in self.quota_error:
+            return "需要登录"
+        if "令牌" in self.quota_error:
+            return "登录过期"
+        return "额度拿不到" if self.quota_error else "额度 ?"
+
+    def set_extra_roots(self, roots):
+        save_extra_roots(roots)
+        self.scanner.extra_roots = list(roots)
+        self._swake.set()
+
     def window(self, key):
+        if not self.quota_fresh():
+            return None                # 太久没更新的数字不拿出来冒充现在的
         for w in (self.quota or {}).get("windows", []):
             if w.get("key") == key:
                 out = dict(w)
@@ -686,13 +785,51 @@ class UsageHub(QObject):
             return None
         return (100.0 - u1) / ((u1 - u0) / (t1 - t0))
 
-    def cost_per_percent(self):
-        """5 小时额度的 1% 大约值多少美元（按本机记录和已用百分比对出来的）。"""
-        w = self.window("five_hour")
-        win = self.local_window("five_hour")
-        if not w or not win or w.get("after_reset") or w["used"] < 5 or win[1] < 0.5:
+    def _window_ratio(self, key, min_used):
+        w = self.window(key)
+        win = self.local_window(key)
+        if not w or not win or w.get("after_reset") or w["used"] < min_used or win[1] < 0.5:
             return None
         return win[1] / w["used"]
+
+    def _learn(self):
+        """记下每个额度窗口里"本机花的钱 / 已用百分比"。
+        别的设备也在用的时候这个比值会偏低，所以取历史上最高的那次当作 1% 的真实价值。"""
+        changed = False
+        for key in ("five_hour", "seven_day"):
+            ratio = self._window_ratio(key, 10)
+            w = self.window(key)
+            if ratio is None or not w or not w.get("resets_at"):
+                continue
+            book = self.calib.setdefault(key, {})
+            wid = str(int(w["resets_at"] // 600))
+            if ratio > book.get(wid, 0.0):
+                book[wid] = ratio
+                for old in sorted(book, key=int)[:-30]:
+                    del book[old]
+                changed = True
+        if changed:
+            save_json(data_path("calib.json"), self.calib)
+
+    def cost_per_percent(self, key="five_hour"):
+        """这个额度的 1% 大约值多少美元（按 API 价）。"""
+        book = self.calib.get(key) or {}
+        cur = self._window_ratio(key, 5)
+        vals = list(book.values()) + ([cur] if cur else [])
+        return max(vals) if vals else None
+
+    def other_share(self, key="five_hour"):
+        """已用的百分比里，大约有多少不是这台电脑用的。返回 (本机约占, 别处约占)，看不出来返回 None。"""
+        w = self.window(key)
+        per = self.cost_per_percent(key)
+        win = self.local_window(key)
+        if not w or w.get("after_reset") or not per or win is None or w["used"] < 5:
+            return None
+        local = min(w["used"], win[1] / per)
+        other = w["used"] - local
+        if other < max(3.0, 0.2 * w["used"]):
+            return None
+        return local, other
 
     def brief(self):
         parts = []
@@ -702,7 +839,7 @@ class UsageHub(QObject):
             parts.append(f"5h 已用 {f['used']:.0f}%")
         if w:
             parts.append(f"本周 {w['used']:.0f}%")
-        return " · ".join(parts) or (self.quota_error or "额度还没拿到")
+        return " · ".join(parts) or self.hud_note() or "额度还没拿到"
 
     def tooltip(self):
         lines = []
@@ -722,7 +859,9 @@ class UsageHub(QObject):
         today = (self.local or {}).get("r1") or {}
         if today.get("tokens"):
             lines.append(f"今天 {fmt_tokens(today['tokens'])} tokens，按 API 价约 {fmt_money(today.get('cost', 0))}")
-        if self.quota_error:
+        if self.stale_note():
+            lines.append(self.stale_note())
+        elif self.quota_error:
             lines.append(self.quota_error)
         lines.append("点一下打开用量面板")
         return "\n".join(lines)
@@ -734,14 +873,15 @@ class UsageHub(QObject):
             if w.get("resets_at"):
                 s += f"，{fmt_clock(w['resets_at'])} 重置"
             lines.append(s)
-        for m in (self.quota or {}).get("money", []):
+        for m in ((self.quota or {}).get("money", []) if self.quota_fresh() else []):
             lines.append(f"{m['label']}：剩 {fmt_money(m['remaining'])} / {fmt_money(m['limit'])}")
         today = (self.local or {}).get("r1") or {}
         if today:
             lines.append(f"今天：{fmt_tokens(today.get('tokens', 0))} tokens，按 API 价约 {fmt_money(today.get('cost', 0))}")
-        if self.quota_error:
-            lines.append(f"（{self.quota_error}）")
-        return {"lines": lines, "brief": self.brief(), "fetched_at": (self.quota or {}).get("fetched_at")}
+        if self.stale_note() or self.quota_error:
+            lines.append(f"（{self.stale_note() or self.quota_error}）")
+        return {"lines": lines, "brief": self.brief(), "fetched_at": (self.quota or {}).get("fetched_at"),
+                "fresh": self.quota_fresh()}
 
     # ---------------- 后台：额度 ----------------
 
@@ -787,6 +927,10 @@ class UsageHub(QObject):
                 if err.kind == "rate":
                     backoff = min(backoff * 2, 1800)
                     self._qdue = time.time() + backoff
+                elif err.kind == "expired" and time.time() - self._nudged_at > 600:
+                    self._nudged_at = time.time()
+                    nudge_cli_refresh()
+                    self._qdue = time.time() + 5
                 else:
                     self._qdue = time.time() + (90 if err.kind == "net" else 120)
             except Exception as err:
@@ -850,10 +994,13 @@ class UsageHub(QObject):
                 except Exception:
                     changed = False
                 next_scan = time.time() + SCAN_INTERVAL_S
-            if changed or ran or self._recompute or not self.local:
+            # 就算没有新记录，隔几分钟也重算一次：过了零点"今天"要清零，额度窗口也会往前挪
+            aged = time.time() - ((self.local or {}).get("at") or 0) > 300
+            if changed or ran or self._recompute or not self.local or aged:
                 self._recompute = False
                 try:
                     self.local = self.scanner.build_snapshot()
+                    self._learn()
                 except Exception:
                     pass
                 self.local_changed.emit()

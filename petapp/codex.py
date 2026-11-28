@@ -9,6 +9,7 @@ Never execute the tool-call text stored in a transcript.
 import datetime
 from contextlib import closing
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -27,6 +28,9 @@ DISCOVERY_SECONDS = 20
 TAIL_BYTES = 768 * 1024
 MAX_LINE_BYTES = 8 * 1024 * 1024
 ACTIVE_AGE = 24 * 3600
+QUOTA_REFRESH_SECONDS = 120
+QUOTA_RETRY_SECONDS = 60
+QUOTA_STALE_SECONDS = 360
 
 
 def codex_home():
@@ -50,31 +54,49 @@ def _path_key(value):
     return os.path.normcase(os.path.abspath(text))
 
 
-def normalize_limits(raw, at):
+def normalize_limits(raw, at, previous=None, source='codex_local'):
     if not isinstance(raw, dict):
         return None
-    # Some versions return a map of limit ids rather than one limit object.
+    # Account RPC uses camelCase; transcripts use snake_case. Only the Codex
+    # bucket belongs on these bars: premium/helper limits are separate buckets.
+    if 'rateLimits' in raw or 'rateLimitsByLimitId' in raw:
+        buckets = raw.get('rateLimitsByLimitId') or {}
+        raw = buckets.get('codex') or buckets.get('default') or raw.get('rateLimits') or {}
     if 'primary' not in raw and 'secondary' not in raw:
         raw = raw.get('codex') or raw.get('default') or {}
-    windows = []
+    if not isinstance(raw, dict) or (raw.get('limitId') or raw.get('limit_id') or 'codex') not in ('codex', 'default'):
+        return None
+    prior = previous or {}
+    windows = {w['key']: dict(w, fetched_at=w.get('fetched_at', prior.get('fetched_at', 0)))
+               for w in prior.get('windows', [])}
+    changed = False
     for field, default_key in (('primary', 'five_hour'), ('secondary', 'seven_day')):
         val = raw.get(field)
-        if not isinstance(val, dict) or val.get('used_percent') is None:
+        if not isinstance(val, dict):
+            continue
+        used_value = val.get('used_percent', val.get('usedPercent'))
+        if used_value is None:
             continue
         try:
-            used = float(val['used_percent'])
-            minutes = int(val.get('window_minutes') or (300 if field == 'primary' else 10080))
-            reset = float(val['resets_at']) if val.get('resets_at') is not None else None
-        except (ValueError, TypeError):
+            used = float(used_value)
+            minutes = int(val.get('window_minutes') or val.get('windowDurationMins') or
+                          (300 if field == 'primary' else 10080))
+            reset_value = val.get('resets_at', val.get('resetsAt'))
+            reset = float(reset_value) if reset_value is not None else None
+            if not math.isfinite(used) or minutes <= 0 or (reset is not None and not math.isfinite(reset)):
+                continue
+        except (ValueError, TypeError, OverflowError):
             continue
-        windows.append({'key': default_key, 'label': '5 小时' if minutes == 300 else
+        windows[default_key] = {'key': default_key, 'label': '5 小时' if minutes == 300 else
                         ('本周' if minutes == 10080 else f'{minutes} 分钟'),
                         'used': max(0., min(100., used)), 'resets_at': reset,
-                        'window_minutes': minutes})
-    if not windows:
+                        'window_minutes': minutes, 'fetched_at': at}
+        changed = True
+    if not changed:
         return None
-    return {'fetched_at': at, 'source': 'codex_local', 'plan': raw.get('plan_type') or '',
-            'windows': windows, 'credits': raw.get('credits') or {}}
+    return {'fetched_at': at, 'source': source,
+            'plan': raw.get('plan_type') or raw.get('planType') or prior.get('plan') or '',
+            'windows': list(windows.values()), 'credits': raw.get('credits') or prior.get('credits') or {}}
 
 
 def tool_description(name, raw):
@@ -310,7 +332,7 @@ class CodexReader:
                 last, size = info.get('last_token_usage') or {}, info.get('model_context_window')
                 if size:
                     s['context_pct'] = min(100., 100. * int(last.get('input_tokens') or 0) / size)
-                q = normalize_limits(p.get('rate_limits'), ts)
+                q = normalize_limits(p.get('rate_limits'), ts, self.quota)
                 if q and (not self.quota or ts >= self.quota['fetched_at']):
                     self.quota = q
             elif sub == 'item_completed':
@@ -368,12 +390,18 @@ class CodexMonitor(QObject):
         super().__init__()
         self.reader = CodexReader(root)
         self.quota = load_json(data_path('codex_quota.json'))
+        self.reader.quota = self.quota
         self.quota_error = ''
         self.local = {}
         self.stats = CodexStats(self.reader.root, data_path('codex_stats.json'))
         self.enabled = True
         self._stop = threading.Event()
         self._wake = threading.Event()
+        self._quota_wake = threading.Event()
+        self._quota_lock = threading.Lock()
+        self._quota_thread = None
+        self._quota_transport = None
+        self.quota_refreshing = False
         self._thread = None
         self._reset = False
         self.error = ''
@@ -383,20 +411,87 @@ class CodexMonitor(QObject):
             return
         self._thread = threading.Thread(target=self._loop, daemon=True, name='codex-pet-reader')
         self._thread.start()
+        self._quota_thread = threading.Thread(target=self._quota_loop, daemon=True, name='codex-pet-quota')
+        self._quota_thread.start()
 
     def stop(self):
         self._stop.set()
         self._wake.set()
+        self._quota_wake.set()
+        if self._quota_transport:
+            self._quota_transport.close()
         if self._thread:
             self._thread.join(timeout=2)
+        if self._quota_thread:
+            self._quota_thread.join(timeout=2)
 
     def refresh_quota(self, force=False):
         self._wake.set()
+        self._quota_wake.set()
 
     def set_enabled(self, on):
         self.enabled = bool(on)
         self._reset = bool(on)
         self._wake.set()
+        self._quota_wake.set()
+
+    def _accept_quota(self, q):
+        with self._quota_lock:
+            if self.quota and q['fetched_at'] <= self.quota['fetched_at']:
+                return
+            old = {w['key']: w for w in (self.quota or {}).get('windows', [])}
+            q = dict(q, windows=[old[w['key']] if w['key'] in old and
+                     old[w['key']].get('fetched_at', self.quota['fetched_at']) >
+                     w.get('fetched_at', q['fetched_at']) else w for w in q['windows']])
+            self.quota = q
+            self.reader.quota = q
+            save_json(data_path('codex_quota.json'), q)
+        self.quota_changed.emit()
+
+    def _fetch_quota(self):
+        from .chat import CodexTransport
+        transport = CodexTransport(lambda *_: None)
+        self._quota_transport = transport
+        self.quota_refreshing = True
+        self.status_changed.emit()
+        try:
+            if self._stop.is_set():
+                return False
+            raw = transport.read_rate_limits(str(Path.home()))
+            q = normalize_limits(raw, time.time(), source='codex_account')
+            if not q:
+                raise RuntimeError('账户没有返回 Codex 的窗口额度；请确认使用 ChatGPT 登录 Codex。')
+            if not self._stop.is_set():
+                self._accept_quota(q)
+                self.quota_error = ''
+            return True
+        except Exception as err:
+            self.quota_error = f'Codex 额度查询失败：{err}'
+            return False
+        finally:
+            transport.close()
+            self._quota_transport = None
+            self.quota_refreshing = False
+            self.status_changed.emit()
+
+    def _quota_loop(self):
+        delay, last_attempt = 0., 0.
+        while not self._stop.is_set():
+            self._quota_wake.wait(delay)
+            self._quota_wake.clear()
+            if self._stop.is_set():
+                break
+            if not self.enabled:
+                delay = QUOTA_REFRESH_SECONDS
+                continue
+            # Coalesce repeated clicks instead of flooding the account endpoint.
+            gap = time.monotonic() - last_attempt
+            if last_attempt and gap < 5:
+                delay = 5 - gap
+                continue
+            last_attempt = time.monotonic()
+            ok = self._fetch_quota()
+            delay = QUOTA_REFRESH_SECONDS if ok else QUOTA_RETRY_SECONDS
 
     def _loop(self):
         first = True
@@ -412,9 +507,7 @@ class CodexMonitor(QObject):
                     first = False
                     q = self.reader.quota
                     if q and q != self.quota:
-                        self.quota = q
-                        save_json(data_path('codex_quota.json'), q)
-                        self.quota_changed.emit()
+                        self._accept_quota(q)
                     for state in updates:
                         self.updated.emit(state)
                     if time.time() >= next_stats:
@@ -436,6 +529,8 @@ class CodexMonitor(QObject):
         for raw in (self.quota or {}).get('windows', []):
             if raw.get('key') == key:
                 w = dict(raw)
+                observed_at = w.get('fetched_at', (self.quota or {}).get('fetched_at', 0))
+                w['stale'] = time.time() - observed_at > QUOTA_STALE_SECONDS
                 if w.get('resets_at') and w['resets_at'] <= time.time():
                     # A reset date passing doesn't prove a fresh full allowance.
                     # Keep the observed value, mark it stale, wait for Codex data.
@@ -447,7 +542,7 @@ class CodexMonitor(QObject):
         return time.time() - (self.quota or {}).get('fetched_at', 0)
 
     def brief(self):
-        return ' · '.join(f"{w['label']} 剩{100-w['used']:.0f}%" + ('（待更新）' if w.get('expired') else '')
+        return ' · '.join(f"{w['label']} 剩{100-w['used']:.0f}%" + ('（待更新）' if w.get('expired') or w.get('stale') else '')
                           for w in (self.window('five_hour'), self.window('seven_day')) if w) or '等待 Codex 用量记录'
 
     def tooltip(self):
@@ -455,7 +550,16 @@ class CodexMonitor(QObject):
         for w in (self.window('five_hour'), self.window('seven_day')):
             if w and w.get('resets_at'):
                 lines.append(f"{w['label']}：{fmt_clock(w['resets_at'])} 重置")
-        if self.quota:
-            lines.append(f"来自本机 Codex 记录，{fmt_ago(self.quota['fetched_at'])}更新")
-        lines.append('Codex 工作时自动更新；点击打开面板')
+        lines.append(self.quota_status())
+        lines.append('每 2 分钟查询；可在面板手动刷新')
         return '\n'.join(lines)
+
+    def quota_status(self):
+        q = self.quota or {}
+        source = '账户额度' if q.get('source') == 'codex_account' else '本机记录'
+        observed = f"{source} · {fmt_ago(q.get('fetched_at'))}更新" if q else '尚未获取额度'
+        if self.quota_refreshing:
+            return '正在查询额度… · ' + observed
+        if self.quota_error:
+            return self.quota_error + (' · 保留上次数据' if q else '')
+        return observed + (' · 等待新数据' if q and self.quota_age() > QUOTA_STALE_SECONDS else '')
