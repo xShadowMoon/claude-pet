@@ -90,19 +90,54 @@ class StatusFileTests(unittest.TestCase):
         with open(os.path.join(self.tmp.name, f"{pid}.json"), "w", encoding="utf-8") as fh:
             json.dump(data, fh)
 
+    START = 1764200000.0
+
+    def probe(self, pid):
+        return {1: self.START, 2: self.START, 3: self.START, 5: self.START + 600}.get(pid)
+
+    def real(self, pid, sid, status="waiting", **extra):
+        data = {"pid": pid, "procStart": int(self.START * 1000), "sessionId": sid, "status": status,
+                "entrypoint": "cli", "cwd": "/x", "kind": "interactive",
+                "updatedAt": int(time.time() * 1000), "statusUpdatedAt": int(time.time() * 1000)}
+        data.update(extra)
+        self.put(pid, data)
+
     def test_read_skips_desktop_and_junk(self):
-        self.put(1, {"sessionId": "s1", "status": "waiting", "cwd": "/x"})
-        self.put(2, {"sessionId": "s2", "status": "waiting", "entrypoint": "claude-desktop"})
-        self.put(3, {"sessionId": "s3", "status": "weird"})
+        self.real(1, "s1")
+        self.real(2, "s2", entrypoint="claude-desktop")
+        self.real(3, "s3", status="weird")
         with open(os.path.join(self.tmp.name, "4.json"), "w") as fh:
             fh.write("{bad")
-        out = cc_status.read_statuses(self.tmp.name)
+        out = cc_status.read_statuses(self.tmp.name, probe=self.probe)
         self.assertEqual(list(out), ["s1"])
         self.assertEqual(out["s1"]["pid"], "1")
 
+    def test_dead_or_reused_pid_not_trusted(self):
+        self.real(1, "alive")
+        self.real(9, "dead")                                   # 进程已经没了
+        self.real(5, "reused")                                 # 进程号被别的程序占了，启动时间对不上
+        self.real(3, "nostart", procStart=None)                # 没有 procStart
+        self.real(2, "junkstart", procStart="昨天")            # procStart 看不懂
+        out = cc_status.read_statuses(self.tmp.name, probe=self.probe)
+        self.assertEqual(list(out), ["alive"])
+
+    def test_proc_start_formats(self):
+        t = self.START
+        for v in (t, t * 1000, str(int(t * 1000)), (t + 11644473600) * 1e7,
+                  "2025-11-26T23:33:20+00:00"):
+            self.assertAlmostEqual(cc_status.proc_start_seconds(v), t, delta=1, msg=repr(v))
+        for v in (None, True, "", "abc", 12345):
+            self.assertIsNone(cc_status.proc_start_seconds(v))
+
+    def test_real_process_check(self):
+        import psutil
+        me = psutil.Process(os.getpid())
+        self.assertTrue(cc_status.process_matches(os.getpid(), me.create_time() * 1000))
+        self.assertFalse(cc_status.process_matches(os.getpid(), (me.create_time() - 3600) * 1000))
+
     def test_old_files_ignored(self):
-        self.put(1, {"sessionId": "s1", "status": "waiting"})
-        self.assertEqual(cc_status.read_statuses(self.tmp.name, now=time.time() + 7 * 3600), {})
+        self.real(1, "s1")
+        self.assertEqual(cc_status.read_statuses(self.tmp.name, now=time.time() + 7 * 3600, probe=self.probe), {})
 
     def test_apply_marks_and_clears_waiting(self):
         tr = SessionTracker()

@@ -360,6 +360,9 @@ class QuotaPage(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
 
+        self.signin = make_label("", "warn", wrap=True)     # 命令行说登录快到期了
+        self.signin.hide()
+        lay.addWidget(self.signin)
         self.empty = make_label("", "sub", wrap=True)
         lay.addWidget(self.empty)
 
@@ -449,6 +452,9 @@ class QuotaPage(QWidget):
         five = hub.window("five_hour")
         week = hub.window("seven_day")
         has = bool(hub.windows())
+        note = hub.signin_note() if hasattr(hub, "signin_note") else ""
+        self.signin.setText("快要重新登录了：" + note if note else "")
+        self.signin.setVisible(bool(note))
         self.empty.setVisible(not has)
         for w in (self.money_box, self.mix_box):
             w.setVisible(has)
