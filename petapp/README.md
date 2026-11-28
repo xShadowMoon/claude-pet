@@ -19,6 +19,7 @@
 | [server.py](server.py) | 接收本地 hooks、审批请求和遥控事件 |
 | [sessions.py](sessions.py) | 追踪各会话状态并优先展示待确认任务 |
 | [states.py](states.py) | 定义角色动作和事件到表情的映射 |
+| [sync_hub.py](sync_hub.py) | 多设备同步中心：只收局域网 / Tailscale、要密钥、按回复哈希跨设备去重 |
 | [sysinfo.py](sysinfo.py) | 采集 CPU、内存、显卡、磁盘和网速 |
 | [usage.py](usage.py) | 获取 Claude 额度并汇总本机 token 与估算费用 |
 | [usage_cli.py](usage_cli.py) | 令牌不能用时跑一次命令行版 `/usage` 读额度，顺带让 Claude Code 自己续期 |
