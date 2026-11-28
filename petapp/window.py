@@ -51,7 +51,10 @@ from .states import (
     WALK_STATES,
 )
 from . import cc_status, usage_cli
+from . import providers as quota_providers
 from . import sync_hub
+from .secret_store import SecretStore
+from .strip import QuotaStrip
 from .usage import UsageHub, cost_for_tokens
 
 TICK_MS = 16                    # 约 60 帧
@@ -272,6 +275,14 @@ class Pet(QWidget):
         self._build_tray()
         self.usage.start()
         self.codex.start()
+
+        # ---- 额度来源插件 + 屏幕顶部额度条（和头顶血条用同一份数据） ----
+        self.secrets = SecretStore()
+        self.providers = {}
+        self.rebuild_providers()
+        self.strip = QuotaStrip(lambda: self.providers, self.settings)
+        self.strip.open_page.connect(self.open_provider_page)
+        QTimer.singleShot(500, self.strip.apply_visibility)
         self.sync = None
         self.sync_store = sync_hub.SyncStore(cost_fn=self._sync_cost)
         if self.sync_hub_on:
@@ -761,6 +772,46 @@ class Pet(QWidget):
     # ==================================================================
     # 额度和用量
     # ==================================================================
+
+    # ---------------- 额度来源插件 ----------------
+
+    def rebuild_providers(self):
+        """按设置重新建一遍提供方（加了 / 删了 DeepSeek、自定义接口之后调用）。"""
+        for p in self.providers.values():
+            if p.kind not in ("claude", "codex"):
+                p.stop()
+        ctx = quota_providers.Context(hub=self.usage, codex=self.codex, settings=self.settings,
+                                      secrets=self.secrets)
+        self.providers = quota_providers.build(ctx)
+        for p in self.providers.values():
+            p.alert.connect(self._provider_alert)
+            p.start()
+        if getattr(self, "strip", None) is not None:
+            self.strip.refresh()
+            self.strip.apply_visibility()
+
+    def provider_configs(self):
+        return quota_providers.provider_configs(self.settings)
+
+    def save_provider_configs(self, conf):
+        quota_providers.save_provider_configs(self.settings, conf)
+        self.rebuild_providers()
+
+    def _provider_alert(self, text):
+        if self.quota_alerts_on and not self.dnd:
+            self.say(text, 6000)
+
+    def open_provider_page(self, page, pid=""):
+        self.open_panel(force_show=True)
+        if self.panel is None:
+            return
+        if page in ("claude", "codex"):
+            self.panel.navigate(page, "quota")
+        else:
+            self.panel.show_providers(pid)
+
+    def set_strip_on(self, on):
+        self.strip.set_enabled(on)
 
     def open_panel(self, force_show=False, tab=None):
         from .panel import UsagePanel
@@ -1615,6 +1666,11 @@ class Pet(QWidget):
         self._check(show_menu, "总在最前", "on_top", "on_top")
         self._check(show_menu, "显示气泡", "bubble_on", "bubble")
         self._check(show_menu, "鼠标悬停时显示额度血条", "hud_on", "hud")
+        act = QAction("屏幕顶部额度条", show_menu)
+        act.setCheckable(True)
+        act.setChecked(self.strip.prefs.enabled)
+        act.toggled.connect(self.set_strip_on)
+        show_menu.addAction(act)
         self._check(show_menu, "移动时用跑步动作", "use_walk_art", "walk_art")
         self._check(show_menu, "隐私模式（分享屏幕时用，不显示命令和文件名）", "privacy", "privacy")
 
@@ -2044,6 +2100,10 @@ class Pet(QWidget):
             self.panel.hide()
         self.usage.stop()
         self.codex.stop()
+        for p in getattr(self, "providers", {}).values():
+            p.stop()
+        if getattr(self, "strip", None) is not None:
+            self.strip.hide()
         if self.sync is not None:
             self.sync.stop()
         else:
