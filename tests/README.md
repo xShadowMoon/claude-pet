@@ -14,5 +14,6 @@ python -m unittest discover -s tests -v
 | [test_sync.py](test_sync.py) | 验证多设备同步：密钥、只收局域网、跨设备去重、上报器只发数字 |
 | [test_quota.py](test_quota.py) | 验证额度：凭据来源顺序、过期、401 后重读、429 退避、命令行兜底解析、旧数据过期 |
 | [test_stats.py](test_stats.py) | 验证统计：桌面版记录、标题优先级、永久汇总、未计价、本月 / 全部、热力图连续天数、价格表 |
+| [test_live.py](test_live.py) | 验证实时信息：上下文占用、缓存倒计时、tok/s、状态文件兜底、额度走势和本周预测 |
 
 这些测试使用临时记录与本地传输替身，不会向 Claude / Codex 发起模型请求。GUI 运行依赖仍须安装，因为会话模块使用 Qt 信号。没有屏幕的环境（比如云端）先设 `QT_QPA_PLATFORM=offscreen`。

@@ -407,7 +407,16 @@ class QuotaPage(QWidget):
         b.addWidget(self.week_reset)
         self.week_local = make_label("", "tiny", wrap=True)
         b.addWidget(self.week_local)
+        self.week_pred = make_label("", "sub", wrap=True)
+        b.addWidget(self.week_pred)
         lay.addWidget(self.week_box)
+
+        self.trend_box, b = make_box()
+        b.addWidget(make_label("最近两周每天本周额度用到多少（最高）", "h"))
+        self.trend = BarChart(lambda v: f"{v:.0f}%")
+        b.addWidget(self.trend)
+        lay.addWidget(self.trend_box)
+        self.trend_box.hide()
 
         self.other_box, self.other_lay = make_box()
         self.other_box.hide()
@@ -447,6 +456,7 @@ class QuotaPage(QWidget):
             self.five_box.hide()
             self.week_box.hide()
             self.other_box.hide()
+            self.trend_box.hide()
             text = hub.stale_note() or (f"{hub.error_short()}：{hub.quota_error}" if hub.quota_error
                                          else "正在向 Anthropic 要额度数据…")
             old = {w.get("key"): w for w in q.get("windows") or []}
@@ -527,6 +537,28 @@ class QuotaPage(QWidget):
                 if share:
                     text += f"\n已用的 {used:.0f}% 里，这台电脑大约占 {share[0]:.0f}%，另外约 {share[1]:.0f}% 是在别处用的"
                 self.week_local.setText(text)
+            weta = hub.predict("seven_day")
+            if used >= 100:
+                wpred, role = "本周额度用完了，只能等重置", "warn"
+            elif weta and reset and weta < reset - now:
+                wpred, role = f"照最近一天的速度，大约 {fmt_span(weta)} 后用完，比重置早 {fmt_span(reset - now - weta)}", "warn"
+            elif weta:
+                wpred, role = "照最近一天的速度，撑得到重置", "good"
+            else:
+                wpred, role = "", "sub"
+            self.week_pred.setText(wpred)
+            self.week_pred.setVisible(bool(wpred))
+            set_role(self.week_pred, role)
+
+        hist = getattr(hub, "long_history", None)
+        days = hist.daily(14) if hist else []
+        self.trend_box.setVisible(sum(1 for _, _, w in days if w is not None) >= 2)
+        if days:
+            vals = [w or 0.0 for _, _, w in days]
+            self.trend.set_data(vals, [d[5:].replace("-", "/") for d, _, _ in days],
+                                [f"{d}   本周额度最高用到 {w:.0f}%" if w is not None else f"{d}   没有数据"
+                                 for d, _, w in days],
+                                {i for i in range(len(days)) if (len(days) - 1 - i) % 4 == 0}, len(days) - 1)
 
         self._fill_others([w for w in hub.windows() if w["key"] not in ("five_hour", "seven_day")])
 
