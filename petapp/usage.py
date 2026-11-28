@@ -224,6 +224,25 @@ def save_extra_roots(roots):
         for name, path in roots:
             fh.write(f"{name}={path}\n")
 
+
+def context_window(model):
+    """模型的上下文窗口有多大：带 [1m] 的和 5 代模型是一百万，其它二十万。"""
+    m = str(model or "").lower()
+    if "[1m]" in m or any(k in m for k in ("opus-5", "sonnet-5", "fable-5", "mythos")):
+        return 1_000_000
+    return 200_000
+
+
+def cache_ttl(u):
+    """这条回复写的提示词缓存能热多久（秒）：写了 1 小时缓存就是 3600，否则 300。"""
+    cc = (u or {}).get("cache_creation") or {}
+    if int(cc.get("ephemeral_5m_input_tokens") or 0) > 0:
+        return 300
+    if int(cc.get("ephemeral_1h_input_tokens") or 0) > 0:
+        return 3600
+    return 300
+
+
 def desktop_app_roots(environ=None):
     """桌面版 Claude 的数据文件夹（Windows 是 %APPDATA%\\Claude）。"""
     environ = os.environ if environ is None else environ
@@ -314,6 +333,8 @@ class TranscriptScanner:
         self.sess = {}        # 会话 -> [tokens, 美元]，用来算每一轮花了多少
         self.recent = []      # [时间, tokens, 美元]，只留最近 8 天，算额度窗口用
         self.marks = {}
+        self.ctx = {}         # 会话 -> 最近一条回复的上下文占用 {tok, win, ts, ttl}，不存盘
+        self.out_tok = {}     # 会话 -> 累计输出 token，算 tok/s 用，不存盘
         self.window_starts = {}
         self.ready = False
         self._load()
@@ -477,6 +498,10 @@ class TranscriptScanner:
         sid = o.get("sessionId") or ""
         key = msg.get("id") or o.get("requestId") or ""
         tok, cost = usage_cost(model, usage, self.overrides)
+        if sid and not o.get("isSidechain"):
+            # 上下文占用 = 这条回复读进去的全部提示词（输入 + 缓存读 + 缓存写）；压缩后自然变小
+            self.ctx[sid] = {"tok": tok[0] + tok[2] + tok[3], "win": context_window(model),
+                             "ts": ts, "ttl": cache_ttl(usage)}
         self._priced = price_for(model, self.overrides) is not None
         if model and model not in self.model_ids:
             self.model_ids[model] = pretty_model(model)
@@ -534,6 +559,7 @@ class TranscriptScanner:
             p[0] += cost
             p[1] += total
         if sid:
+            self.out_tok[sid] = self.out_tok.get(sid, 0) + out
             s = d["sess"].setdefault(sid, [0.0, 0])
             s[0] += cost
             s[1] += total
@@ -720,6 +746,59 @@ ERROR_KINDS = {
 
 
 LOGIN_HINT = "命令行版 Claude Code 没登录，拿不到额度。在终端里运行 claude auth login 登录一次就好"
+
+
+class QuotaHistory:
+    """额度走势：每次拿到新额度记一笔 [时间, 5 小时已用, 本周已用, 本周重置时间]，留 30 天，存 data/quota_history.json。"""
+
+    KEEP_S = 30 * 86400
+    GAP_S = 4 * 60
+
+    def __init__(self, path=None):
+        self.path = path or data_path("quota_history.json")
+        raw = load_json(self.path, []) or []
+        self.points = [list(p) for p in raw if isinstance(p, list) and len(p) >= 4]
+
+    def add(self, t, five, week, week_reset):
+        if self.points and t - self.points[-1][0] < self.GAP_S and self.points[-1][2] == week:
+            self.points[-1] = [t, five, week, week_reset]
+        else:
+            self.points.append([t, five, week, week_reset])
+        self.points = [p for p in self.points if t - p[0] < self.KEEP_S]
+        try:
+            save_json(self.path, self.points)
+        except Exception:
+            pass
+
+    def daily(self, ndays=14, today=None):
+        """最近几天每天的最高值：[[日期, 5 小时最高, 本周最高]]，没数据的天是 None。"""
+        today = today or datetime.date.today()
+        peaks = {}
+        for t, five, week, _r in self.points:
+            k = day_key(t)
+            cur = peaks.setdefault(k, [None, None])
+            if five is not None:
+                cur[0] = five if cur[0] is None else max(cur[0], five)
+            if week is not None:
+                cur[1] = week if cur[1] is None else max(cur[1], week)
+        out = []
+        for i in range(ndays - 1, -1, -1):
+            k = (today - datetime.timedelta(days=i)).isoformat()
+            five, week = peaks.get(k, [None, None])
+            out.append([k, five, week])
+        return out
+
+    def predict_week(self, used, reset, now=None):
+        """照最近一天的速度，本周额度还有多少秒用完。算不出来返回 None。"""
+        now = time.time() if now is None else now
+        pts = [(t, w) for t, _f, w, r in self.points
+               if w is not None and abs((r or 0) - (reset or 0)) < 3600 and now - t < 86400]
+        if len(pts) < 2 or used >= 100:
+            return None
+        (t0, u0), (t1, u1) = pts[0], pts[-1]
+        if t1 - t0 < 3600 or u1 <= u0:
+            return None
+        return (100.0 - used) / ((u1 - u0) / (t1 - t0))
 
 
 class QuotaError(Exception):
@@ -938,6 +1017,7 @@ class UsageHub(QObject):
         self.quota_error = ""
         self.error_kind = ""                 # login / expired / net / rate / server，界面按这个区分
         self.history = deque(maxlen=240)     # (时间, 5 小时已用, 重置时间)，用来估速度
+        self.long_history = QuotaHistory()   # 30 天的额度走势
         self.local = {}
         self._stop = False
         self._recompute = True
@@ -1134,6 +1214,10 @@ class UsageHub(QObject):
     def predict(self, key="five_hour"):
         """照最近一个多小时的速度，还有多少秒用完。算不出来返回 None。"""
         w = self.window(key)
+        if key == "seven_day":
+            if not w or w.get("after_reset"):
+                return None
+            return self.long_history.predict_week(w["used"], w.get("resets_at"))
         if key != "five_hour" or not w or w.get("after_reset") or w["used"] >= 100:
             return None
         now = time.time()
@@ -1217,6 +1301,10 @@ class UsageHub(QObject):
         f = self.window("five_hour")
         if eta and f and f.get("resets_at") and eta < f["resets_at"] - now:
             lines.append(f"照现在的速度，大约 {fmt_span(eta)} 后用完")
+        weta = self.predict("seven_day")
+        wk = self.window("seven_day")
+        if weta and wk and wk.get("resets_at") and weta < wk["resets_at"] - now:
+            lines.append(f"照这一天的速度，本周额度大约 {fmt_span(weta)} 后用完")
         today = (self.local or {}).get("r1") or {}
         if today.get("tokens"):
             lines.append(f"今天 {fmt_tokens(today['tokens'])} tokens，按 API 价约 {fmt_money(today.get('cost', 0))}")
@@ -1296,6 +1384,10 @@ class UsageHub(QObject):
         if five:
             self.history.append((snap["fetched_at"], five["used"], five.get("resets_at") or 0))
         snap["history"] = [list(h) for h in list(self.history)[-60:]]
+        week = next((w for w in snap["windows"] if w["key"] == "seven_day"), None)
+        if five or week:
+            self.long_history.add(snap["fetched_at"], five["used"] if five else None,
+                                  week["used"] if week else None, (week or {}).get("resets_at") or 0)
         old = self.quota or {}
         if not snap.get("money") and old.get("money") and snap.get("source") == "cli":
             # 命令行兜底拿不到附加额度这些，沿用上次的
@@ -1336,15 +1428,17 @@ class UsageHub(QObject):
                 self.scanner.scan_session(path)
             except Exception:
                 pass
-            cur = list(self.scanner.sess.get(sid) or [0, 0.0])
+            cur = list(self.scanner.sess.get(sid) or [0, 0.0]) + [self.scanner.out_tok.get(sid, 0)]
             if kind == "mark":
                 self.scanner.marks[sid] = cur
                 continue
             base = self.scanner.marks.get(sid)
             self.scanner.marks[sid] = cur
             if base is not None:
+                out = cur[2] - base[2] if len(base) > 2 else 0
                 self.turn_cost.emit(sid, {"tokens": cur[0] - base[0], "cost": cur[1] - base[1],
-                                          "seconds": seconds})
+                                          "seconds": seconds, "out": out,
+                                          "ctx": dict(self.scanner.ctx.get(sid) or {})})
         return bool(due)
 
     def _scan_loop(self):

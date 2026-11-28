@@ -50,7 +50,7 @@ from .states import (
     STATES,
     WALK_STATES,
 )
-from . import usage_cli
+from . import cc_status, usage_cli
 from . import sync_hub
 from .usage import UsageHub, cost_for_tokens
 
@@ -108,6 +108,17 @@ API_ERRORS = {
 
 def clamp(value, low, high):
     return max(low, min(high, value))
+
+
+def apply_turn_extras(s, info):
+    """一轮结束后从记录里补上：上下文占用（状态栏没给的时候）、缓存还热多久、每秒输出多少 token。"""
+    ctx = info.get("ctx") or {}
+    if ctx.get("win") and not s.context_from_bar:
+        s.context_pct = min(100.0, 100.0 * float(ctx.get("tok") or 0) / float(ctx["win"]))
+    if ctx.get("ts") and ctx.get("ttl"):
+        s.cache_until = float(ctx["ts"]) + float(ctx["ttl"])
+    out, secs = int(info.get("out") or 0), float(info.get("seconds") or 0)
+    s.tok_rate = out / secs if out > 0 and secs >= 2 else None
 
 
 class Pet(QWidget):
@@ -579,6 +590,7 @@ class Pet(QWidget):
             ctx = (data.get("context_window") or {}).get("used_percentage")
             if ctx is not None:
                 s.context_pct = float(ctx)
+                s.context_from_bar = True
             cost = (data.get("cost") or {}).get("total_cost_usd")
             if cost is not None:
                 s.cost = float(cost)
@@ -872,6 +884,7 @@ class Pet(QWidget):
         tokens = int(info.get("tokens") or 0)
         if s is not None:
             s.turn_cost = cost
+            apply_turn_extras(s, info)
         if tokens <= 0 or self.dnd or not self.bubble_on:
             return
         parts = [f"本轮 {fmt_tokens(tokens)} tokens", f"≈{fmt_money(cost)}"]
@@ -1039,6 +1052,15 @@ class Pet(QWidget):
             self.stats = {}
             self._save_stats()
         self.tracker.cleanup(self.idle_cleanup_min * 60, now)
+        if now - getattr(self, "_status_files_at", 0) > 5:
+            # hook 漏掉的"等你确认"，从 Claude Code 自己的状态文件里补上
+            self._status_files_at = now
+            try:
+                pending = {r["sid"] for r in self.pending.values()}
+                if cc_status.apply_statuses(self.tracker, cc_status.read_statuses(), pending, now):
+                    self._refresh_views()
+            except Exception:
+                pass
         for wid, w in list(self.widgets.items()):
             if w["ttl"] and now - w["at"] > w["ttl"]:
                 del self.widgets[wid]
