@@ -164,6 +164,10 @@ class Session:
         self.window_title = ""
         self.model = ""
         self.context_pct = None
+        self.context_from_bar = False   # True = 状态栏给的官方数字，比从记录里算的准
+        self.cache_until = None         # 提示词缓存大概热到几点（Unix 秒）
+        self.tok_rate = None            # 上一轮每秒输出多少 token
+        self.file_waiting = False       # 是靠 ~/.claude/sessions 里的状态文件判断成"等你确认"的
         self.cost = None
         self.turn_cost = None
         self.transcript = ""
@@ -219,6 +223,11 @@ class Session:
             parts.append(f"{self.subagents} 个帮手在干活")
         if self.context_pct is not None:
             parts.append(f"上下文 {self.context_pct:.0f}%")
+        if self.tok_rate:
+            parts.append(f"平均 {self.tok_rate:.0f} tok/s")
+        warm = self.cache_left()
+        if warm is not None and self.state in ("idle", "waiting"):
+            parts.append(f"缓存还热 {int(warm // 60)}:{int(warm % 60):02d}" if warm > 0 else "缓存凉了")
         if self.turn_cost is not None:
             parts.append(f"上一轮 ≈${self.turn_cost:.2f}")
         if self.turns:
@@ -226,6 +235,15 @@ class Session:
         if self.source:
             parts.append(self.source)
         return " · ".join(parts)
+
+    def cache_left(self, now=None):
+        """离提示词缓存过期还有几秒；过期了返回 0，过期很久或不知道返回 None。"""
+        if not self.cache_until:
+            return None
+        left = self.cache_until - (time.time() if now is None else now)
+        if left < -600:
+            return None
+        return max(0.0, left)
 
     def to_dict(self, privacy=False):
         return {
