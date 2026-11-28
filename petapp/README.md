@@ -9,6 +9,7 @@
 | [animator.py](animator.py) | 解码、缩放并复用角色 GIF 动画 |
 | [approval.py](approval.py) | 展示 Claude 权限确认、提问和计划审批卡片 |
 | [bubble.py](bubble.py) | 绘制角色气泡及每轮用量提示 |
+| [claude_auth.py](claude_auth.py) | 按 环境变量 → 凭据文件 → Windows 凭据管理器 的顺序找 Claude 登录令牌，只读 |
 | [codex.py](codex.py) | 读取 Codex 会话状态，主动查询账户额度并处理缓存 |
 | [codex_rpc.py](codex_rpc.py) | 起本机 codex app-server，只发查额度请求，不开对话 |
 | [codex_stats.py](codex_stats.py) | 增量汇总 Codex 历史用量并防止重复计数 |
@@ -20,6 +21,7 @@
 | [states.py](states.py) | 定义角色动作和事件到表情的映射 |
 | [sysinfo.py](sysinfo.py) | 采集 CPU、内存、显卡、磁盘和网速 |
 | [usage.py](usage.py) | 获取 Claude 额度并汇总本机 token 与估算费用 |
+| [usage_cli.py](usage_cli.py) | 令牌不能用时跑一次命令行版 `/usage` 读额度，顺带让 Claude Code 自己续期 |
 | [window.py](window.py) | 协调桌宠渲染、物理交互、悬停血条与双助手 |
 | [winutil.py](winutil.py) | 处理 Windows 窗口定位、进程关系和单实例锁 |
 
