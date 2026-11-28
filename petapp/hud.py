@@ -49,9 +49,11 @@ class QuotaHud(QWidget):
         self._small.setBold(False)
         self._small.setPixelSize(10)
 
-    def set_quota(self, five=None, five_reset=None, week=None, stale=False, note="", tip=""):
+    def set_quota(self, five=None, five_reset=None, week=None, stale=False, note="", tip="",
+                  after_reset=False):
         self.five = five
         self.five_reset = five_reset
+        self.after_reset = after_reset
         self.week = week
         self.stale = stale
         self.note = note or "额度 ?"
@@ -91,12 +93,13 @@ class QuotaHud(QWidget):
         p.setBrush(QColor(255, 253, 254, 232))
         p.drawRoundedRect(body, 9, 9)
 
-        self._draw_row(p, 1, "Claude", self.five, self.five_reset, self.week, self.stale, self.note)
+        self._draw_row(p, 1, "Claude", self.five, self.five_reset, self.week, self.stale, self.note,
+                       getattr(self, "after_reset", False))
         if self.codex_enabled:
             self._draw_row(p, 31, "Codex", self.codex_five, self.codex_reset,
                            self.codex_week, self.codex_stale, "等待用量记录")
 
-    def _draw_row(self, p, y, label, used, reset, week, stale, note):
+    def _draw_row(self, p, y, label, used, reset, week, stale, note, after_reset=False):
         w = self.width()
         p.setFont(self._font)
         p.setPen(QColor(*(MUTED if stale else INK)))
@@ -108,7 +111,10 @@ class QuotaHud(QWidget):
         left = (reset or 0) - time.time()
         p.setFont(self._small)
         p.setPen(QColor(*MUTED))
-        suffix = f"{fmt_hm(left)} 重置" if left > 0 else "待更新"
+        if after_reset:
+            suffix = "已重置，等刷新"
+        else:
+            suffix = f"{fmt_hm(left)} 重置" if left > 0 else "待更新"
         p.drawText(QRectF(8, y + 2, w - 16, 14), Qt.AlignRight | Qt.AlignVCenter, suffix)
         self._bar(p, QRectF(8, y + 17, w - 16, 5), remain / 100.0, QColor(*remain_rgb(remain)))
         if week is not None:

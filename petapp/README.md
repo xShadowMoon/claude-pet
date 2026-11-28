@@ -9,20 +9,25 @@
 | [animator.py](animator.py) | 解码、缩放并复用角色 GIF 动画 |
 | [approval.py](approval.py) | 展示 Claude 权限确认、提问和计划审批卡片 |
 | [bubble.py](bubble.py) | 绘制角色气泡及每轮用量提示 |
-| [chat.py](chat.py) | 连接双助手 Mini 聊天并处理流式回复与审批 |
+| [claude_auth.py](claude_auth.py) | 按 环境变量 → 凭据文件 → Windows 凭据管理器 的顺序找 Claude 登录令牌，只读 |
 | [codex.py](codex.py) | 读取 Codex 会话状态，主动查询账户额度并处理缓存 |
+| [codex_rpc.py](codex_rpc.py) | 起本机 codex app-server，只发查额度请求，不开对话 |
 | [codex_stats.py](codex_stats.py) | 增量汇总 Codex 历史用量并防止重复计数 |
 | [common.py](common.py) | 提供共享路径、时间金额格式和主题配色 |
-| [hotkey.py](hotkey.py) | 注册 Mini 全局快捷键并处理组合键冲突 |
 | [hud.py](hud.py) | 绘制 Claude 和 Codex 双行额度血条 |
-| [mini.py](mini.py) | 提供迷你聊天、任务进度、草稿和权限操作 |
 | [panel.py](panel.py) | 按助手分组展示额度、会话与历史统计 |
 | [server.py](server.py) | 接收本地 hooks、审批请求和遥控事件 |
+| [providers/](providers/__init__.py) | 额度来源插件：Claude、Codex、DeepSeek、自定义接口，对外都是“额度窗口”的统一格式 |
+| [secret_store.py](secret_store.py) | 存 API 密钥：Windows 凭据管理器，拿不到就放 data/（不进 git），不显示明文 |
 | [sessions.py](sessions.py) | 追踪各会话状态并优先展示待确认任务 |
 | [states.py](states.py) | 定义角色动作和事件到表情的映射 |
+| [sync_hub.py](sync_hub.py) | 多设备同步中心：只收局域网 / Tailscale、要密钥、按回复哈希跨设备去重 |
+| [cc_status.py](cc_status.py) | 只读 ~/.claude/sessions/<进程号>.json（进程号还活着、启动时间对得上才信），hook 漏掉“等你确认”时补上 |
+| [strip.py](strip.py) | 屏幕顶部额度条：每个来源一格，悬停展开，可拖动，全屏时自动藏 |
 | [sysinfo.py](sysinfo.py) | 采集 CPU、内存、显卡、磁盘和网速 |
-| [usage.py](usage.py) | 获取 Claude 额度并汇总本机 token 与估算费用 |
+| [usage.py](usage.py) | 获取 Claude 额度，汇总本机和桌面版的 token 与估算费用（每日汇总永久保留）、价格表 |
+| [usage_cli.py](usage_cli.py) | 令牌不能用时跑一次命令行版 `/usage` 读额度，顺带让 Claude Code 自己续期 |
 | [window.py](window.py) | 协调桌宠渲染、物理交互、悬停血条与双助手 |
 | [winutil.py](winutil.py) | 处理 Windows 窗口定位、进程关系和单实例锁 |
 
-窗口入口是 `window.py`；完整面板在 `panel.py`，Mini 小窗在 `mini.py`。角色动作配置见 `states.py`，素材使用边界见上级 [CREDITS.md](../CREDITS.md)。
+窗口入口是 `window.py`；完整面板在 `panel.py`。角色动作配置见 `states.py`，素材使用边界见上级 [CREDITS.md](../CREDITS.md)。

@@ -1,0 +1,141 @@
+# -*- coding: utf-8 -*-
+"""验证屏幕顶部额度条：格子内容、灰色原因、顺序和隐藏、位置、全屏时藏起来、点格子打开面板。"""
+
+import os
+import time
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtWidgets import QApplication
+
+from petapp import providers as P
+from petapp import strip as S
+
+APP = QApplication.instance() or QApplication([])
+
+
+class FakeSettings:
+    def __init__(self, **kw):
+        self.d = dict(kw)
+
+    def value(self, key, default=None, type=None):
+        return self.d.get(key, default)
+
+    def setValue(self, key, val):
+        self.d[key] = val
+
+
+class Fixed(P.Provider):
+    def __init__(self, pid, name, wins, kind="", panel="providers", fetched=None):
+        super().__init__(pid, name)
+        self.wins, self.err, self.panel, self.fetched = wins, kind, panel, fetched
+
+    def snapshot(self, now):
+        return self.wins, self.fetched, self.err, ""
+
+
+def provs():
+    now = time.time()
+    return {
+        "claude": Fixed("claude", "Claude", [{"key": "five_hour", "label": "5 小时", "used": 40.0,
+                                              "resets_at": now + 2 * 3600 + 600},
+                                             {"key": "seven_day", "label": "本周", "used": 85.0,
+                                              "resets_at": now + 3 * 86400}],
+                        panel="claude", fetched=now - 150),
+        "codex": Fixed("codex", "Codex", [], kind="login", panel="codex"),
+        "deepseek": Fixed("deepseek", "DeepSeek", [{"key": "b", "label": "余额（CNY）", "balance": 110.0,
+                                                    "unit": "CNY", "frac": 0.9, "detail": "赠送 10.00 · 充值 100.00"}]),
+    }
+
+
+class CellTests(unittest.TestCase):
+    def test_cell_model(self):
+        now = time.time()
+        p = provs()
+        c = S.cell_model(p["claude"].state(now), now)
+        self.assertEqual((c["value"], c["level"], c["grey"]), ("剩 60%", "good", False))
+        self.assertEqual(c["countdown"], "2:10")
+        self.assertEqual(len(c["rows"]), 2)
+        self.assertEqual(c["rows"][1]["level"], "bad")
+        self.assertEqual(c["age"], "2 分钟前的数据")
+        self.assertEqual(S.cell_model(p["claude"].state(now), now, countdown=False)["countdown"], "")
+        g = S.cell_model(p["codex"].state(now), now)
+        self.assertTrue(g["grey"])
+        self.assertEqual((g["reason"], g["value"], g["rows"]), ("需要登录", "", []))
+        d = S.cell_model(p["deepseek"].state(now), now)
+        self.assertEqual(d["value"], "¥110.00")
+        self.assertIn("充值", d["rows"][0]["detail"])
+
+    def test_prefs_order_hidden_saved(self):
+        st = FakeSettings()
+        pr = S.StripPrefs(st)
+        ids = ["claude", "codex", "deepseek"]
+        pr.move(ids, "deepseek", -1)
+        self.assertEqual(pr.arrange(ids), ["claude", "deepseek", "codex"])
+        pr.hidden.add("codex")
+        pr.save()
+        again = S.StripPrefs(st)
+        self.assertEqual(again.visible(ids + ["new"]), ["claude", "deepseek", "new"])
+
+    def test_position(self):
+        pt = S.strip_pos_for((0, 0, 1920, 1080), 400, [0, 0])
+        self.assertEqual((pt.x(), pt.y()), (760, 0))
+        pt = S.strip_pos_for((1920, 0, 1280, 1024), 400, [5000, -50])   # 拖出屏幕外也拉回来
+        self.assertEqual((pt.x(), pt.y()), (1920 + 1280 - 400, 0))
+
+
+class StripWidgetTests(unittest.TestCase):
+    def make(self, fs=None, **settings):
+        p = provs()
+        w = S.QuotaStrip(lambda: p, FakeSettings(**settings), fullscreen_check=fs or (lambda: None))
+        self.addCleanup(w.deleteLater)
+        return w
+
+    def test_collapsed_and_expanded(self):
+        w = self.make()
+        w.apply_visibility()
+        self.assertTrue(w.isVisible())
+        self.assertEqual(w.height(), S.COLLAPSED_H)
+        small = w.width()
+        w.set_expanded(True)
+        self.assertGreater(w.height(), S.COLLAPSED_H)
+        self.assertGreater(w.width(), 0)
+        self.assertNotEqual((w.width(), w.height()), (small, S.COLLAPSED_H))
+
+    def test_click_cell_opens_page(self):
+        w = self.make()
+        w.set_expanded(True)
+        got = []
+        w.open_page.connect(lambda page, pid: got.append((page, pid)))
+        rect, cell = w._rects[0]
+        self.assertEqual(w.cell_at(rect.center())["id"], "claude")
+        w.open_page.emit(cell["panel"], cell["id"])
+        self.assertEqual(got, [("claude", "claude")])
+
+    def test_hidden_when_fullscreen_or_disabled(self):
+        geo = APP.primaryScreen().geometry()
+        full = (geo.left(), geo.top(), geo.right() + 1, geo.bottom() + 1)
+        state = {"fs": None}
+        w = self.make(fs=lambda: state["fs"])
+        w._check_fullscreen()
+        self.assertTrue(w.isVisible())
+        state["fs"] = full
+        w._check_fullscreen()
+        self.assertFalse(w.isVisible())
+        state["fs"] = None
+        w._check_fullscreen()
+        self.assertTrue(w.isVisible())
+        w.set_enabled(False)
+        self.assertFalse(w.isVisible())
+
+    def test_menu_builds(self):
+        w = self.make()
+        names = [a.text() for a in w.build_menu().actions()]
+        for want in ("显示哪些", "顺序", "显示重置倒计时", "回到顶部正中间", "关掉顶部额度条"):
+            self.assertIn(want, names)
+
+
+if __name__ == "__main__":
+    unittest.main()

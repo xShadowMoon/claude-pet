@@ -194,7 +194,7 @@ class CodexQuotaTests(unittest.TestCase):
         self.cache.start()
         self.save = patch('petapp.codex.save_json').start()
         self.monitor = CodexMonitor(Path(self.tmp.name))
-        self.transport = patch('petapp.chat.CodexTransport').start().return_value
+        self.transport = patch('petapp.codex_rpc.CodexTransport').start().return_value
 
     def tearDown(self):
         patch.stopall()
