@@ -5,8 +5,10 @@
 
 1. 额度：问 Anthropic 的用量接口（就是 Claude Code 里 /usage 用的那个），拿到
    5 小时窗口和本周的已用百分比、重置时间、附加额度、额外用量、本周用在哪。
-   登录令牌从 ~/.claude/.credentials.json 里读，只读不写，也不替你续期，
-   只发给 api.anthropic.com。令牌过期了就等 Claude Code 自己续上。
+   登录令牌按 环境变量 → ~/.claude/.credentials.json → Windows 凭据管理器 的
+   顺序找（见 claude_auth.py），只读不写，只发给 api.anthropic.com。
+   令牌过期或失效时，跑一次命令行版 Claude Code 的 /usage 兜底（见 usage_cli.py），
+   顺带让 Claude Code 自己把令牌续上。
 2. 用量：扫本机 ~/.claude/projects 下的对话记录，统计每天用了多少 token、
    按 API 标价相当于多少钱。只读本地文件，不联网。
 """
@@ -16,8 +18,6 @@ import glob
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -27,14 +27,17 @@ from collections import deque
 
 from PySide6.QtCore import QObject, Signal
 
-from . import __version__
+from . import __version__, claude_auth, usage_cli
 from .common import (claude_home, data_path, day_key, fmt_clock, fmt_money,
                      fmt_span, fmt_tokens, load_json, parse_iso, save_json)
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 QUOTA_INTERVAL_S = 300      # 平时五分钟问一次
 QUOTA_MIN_GAP_S = 45        # 再急也不比这更勤，免得被限流
-QUOTA_FRESH_S = 30 * 60     # 额度数据超过这么久没更新，就不再当成现在的数字显示
+STALE_SHOW_S = 30 * 60      # 超过半小时的旧额度不当成现在的数字显示
+RATE_BACKOFF_MAX_S = 1800
+CLI_MIN_GAP_S = 10 * 60     # 命令行兜底最多十分钟跑一次
+QUOTA_FRESH_S = STALE_SHOW_S
 SCAN_INTERVAL_S = 30        # 本地记录半分钟扫一次，只读新增的部分
 TURN_DELAY_S = 1.5          # 一轮结束后等一下再算账，对话记录是异步写的
 KEEP_DAYS = 62
@@ -494,23 +497,46 @@ LIMIT_KINDS = {"session": "five_hour", "weekly_all": "seven_day"}
 MIX_NAMES = {"Claude Code": "Claude Code", "Chats": "聊天", "Cowork": "Cowork", "Other": "其它"}
 
 
+# 出错的种类，界面按这个说人话
+ERROR_KINDS = {
+    "login": "需要登录",
+    "none": "需要登录",
+    "expired": "登录过期",
+    "net": "网络问题",
+    "rate": "被限流",
+    "server": "接口出错",
+}
+
+
+LOGIN_HINT = "命令行版 Claude Code 没登录，拿不到额度。在终端里运行 claude auth login 登录一次就好"
+
+
 class QuotaError(Exception):
-    def __init__(self, kind, text):
+    def __init__(self, kind, text, retry_after=None):
         super().__init__(text)
         self.kind = kind
         self.text = text
+        self.retry_after = retry_after
+
+    @property
+    def short(self):
+        return ERROR_KINDS.get(self.kind, "额度拿不到")
 
 
 def read_credentials():
-    data = load_json(os.path.join(claude_home(), ".credentials.json"))
-    if not isinstance(data, dict):
+    """老接口：返回 {"token", "expires", "plan", "source"}，没有就 None。"""
+    cred = claude_auth.find()
+    if cred is None:
         return None
-    oauth = data.get("claudeAiOauth") or {}
-    token = oauth.get("accessToken")
-    if not token:
-        return None
-    return {"token": token, "expires": (oauth.get("expiresAt") or 0) / 1000.0,
-            "plan": oauth.get("subscriptionType") or ""}
+    return {"token": cred.token, "expires": cred.expires, "plan": cred.plan, "source": cred.source}
+
+
+def next_backoff(prev, retry_after=None):
+    """被限流后下次多久再问：翻倍，最多半小时；接口说了等多久就至少等那么久。"""
+    wait = min(max(QUOTA_INTERVAL_S, prev * 2), RATE_BACKOFF_MAX_S)
+    if retry_after:
+        wait = max(wait, min(float(retry_after), RATE_BACKOFF_MAX_S))
+    return wait
 
 
 def _money(obj):
@@ -568,45 +594,117 @@ def parse_quota(data, plan=""):
             "money": money, "extra": extra_info, "breakdown": mix}
 
 
-def nudge_cli_refresh():
-    """令牌过期时，让命令行版 Claude Code 自己检查一次登录状态（它会顺手续期）。
-    只是运行它自带的 claude auth status，桌宠自己不碰令牌。"""
-    exe = shutil.which("claude")
-    if not exe:
-        return
+def _retry_after(err):
     try:
-        subprocess.run([exe, "auth", "status"], capture_output=True, timeout=25,
-                       creationflags=0x08000000 if sys.platform.startswith("win") else 0)
-    except Exception:
-        pass
+        val = err.headers.get("Retry-After") if err.headers else None
+        return float(val) if val else None
+    except (TypeError, ValueError):
+        return None
 
 
-def fetch_quota():
-    cred = read_credentials()
-    if cred is None:
-        raise QuotaError("none", "命令行版 Claude Code 没登录，拿不到额度。在终端里运行 claude auth login 登录一次就好")
-    if cred["expires"] and cred["expires"] < time.time() + 30:
-        raise QuotaError("expired", "登录令牌过期了，正在等命令行版 Claude Code 把它续上")
+def fetch_quota_api(cred, opener=None):
+    """拿一份令牌问一次额度接口。401/403 抛 kind="unauthorized"，由上一层决定怎么办。"""
+    opener = opener or urllib.request.urlopen
     req = urllib.request.Request(USAGE_URL, headers={
-        "Authorization": "Bearer " + cred["token"],
+        "Authorization": "Bearer " + cred.token,
         "anthropic-beta": "oauth-2025-04-20",
         "Accept": "application/json",
         "User-Agent": f"claude-pet/{__version__}",
     })
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with opener(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as err:
         if err.code in (401, 403):
-            raise QuotaError("expired", "登录令牌失效了，正在等命令行版 Claude Code 把它续上")
+            raise QuotaError("unauthorized", "登录令牌失效了")
         if err.code == 429:
-            raise QuotaError("rate", "问得太勤被限流了，过一会儿再试")
-        raise QuotaError("net", f"额度接口返回了 {err.code}")
+            raise QuotaError("rate", "问得太勤被限流了，过一会儿再试", _retry_after(err))
+        raise QuotaError("server", f"额度接口返回了 {err.code}")
     except (urllib.error.URLError, OSError, ValueError):
         raise QuotaError("net", "连不上 Anthropic，看看网络")
     if not isinstance(data, dict):
-        raise QuotaError("net", "额度接口返回的东西看不懂")
-    return parse_quota(data, cred["plan"])
+        raise QuotaError("server", "额度接口返回的东西看不懂")
+    snap = parse_quota(data, cred.plan)
+    snap["cred_source"] = cred.source
+    return snap
+
+
+class QuotaFetcher:
+    """决定这一次从哪儿拿额度：先用令牌问接口，不行再用命令行兜底。
+
+    - 令牌没过期：直接问接口。
+    - 接口说 401：重新读一遍凭据（Claude Code 可能刚续过），换了新令牌就再问一次。
+    - 没登录 / 过期 / 401 换不来新令牌 / 快过期：如果允许兜底，跑一次命令行版 /usage；
+      Claude Code 启动时会自己续期，所以下一轮通常就能用新令牌了。
+    - 网络问题、限流：不跑命令行（它也会撞上同样的问题），按原样报错。
+    """
+
+    def __init__(self, finder=None, api=None, cli=None, clock=None):
+        self.finder = finder or claude_auth.find
+        self.api = api or fetch_quota_api
+        self.cli = cli or usage_cli.fetch
+        self.clock = clock or time.time
+        self.cli_allowed = True
+        self.last_cli_at = 0.0
+        self.last_source = ""         # 上一次成功用的是哪个凭据来源 / 命令行
+
+    def _try_cli(self, reason_err):
+        now = self.clock()
+        if not self.cli_allowed:
+            raise reason_err
+        if now - self.last_cli_at < CLI_MIN_GAP_S:
+            raise reason_err
+        self.last_cli_at = now
+        try:
+            snap = self.cli()
+        except usage_cli.CliError as err:
+            raise QuotaError(reason_err.kind, f"{reason_err.text}；命令行兜底也没拿到（{err}）")
+        snap["cred_source"] = "cli"
+        return snap
+
+    def fetch(self):
+        now = self.clock()
+        cred = self.finder()
+        if cred is None:
+            return self._done(self._try_cli(QuotaError(
+                "login", LOGIN_HINT)))
+        if cred.expired(now):
+            return self._done(self._try_cli(QuotaError(
+                "expired", "登录过期了，用一下 Claude Code 它会自己续上")))
+        if cred.expires_soon(now) and cred.source != "env" and self.cli_allowed \
+                and now - self.last_cli_at >= CLI_MIN_GAP_S:
+            # 快过期了：借命令行让 Claude Code 自己续期，顺便拿额度；失败就照常问接口
+            try:
+                return self._done(self._try_cli(QuotaError("expired", "登录快过期了")))
+            except QuotaError:
+                pass
+        try:
+            return self._done(self.api(cred))
+        except QuotaError as err:
+            if err.kind != "unauthorized":
+                raise
+        # 401：被动刷新一次——重新读凭据，令牌换了就再试
+        fresh = self.finder()
+        if fresh is not None and not fresh.expired(now) and fresh.fingerprint() != cred.fingerprint():
+            try:
+                return self._done(self.api(fresh))
+            except QuotaError as err:
+                if err.kind != "unauthorized":
+                    raise
+        return self._done(self._try_cli(QuotaError(
+            "expired", "登录令牌失效了，用一下 Claude Code 它会自己续上")))
+
+    def _done(self, snap):
+        self.last_source = snap.get("cred_source") or ""
+        return snap
+
+
+def fetch_quota():
+    """老接口：问一次额度，失败抛 QuotaError。没登录时直接说怎么登录，不跑命令行。"""
+    fetcher = QuotaFetcher()
+    if fetcher.finder() is None:
+        raise QuotaError("none", LOGIN_HINT)
+    return fetcher.fetch()
 
 
 # ---------------------------------------------------------------------------
@@ -618,12 +716,15 @@ class UsageHub(QObject):
     local_changed = Signal()
     turn_cost = Signal(str, dict)       # 会话 id, {"tokens", "cost", "seconds"}
 
-    def __init__(self, fetch_quota=True):
+    def __init__(self, fetch_quota=True, cli_fallback=True, fetcher=None):
         super().__init__()
         self.scanner = TranscriptScanner()
         self.fetch_enabled = bool(fetch_quota)
+        self.fetcher = fetcher or QuotaFetcher()
+        self.fetcher.cli_allowed = bool(cli_fallback)
         self.quota = None
         self.quota_error = ""
+        self.error_kind = ""                 # login / expired / net / rate / server，界面按这个区分
         self.history = deque(maxlen=240)     # (时间, 5 小时已用, 重置时间)，用来估速度
         self.local = {}
         self._stop = False
@@ -635,7 +736,6 @@ class UsageHub(QObject):
         self._tasks = []
         self._tlock = threading.Lock()
         self._threads = []
-        self._nudged_at = 0.0
         calib = load_json(data_path("calib.json"))
         self.calib = calib if isinstance(calib, dict) else {}
         cached = load_json(data_path("quota.json"))
@@ -672,6 +772,28 @@ class UsageHub(QObject):
         self.fetch_enabled = bool(on)
         if on:
             self.refresh_quota(force=True)
+
+    def set_cli_fallback(self, on):
+        self.fetcher.cli_allowed = bool(on)
+        if on and self.error_kind in ("login", "expired"):
+            self.fetcher.last_cli_at = 0.0
+            self.refresh_quota(force=True)
+
+    def source_text(self):
+        """额度是从哪儿来的，说给人听。"""
+        q = self.quota or {}
+        src = q.get("source")
+        if src == "statusline":
+            return "命令行状态栏"
+        if src == "cli" or q.get("cred_source") == "cli":
+            return "命令行 /usage 兜底"
+        cred = q.get("cred_source")
+        if cred:
+            return "Anthropic（令牌来自" + claude_auth.SOURCE_LABELS.get(cred, cred) + "）"
+        return "Anthropic"
+
+    def error_short(self):
+        return ERROR_KINDS.get(self.error_kind, "额度拿不到") if self.quota_error else ""
 
     def mark_turn(self, sid, path):
         with self._tlock:
@@ -729,6 +851,10 @@ class UsageHub(QObject):
     def hud_note(self):
         if self.quota_fresh():
             return ""
+        if self.error_kind in ("login", "none"):
+            return "需要登录"
+        if self.error_kind == "expired":
+            return "登录过期"
         if "没登录" in self.quota_error:
             return "需要登录"
         if "令牌" in self.quota_error:
@@ -740,14 +866,22 @@ class UsageHub(QObject):
         self.scanner.extra_roots = list(roots)
         self._swake.set()
 
-    def window(self, key):
-        if not self.quota_fresh():
-            return None                # 太久没更新的数字不拿出来冒充现在的
+    def window(self, key, now=None):
+        """一个额度窗口现在该怎么显示。
+
+        - 数据超过半小时：返回 None，旧数字不拿出来冒充现在的（界面用 stale_note 解释）。
+        - 过了重置时间：已用归零，after_reset=True（界面显示"已重置，等刷新"）。
+        """
+        now = time.time() if now is None else now
+        age = self.quota_age(now)
+        if age >= STALE_SHOW_S:
+            return None
         for w in (self.quota or {}).get("windows", []):
             if w.get("key") == key:
                 out = dict(w)
+                out["age"] = age
                 reset = out.get("resets_at")
-                if reset and reset < time.time():
+                if reset and reset < now:
                     out["used"] = 0.0             # 过了重置时间，旧数字就不算了
                     out["after_reset"] = True
                     out["resets_at"] = None
@@ -762,10 +896,18 @@ class UsageHub(QObject):
                 out.append(x)
         return out
 
-    def quota_age(self):
+    def quota_age(self, now=None):
         if not self.quota:
             return float("inf")
-        return time.time() - (self.quota.get("fetched_at") or 0)
+        now = time.time() if now is None else now
+        return max(0.0, now - (self.quota.get("fetched_at") or 0))
+
+    def age_text(self, now=None):
+        """"X 分钟前的数据"；刚拿到的返回空字符串。"""
+        age = self.quota_age(now)
+        if age == float("inf") or age < 90:
+            return ""
+        return fmt_span(age) + "前的数据"
 
     def local_window(self, key):
         return ((self.local or {}).get("win") or {}).get(key)
@@ -861,8 +1003,10 @@ class UsageHub(QObject):
             lines.append(f"今天 {fmt_tokens(today['tokens'])} tokens，按 API 价约 {fmt_money(today.get('cost', 0))}")
         if self.stale_note():
             lines.append(self.stale_note())
-        elif self.quota_error:
-            lines.append(self.quota_error)
+        elif self.quota and self.age_text():
+            lines.append(f"（{self.age_text()}，来自{self.source_text()}）")
+        if self.quota_error and not self.stale_note():
+            lines.append(f"{self.error_short()}：{self.quota_error}")
         lines.append("点一下打开用量面板")
         return "\n".join(lines)
 
@@ -899,14 +1043,49 @@ class UsageHub(QObject):
         self._recompute = True
         self._swake.set()
 
-    def _next_due(self, snap):
-        now = time.time()
-        due = now + QUOTA_INTERVAL_S
-        for w in snap.get("windows", []):
+    def _next_due(self, snap, base=None, now=None):
+        """下次什么时候问：默认 base 秒后；如果中间有窗口到点重置，重置后 20 秒就再问一次。"""
+        now = time.time() if now is None else now
+        due = now + (QUOTA_INTERVAL_S if base is None else base)
+        for w in (snap or {}).get("windows", []):
             reset = w.get("resets_at")
             if reset and now < reset + 20 < due:
-                due = reset + 20                  # 到点重置了马上再问一次
+                due = reset + 20
         return due
+
+    def _quota_once(self, backoff):
+        """问一次，更新状态，返回 (下次问的时间, 新的限流退避秒数)。方便单独测。"""
+        now = time.time()
+        self._last_fetch = now
+        try:
+            snap = self.fetcher.fetch()
+        except QuotaError as err:
+            self.quota_error = err.text
+            self.error_kind = err.kind if err.kind in ERROR_KINDS else "expired"
+            if err.kind == "rate":
+                backoff = next_backoff(backoff, err.retry_after)
+                return now + backoff, backoff
+            wait = 90 if err.kind == "net" else 120
+            return self._next_due(self.quota, wait, now), backoff
+        except Exception as err:
+            self.quota_error = f"额度数据出错了：{err.__class__.__name__}"
+            self.error_kind = "server"
+            return self._next_due(self.quota, 120, now), backoff
+        self.quota_error = ""
+        self.error_kind = ""
+        five = next((w for w in snap["windows"] if w["key"] == "five_hour"), None)
+        if five:
+            self.history.append((snap["fetched_at"], five["used"], five.get("resets_at") or 0))
+        snap["history"] = [list(h) for h in list(self.history)[-60:]]
+        old = self.quota or {}
+        if not snap.get("money") and old.get("money") and snap.get("source") == "cli":
+            # 命令行兜底拿不到附加额度这些，沿用上次的
+            for k in ("money", "extra", "breakdown", "plan"):
+                snap[k] = old.get(k) or snap.get(k)
+        self.quota = snap
+        save_json(data_path("quota.json"), snap)
+        self._set_window_starts(snap)
+        return self._next_due(snap), QUOTA_INTERVAL_S
 
     def _quota_loop(self):
         backoff = QUOTA_INTERVAL_S
@@ -919,34 +1098,7 @@ class UsageHub(QObject):
             if not self.fetch_enabled:
                 self._qdue = time.time() + 30
                 continue
-            self._last_fetch = time.time()
-            try:
-                snap = fetch_quota()
-            except QuotaError as err:
-                self.quota_error = err.text
-                if err.kind == "rate":
-                    backoff = min(backoff * 2, 1800)
-                    self._qdue = time.time() + backoff
-                elif err.kind == "expired" and time.time() - self._nudged_at > 600:
-                    self._nudged_at = time.time()
-                    nudge_cli_refresh()
-                    self._qdue = time.time() + 5
-                else:
-                    self._qdue = time.time() + (90 if err.kind == "net" else 120)
-            except Exception as err:
-                self.quota_error = f"额度数据出错了：{err}"
-                self._qdue = time.time() + 120
-            else:
-                backoff = QUOTA_INTERVAL_S
-                self.quota_error = ""
-                five = next((w for w in snap["windows"] if w["key"] == "five_hour"), None)
-                if five:
-                    self.history.append((snap["fetched_at"], five["used"], five.get("resets_at") or 0))
-                snap["history"] = [list(h) for h in list(self.history)[-60:]]
-                self.quota = snap
-                save_json(data_path("quota.json"), snap)
-                self._set_window_starts(snap)
-                self._qdue = self._next_due(snap)
+            self._qdue, backoff = self._quota_once(backoff)
             self.quota_changed.emit()
 
     # ---------------- 后台：本机记录 ----------------

@@ -50,6 +50,7 @@ from .states import (
     STATES,
     WALK_STATES,
 )
+from . import usage_cli
 from .usage import UsageHub
 
 TICK_MS = 16                    # 约 60 帧
@@ -136,6 +137,7 @@ class Pet(QWidget):
         self.hud_on = st.value("hud", True, type=bool)
         self.quota_alerts_on = st.value("quota_alerts", True, type=bool)
         self.fetch_quota_on = st.value("fetch_quota", True, type=bool)
+        self.cli_fallback_on = st.value("cli_fallback", True, type=bool)
         self.approvals_on = st.value("approvals", True, type=bool)
         self.approval_wait = int(st.value("approval_wait", 120))
         self.dnd = st.value("dnd", False, type=bool)
@@ -202,7 +204,7 @@ class Pet(QWidget):
         self.hud = QuotaHud()
         self.hud.clicked.connect(self.open_panel)
         self.panel = None
-        self.usage = UsageHub(fetch_quota=self.fetch_quota_on)
+        self.usage = UsageHub(fetch_quota=self.fetch_quota_on, cli_fallback=self.cli_fallback_on)
         self.usage.quota_changed.connect(self.on_quota)
         self.usage.local_changed.connect(self.on_local_usage)
         self.usage.turn_cost.connect(self.on_turn_cost)
@@ -384,6 +386,8 @@ class Pet(QWidget):
     # ==================================================================
 
     def on_hook(self, p):
+        if usage_cli.is_probe_cwd(p.get("cwd")):
+            return                      # 桌宠自己读额度用的探测会话，不算真会话
         now = time.time()
         upd = self.tracker.apply(p, now)
         self._clear_stale_cards(p)
@@ -756,13 +760,15 @@ class Pet(QWidget):
         five = self.usage.window("five_hour")
         week = self.usage.window("seven_day")
         stale = bool(self.usage.quota_error) or self.usage.quota_age() > 20 * 60
+        note = self.usage.hud_note() or self.usage.error_short() or "额度 ?"
         self.hud.set_quota(
             five=five["used"] if five else None,
             five_reset=five.get("resets_at") if five else None,
             week=week["used"] if week else None,
             stale=stale,
-            note=self.usage.hud_note() or "额度 ?",
+            note=note,
             tip=self.usage.tooltip(),
+            after_reset=bool(five and five.get("after_reset")),
         )
         self._check_quota_alerts(five, week)
         self._update_tray(force_tip=True)
@@ -906,6 +912,10 @@ class Pet(QWidget):
         if now - self._last_sweep >= 1.0:
             self._last_sweep = now
             self._sweep(now)
+            # 额度到点重置了：马上把血条改成"已重置，等刷新"，不用等下一次拉数据
+            five_reset = self.hud.five_reset
+            if five_reset and five_reset < now and not getattr(self.hud, "after_reset", False):
+                self.on_quota()
 
         self._poll_focus(now)
         if self.ambient_on:
@@ -1524,6 +1534,7 @@ class Pet(QWidget):
         self._radio(clean_menu, IDLE_CLEANUP_CHOICES, self.idle_cleanup_min, self.set_idle_cleanup)
         cc_menu.addSeparator()
         self._check(cc_menu, "从 Anthropic 拉额度数据", "fetch_quota_on", "fetch_quota")
+        self._check(cc_menu, "允许用命令行兜底读额度", "cli_fallback_on", "cli_fallback")
         act = QAction("马上刷新额度", cc_menu)
         act.triggered.connect(lambda: self.usage.refresh_quota(force=True))
         cc_menu.addAction(act)
@@ -1647,6 +1658,8 @@ class Pet(QWidget):
             self._sync_hud_hover(time.time())
         if key == "fetch_quota":
             self.usage.set_fetch_enabled(checked)
+        if key == "cli_fallback":
+            self.usage.set_cli_fallback(checked)
         if key in ("approvals", "dnd"):
             self._sync_status()
             if not self.approvals_on or self.dnd:
