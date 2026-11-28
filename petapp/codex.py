@@ -449,7 +449,7 @@ class CodexMonitor(QObject):
         self.quota_changed.emit()
 
     def _fetch_quota(self):
-        from .chat import CodexTransport
+        from .codex_rpc import CodexTransport
         transport = CodexTransport(lambda *_: None)
         self._quota_transport = transport
         self.quota_refreshing = True
