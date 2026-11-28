@@ -3,8 +3,8 @@
 
 两个助手大标签下的页面组成：
 - 额度：5 小时和本周还剩多少、几点重置、照现在的速度多久用完、附加额度、额外用量、本周用在哪。
-- 用量统计：今天 / 近 7 天 / 近 30 天用了多少 token、按 API 价相当于多少钱、柱状图、
-  按模型分、最费的会话、桌宠今天记下的事。
+- 用量统计：今天 / 近 7 天 / 近 30 天 / 本月 / 全部用了多少 token、按 API 价相当于多少钱、
+  柱状图、缓存命中率、一年活跃热力图、按模型 / 项目分、最费的会话（点开看明细）、价格表、订阅回本。
 - 会话：每个 Claude Code 会话现在在干什么，点一下把它的窗口叫出来；下面是自定义小组件。
 - 电脑：CPU、内存、显卡、系统盘、电池、网速。
 """
@@ -13,9 +13,9 @@ import time
 
 from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPainterPath
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout,
-                               QLabel, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QToolTip,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QDoubleSpinBox, QFrame, QGraphicsDropShadowEffect, QGridLayout,
+                               QHBoxLayout, QInputDialog, QLabel, QMessageBox, QPushButton, QScrollArea,
+                               QSizePolicy, QStackedWidget, QToolTip, QVBoxLayout, QWidget)
 
 from .common import (BAD, GOOD, MUTED, ROSE, WARN, WEEK, fmt_ago, fmt_clock, fmt_money, fmt_span,
                      fmt_tokens, remain_rgb)
@@ -258,6 +258,91 @@ class BarChart(QWidget):
         i = int((e.position().x() - plot.x()) // (plot.width() / n))
         if 0 <= i < min(n, len(self.tips)):
             QToolTip.showText(e.globalPosition().toPoint(), self.tips[i], self)
+
+
+class Heatmap(QWidget):
+    """一年的活跃热力图：一列一周，一格一天，颜色越深用得越多。"""
+
+    def __init__(self):
+        super().__init__()
+        self.days = []
+        self.setFixedHeight(7 * 6 + 4)
+        self.setMouseTracking(True)
+
+    def set_days(self, days):
+        if days != self.days:
+            self.days = list(days)
+            _, cell, _ = self._layout()
+            if cell:
+                self.setFixedHeight(int(7 * cell + 4))
+            self.update()
+
+    def _layout(self):
+        n = len(self.days)
+        if not n:
+            return 0, 0.0, 0
+        import datetime as _dt
+        first = _dt.date.fromisoformat(self.days[0][0])
+        offset = first.weekday()                       # 周一在最上面
+        cols = (offset + n + 6) // 7
+        cell = min(11.0, max(4.0, (self.width() - 4) / max(1, cols)))
+        return offset, cell, cols
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        _, cell, _ = self._layout()
+        if cell:
+            self.setFixedHeight(int(7 * cell + 4))
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        offset, cell, _ = self._layout()
+        if not self.days:
+            return
+        top = max([t for _, t in self.days] + [1])
+        for i, (_day, tok) in enumerate(self.days):
+            pos = i + offset
+            x, y = 2 + (pos // 7) * cell, 2 + (pos % 7) * cell
+            if tok <= 0:
+                c = QColor(246, 230, 237)
+            else:
+                k = min(1.0, (tok / top) ** 0.5)
+                c = QColor(int(248 - 34 * k), int(200 - 108 * k), int(220 - 80 * k))
+            p.setPen(Qt.NoPen)
+            p.setBrush(c)
+            p.drawRoundedRect(QRectF(x, y, cell - 2, cell - 2), 2, 2)
+
+    def mouseMoveEvent(self, e):
+        offset, cell, _ = self._layout()
+        if not cell:
+            return
+        col = int((e.position().x() - 2) // cell)
+        row = int((e.position().y() - 2) // cell)
+        i = col * 7 + row - offset
+        if 0 <= row < 7 and 0 <= i < len(self.days):
+            day, tok = self.days[i]
+            QToolTip.showText(e.globalPosition().toPoint(), f"{day}   {fmt_tokens(tok)} tokens", self)
+
+
+def fmt_cny(usd, rate):
+    return f"≈ ¥{usd * rate:,.0f}" if usd * rate >= 100 else f"≈ ¥{usd * rate:.2f}"
+
+
+def parse_price_text(text):
+    """"3 15 0.3" -> [3, 15, 0.3]；空 -> None（恢复默认）；看不懂 -> False。"""
+    parts = str(text or "").replace(",", " ").replace("/", " ").split()
+    if not parts:
+        return None
+    try:
+        nums = [float(x) for x in parts]
+    except ValueError:
+        return False
+    if len(nums) == 2:
+        nums.append(nums[0] * 0.1)
+    if len(nums) != 3 or any(x < 0 for x in nums):
+        return False
+    return nums
 
 
 # ---------------------------------------------------------------------------
@@ -505,7 +590,7 @@ class QuotaPage(QWidget):
 # ---------------------------------------------------------------------------
 
 class StatsPage(QWidget):
-    RANGES = (("r1", "今天"), ("r7", "近 7 天"), ("r30", "近 30 天"))
+    RANGES = (("r1", "今天"), ("r7", "近 7 天"), ("r30", "近 30 天"), ("rmonth", "本月"), ("rall", "全部"))
     LOCAL = (("prompts", "你发的消息"), ("turns", "完成的回合"), ("tools", "工具调用"), ("edits", "改文件"),
              ("waits", "等你确认"), ("approvals", "在桌宠上审批"), ("errors", "报错"))
 
@@ -541,6 +626,8 @@ class StatsPage(QWidget):
         b.addWidget(make_label("按 API 标价，相当于", "sub"))
         self.money = RollLabel(fmt_money, "big")
         b.addWidget(self.money)
+        self.extra = make_label("", "sub", wrap=True)      # 人民币、未计价、订阅回本
+        b.addWidget(self.extra)
         self.totals = make_label("", "sub", wrap=True)
         b.addWidget(self.totals)
         grid = QGridLayout()
@@ -565,10 +652,51 @@ class StatsPage(QWidget):
         b.addWidget(self.chart)
         lay.addWidget(self.chart_box)
 
+        self.heat_box, b = make_box()
+        self.heat_title = make_label("一年里哪天在用", "h")
+        b.addWidget(self.heat_title)
+        self.heat = Heatmap()
+        b.addWidget(self.heat)
+        lay.addWidget(self.heat_box)
+
         self.model_box, self.model_lay = make_box()
         lay.addWidget(self.model_box)
+        self.proj_box, self.proj_lay = make_box()
+        lay.addWidget(self.proj_box)
         self.sess_box, self.sess_lay = make_box()
         lay.addWidget(self.sess_box)
+
+        self.price_box, self.price_lay = make_box()
+        lay.addWidget(self.price_box)
+
+        self.money_box, b = make_box()
+        b.addWidget(make_label("订阅和换算（可不填）", "h"))
+        st = getattr(pet, "settings", None)
+        row2 = QHBoxLayout()
+        row2.addWidget(make_label("每月订阅费 $", "sub"))
+        self.fee = QDoubleSpinBox()
+        self.fee.setRange(0, 10000)
+        self.fee.setDecimals(0)
+        self.fee.setSpecialValueText("不填")
+        self.fee.setValue(float(st.value("sub_fee_usd", 0) or 0) if st else 0)
+        row2.addWidget(self.fee)
+        row2.addSpacing(8)
+        row2.addWidget(make_label("1 美元 = ¥", "sub"))
+        self.rate = QDoubleSpinBox()
+        self.rate.setRange(0, 100)
+        self.rate.setDecimals(2)
+        self.rate.setSingleStep(0.05)
+        self.rate.setSpecialValueText("不换算")
+        self.rate.setValue(float(st.value("usd_cny", 0) or 0) if st else 0)
+        row2.addWidget(self.rate)
+        row2.addStretch(1)
+        b.addLayout(row2)
+        self.fee.valueChanged.connect(lambda v: self._save_setting("sub_fee_usd", v))
+        self.rate.valueChanged.connect(lambda v: self._save_setting("usd_cny", v))
+        lay.addWidget(self.money_box)
+
+        self.keep_hint = make_label("", "tiny", wrap=True)
+        lay.addWidget(self.keep_hint)
 
         self.local_box, b = make_box()
         b.addWidget(make_label("今天桌宠记下的", "h"))
@@ -576,8 +704,8 @@ class StatsPage(QWidget):
         b.addWidget(self.local_text)
         lay.addWidget(self.local_box)
 
-        lay.addWidget(make_label("Pro 订阅不按这个扣钱。这里是按 API 标价估出来的，让你知道这些对话值多少；"
-                                 "价格不对可以在 data/prices.json 里改。", "tiny", wrap=True))
+        lay.addWidget(make_label("订阅不按这个扣钱。这里是按 API 标价估出来的，让你知道这些对话值多少；"
+                                 "价格不对可以在上面的价格表里改。", "tiny", wrap=True))
         lay.addStretch(1)
 
     def _pick(self, idx):
@@ -585,11 +713,34 @@ class StatsPage(QWidget):
         self._key = None
         self.refresh()
 
+    def _save_setting(self, key, value):
+        st = getattr(self.pet, "settings", None)
+        if st is not None:
+            st.setValue(key, float(value))
+        self._key = None
+        self.refresh()
+
+    def _extra_text(self, s):
+        parts = []
+        rate = self.rate.value()
+        if rate > 0:
+            parts.append(fmt_cny(s.get("cost", 0.0), rate))
+        if s.get("unpriced"):
+            parts.append(f"另有 {fmt_tokens(s['unpriced'])} tokens 未计价（价格表里没有这个模型）")
+        fee = self.fee.value()
+        if fee > 0 and self.range == "rmonth":
+            times = s.get("cost", 0.0) / fee
+            parts.append(f"本月相当于订阅费的 {times:.1f} 倍" + ("，已经回本" if times >= 1 else ""))
+        elif fee > 0 and self.range == "r30":
+            parts.append(f"近 30 天相当于一个月订阅费的 {s.get('cost', 0.0) / fee:.1f} 倍")
+        return " · ".join(parts)
+
     def refresh(self):
         snap = self.hub.local or {}
         ready = bool(snap.get("ready"))
         self.loading.setVisible(not ready)
-        for w in (self.head, self.chart_box, self.model_box, self.sess_box):
+        for w in (self.head, self.chart_box, self.model_box, self.proj_box, self.sess_box, self.heat_box,
+                  self.price_box, self.money_box):
             w.setVisible(ready)
         stats = getattr(self.pet, "stats", {}) or {}
         # These old hook counters combine both providers. Do not label them Claude statistics.
@@ -607,8 +758,14 @@ class StatsPage(QWidget):
         self._key = key
         s = snap.get(self.range) or {}
         self.money.set_value(s.get("cost", 0.0))
+        extra = self._extra_text(s)
+        self.extra.setText(extra)
+        self.extra.setVisible(bool(extra))
+        hit = s.get("cache_hit")
+        hit_text = f" · 缓存命中 {hit * 100:.0f}%" if hit is not None else ""
+        since = f" · 从 {s['since']} 起" if s.get("since") else ""
         totals = (f"{fmt_tokens(s.get('tokens', 0))} tokens · {s.get('msgs', 0)} 条回复 · "
-                  f"{s.get('nsessions', 0)} 个会话")
+                  f"{s.get('nsessions', 0)} 个会话{hit_text}{since}")
         devices = s.get("devices") or []
         if len(devices) > 1:        # 接了别的电脑的记录，就分开列出每台各用了多少
             totals += "\n" + "　".join(f"{name} {fmt_money(c)}（{fmt_tokens(t)}）" for name, c, t in devices)
@@ -626,11 +783,22 @@ class StatsPage(QWidget):
             series = s.get("series") or []
             n = len(series)
             ticks = set(range(n)) if n <= 7 else {i for i in range(n) if (n - 1 - i) % 5 == 0}
-            self.chart_title.setText("每天（按 API 价）")
+            self.chart_title.setText("最近 90 天每天（按 API 价）" if self.range == "rall" and n >= 90
+                                     else "每天（按 API 价）")
             self.chart.set_data([c for _, c, _ in series], [d[5:].replace("-", "/") for d, _, _ in series],
                                 [f"{d}   {fmt_money(c)} · {fmt_tokens(t)} tokens" for d, c, t in series], ticks, n - 1)
         self._fill_models(s.get("models") or [], s.get("cost", 0.0))
+        self._fill_projects(s.get("projects") or [], s.get("cost", 0.0))
         self._fill_sessions(s.get("sessions") or [])
+        act = snap.get("activity") or {}
+        self.heat.set_days(act.get("days") or [])
+        self.heat_title.setText(f"一年里哪天在用 · 连续 {act.get('streak', 0)} 天 · 最长 {act.get('best', 0)} 天 · "
+                                f"共 {act.get('active', 0)} 天")
+        self._fill_prices(snap.get("prices") or [])
+        keep = int(snap.get("cleanup_days") or 30)
+        self.keep_hint.setText(f"Claude Code 会把 {keep} 天前的对话记录删掉。桌宠已把每天的用量汇总永久存下，"
+                               "删了统计也不丢；想留更久的原始记录，可以自己在 ~/.claude/settings.json 里把 "
+                               "cleanupPeriodDays 调大（桌宠不会替你改这个文件）。")
 
     def _fill_models(self, models, total):
         clear_layout(self.model_lay)
@@ -649,21 +817,97 @@ class StatsPage(QWidget):
             bar.set(share, MODEL_RGB[i % len(MODEL_RGB)])
             self.model_lay.addWidget(bar)
 
+    def _fill_projects(self, projects, total):
+        clear_layout(self.proj_lay)
+        self.proj_lay.addWidget(make_label("按项目（文件夹）", "h"))
+        if not projects:
+            self.proj_lay.addWidget(make_label("这段时间没有记录", "sub"))
+            return
+        private = getattr(self.pet, 'privacy', False)
+        for i, (name, cost, tokens) in enumerate(projects[:5]):
+            share = cost / total if total > 0 else 0.0
+            top = QHBoxLayout()
+            top.addWidget(make_label(f"项目 {i + 1}" if private else clip(name, 22), "sub"))
+            top.addStretch(1)
+            top.addWidget(make_label(f"{fmt_money(cost)} · {fmt_tokens(tokens)}", "sub"))
+            self.proj_lay.addLayout(top)
+            bar = Bar(6)
+            bar.set(share, MODEL_RGB[(i + 1) % len(MODEL_RGB)])
+            self.proj_lay.addWidget(bar)
+
     def _fill_sessions(self, sessions):
         clear_layout(self.sess_lay)
-        self.sess_lay.addWidget(make_label("最费的会话", "h"))
+        self.sess_lay.addWidget(make_label("最费的会话（点一下看明细）", "h"))
         if not sessions:
             self.sess_lay.addWidget(make_label("这段时间没有记录", "sub"))
             return
-        for _sid, title, cost, tokens in sessions[:5]:
+        private = getattr(self.pet, 'privacy', False)
+        for sid, title, cost, tokens in sessions[:5]:
             row = QHBoxLayout()
-            private = getattr(self.pet,'privacy',False)
-            name = make_label('Claude 会话' if private else clip(title, 22), "sub")
+            name = QPushButton('Claude 会话' if private else clip(title, 22))
+            name.setObjectName("tab")
+            name.setCursor(Qt.PointingHandCursor)
             name.setToolTip('' if private else title)
+            name.clicked.connect(lambda _=False, sid=sid: self.show_session(sid))
             row.addWidget(name)
             row.addStretch(1)
             row.addWidget(make_label(f"{fmt_money(cost)} · {fmt_tokens(tokens)}", "sub"))
             self.sess_lay.addLayout(row)
+
+    def session_text(self, sid):
+        d = ((self.hub.local or {}).get("detail") or {}).get(sid)
+        if not d:
+            return "这个会话的明细还没算好，过半分钟再点一下。"
+        private = getattr(self.pet, 'privacy', False)
+        lines = [f"标题：{'（隐私模式下不显示）' if private else d['title']}"]
+        if d.get("project") and not private:
+            lines.append(f"项目：{d['project']}")
+        lines.append(f"一共：{fmt_tokens(d['tokens'])} tokens · 按 API 价 {fmt_money(d['cost'])}")
+        if d.get("days"):
+            lines.append("")
+            lines.append("每天：")
+            for day, cost, tok in d["days"]:
+                lines.append(f"  {day}   {fmt_money(cost)} · {fmt_tokens(tok)} tokens")
+        return "\n".join(lines)
+
+    def show_session(self, sid):
+        QMessageBox.information(self, "会话明细", self.session_text(sid))
+
+    def _fill_prices(self, rows):
+        clear_layout(self.price_lay)
+        self.price_lay.addWidget(make_label("价格表（每百万 token，美元：输入 / 输出 / 缓存读）", "h"))
+        if not rows:
+            self.price_lay.addWidget(make_label("还没读到任何模型", "sub"))
+            return
+        for key, pretty, price, custom in rows[:12]:
+            row = QHBoxLayout()
+            row.addWidget(make_label(pretty, "sub"))
+            row.addStretch(1)
+            text = "未计价" if not price else " / ".join(f"{x:g}" for x in price[:3])
+            row.addWidget(make_label(text + ("（你改过）" if custom else ""), "warn" if not price else "sub"))
+            btn = QPushButton("改")
+            btn.setObjectName("tab")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _=False, k=key, p=pretty, pr=price: self.edit_price(k, p, pr))
+            row.addWidget(btn)
+            self.price_lay.addLayout(row)
+        self.price_lay.addWidget(make_label("改了只影响以后的回复，之前算过的不重算。", "tiny", wrap=True))
+
+    def edit_price(self, key, pretty, price):
+        cur = " ".join(f"{x:g}" for x in (price or [])[:3])
+        text, ok = QInputDialog.getText(self, f"改 {pretty} 的价格",
+                                        "每百万 token 多少美元：输入 输出 缓存读（空格隔开）。\n清空 = 恢复默认。",
+                                        text=cur)
+        if not ok:
+            return
+        price = parse_price_text(text)
+        if price is False:
+            QMessageBox.warning(self, "没看懂", "要填三个数字，比如：3 15 0.3")
+            return
+        setter = getattr(self.hub, "set_price", None)
+        if setter:
+            setter(key, price)
+        self._key = None
 
 
 # ---------------------------------------------------------------------------
