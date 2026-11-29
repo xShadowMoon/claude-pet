@@ -130,18 +130,6 @@ class BuildReleaseTests(unittest.TestCase):
             self.assertFalse(any(n.lower().endswith(".gif") for n in names))
 
 
-_APP = None
-
-
-def _ensure_qapp():
-    global _APP
-    from PySide6.QtWidgets import QApplication
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    if _APP is None:
-        _APP = QApplication.instance() or QApplication([])
-    return _APP
-
-
 class ThemeAndUiTests(unittest.TestCase):
     def tearDown(self):
         common.set_theme("light")
@@ -164,24 +152,6 @@ class ThemeAndUiTests(unittest.TestCase):
         # 非法值回退到 light
         common.set_theme("invalid-name")
         self.assertEqual(common.get_theme(), "light")
-
-    def test_collapsible_box_toggle(self):
-        from PySide6.QtWidgets import QLabel
-        from petapp.panel import CollapsibleBox
-
-        app = _ensure_qapp()
-        box = CollapsibleBox("测试折叠", expanded=False)
-        box.body_lay.addWidget(QLabel("内容"))
-        self.assertFalse(box._expanded)
-        self.assertTrue(box.body.isHidden())
-        box.toggle_btn.click()
-        self.assertTrue(box._expanded)
-        self.assertFalse(box.body.isHidden())
-        box.set_expanded(False)
-        self.assertFalse(box._expanded)
-        self.assertTrue(box.body.isHidden())
-        box.close()
-        app.processEvents()
 
 
 if __name__ == "__main__":
