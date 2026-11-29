@@ -11,7 +11,7 @@ from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
-from .common import BAD, GOOD, INK, MUTED, PINK, WARN, WEEK, fmt_hm, remain_rgb
+from .common import BAD, GOOD, WARN, WEEK, fmt_hm, palette, remain_rgb
 from .providers import win_value_text
 
 W = 228
@@ -115,12 +115,13 @@ class QuotaHud(QWidget):
             event.accept()
 
     def paintEvent(self, _event):
+        pal = palette()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         w, h = self.width(), self.height()
         body = QRectF(0.5, 0.5, w - 1, h - 1)
-        p.setPen(QPen(QColor(*PINK), 1.2))
-        p.setBrush(QColor(255, 253, 254, 232))
+        p.setPen(QPen(QColor(*pal["border"]), 1.2))
+        p.setBrush(QColor(*pal["card"], 236))
         p.drawRoundedRect(body, 9, 9)
 
         y = 1
@@ -136,9 +137,10 @@ class QuotaHud(QWidget):
             y += ROW_H
 
     def _draw_row(self, p, y, label, used, reset, week, stale, note, after_reset=False):
+        pal = palette()
         w = self.width()
         p.setFont(self._font)
-        p.setPen(QColor(*(MUTED if stale else INK)))
+        p.setPen(QColor(*(pal["muted"] if stale else pal["ink"])))
         if used is None:
             p.drawText(QRectF(8, y + 2, w - 16, 20), Qt.AlignLeft | Qt.AlignVCenter, f"{label} · {note}")
             return
@@ -146,7 +148,7 @@ class QuotaHud(QWidget):
         p.drawText(QRectF(8, y + 2, w - 16, 14), Qt.AlignLeft | Qt.AlignVCenter, f"{label} 5h 剩{remain:.0f}%")
         left = (reset or 0) - time.time()
         p.setFont(self._small)
-        p.setPen(QColor(*MUTED))
+        p.setPen(QColor(*pal["muted"]))
         if after_reset:
             suffix = "已重置，等刷新"
         else:
@@ -157,23 +159,24 @@ class QuotaHud(QWidget):
             self._bar(p, QRectF(8, y + 24, w - 16, 3), max(0.0, 100.0 - week) / 100.0, QColor(*WEEK))
 
     def _draw_provider_row(self, p, y, st):
+        pal = palette()
         w = self.width()
         wins = st.get("windows") or []
         name = st.get("name") or st.get("id") or ""
         p.setFont(self._font)
         if not wins:
-            p.setPen(QColor(*MUTED))
+            p.setPen(QColor(*pal["muted"]))
             p.drawText(QRectF(8, y + 2, w - 16, 20), Qt.AlignLeft | Qt.AlignVCenter,
                        f"{name} · {st.get('error') or '等数据'}")
             return
         main = wins[0]
-        p.setPen(QColor(*INK))
+        p.setPen(QColor(*pal["ink"]))
         p.drawText(QRectF(8, y + 2, w - 16, 14), Qt.AlignLeft | Qt.AlignVCenter,
                    f"{name} {win_value_text(main)}")
         reset = main.get("resets_at")
         left = (reset or 0) - time.time()
         p.setFont(self._small)
-        p.setPen(QColor(*MUTED))
+        p.setPen(QColor(*pal["muted"]))
         if main.get("after_reset"):
             suffix = "已重置，等刷新"
         elif left > 0:
@@ -192,7 +195,7 @@ class QuotaHud(QWidget):
     def _bar(p, rect, frac, color):
         rad = rect.height() / 2
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(243, 228, 235))
+        p.setBrush(QColor(*palette()["bar_bg"]))
         p.drawRoundedRect(rect, rad, rad)
         frac = max(0.0, min(1.0, frac))
         if frac > 0:

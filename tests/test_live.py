@@ -176,11 +176,12 @@ class HistoryTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_daily_peaks_and_reload(self):
+        import datetime
         h = usage.QuotaHistory(self.path)
-        now = time.time()
-        h.add(now - 86400, 30, 10, 999)
-        h.add(now - 3600, 50, 20, 999)
-        h.add(now - 600, 10, 25, 999)
+        noon = datetime.datetime.combine(datetime.date.today(), datetime.time(12, 0)).timestamp()
+        h.add(noon - 86400, 30, 10, 999)
+        h.add(noon - 3600, 50, 20, 999)
+        h.add(noon - 600, 10, 25, 999)
         again = usage.QuotaHistory(self.path)
         days = again.daily(3)
         self.assertEqual(days[-1][2], 25)

@@ -59,7 +59,7 @@ class CellTests(unittest.TestCase):
         self.assertEqual(c["countdown"], "2:10")
         self.assertEqual(len(c["rows"]), 2)
         self.assertEqual(c["rows"][1]["level"], "bad")
-        self.assertEqual(c["age"], "2 分钟前的数据")
+        self.assertEqual(c["age"], "2 分钟前")
         self.assertEqual(S.cell_model(p["claude"].state(now), now, countdown=False)["countdown"], "")
         g = S.cell_model(p["codex"].state(now), now)
         self.assertTrue(g["grey"])
@@ -104,6 +104,15 @@ class StripWidgetTests(unittest.TestCase):
         self.assertGreater(w.width(), 0)
         self.assertNotEqual((w.width(), w.height()), (small, S.COLLAPSED_H))
 
+    def test_auto_hide_edge_mode(self):
+        w = self.make(strip_auto_hide=True)
+        w.apply_visibility()
+        self.assertEqual((w.width(), w.height()), (S.AUTO_HIDE_W, S.AUTO_HIDE_H))
+        w.set_expanded(True)
+        self.assertGreater(w.height(), S.COLLAPSED_H)
+        w.set_expanded(False)
+        self.assertEqual(w.height(), S.AUTO_HIDE_H)
+
     def test_click_cell_opens_page(self):
         w = self.make()
         w.set_expanded(True)
@@ -133,7 +142,7 @@ class StripWidgetTests(unittest.TestCase):
     def test_menu_builds(self):
         w = self.make()
         names = [a.text() for a in w.build_menu().actions()]
-        for want in ("显示哪些", "顺序", "显示重置倒计时", "回到顶部正中间", "关掉顶部额度条"):
+        for want in ("显示项", "排序", "重置倒计时", "贴边自动收起", "居中置顶", "隐藏额度条"):
             self.assertIn(want, names)
 
     def test_signal_driven_refresh(self):
