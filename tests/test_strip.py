@@ -263,6 +263,8 @@ class StripWidgetTests(unittest.TestCase):
             self.assertTrue(anim.play("01_dizzy.gif"))
             anim.set_pixel_sharp(False)
             self.assertFalse(anim.pixel_sharp)
+            anim.release()
+            APP.processEvents()
 
 
 if __name__ == "__main__":
