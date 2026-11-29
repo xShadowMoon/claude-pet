@@ -9,6 +9,7 @@
 - 电脑：CPU、内存、显卡、系统盘、电池、网速。
 """
 
+import sys
 import threading
 import time
 
@@ -19,8 +20,8 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBo
                                QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizeGrip,
                                QSizePolicy, QStackedWidget, QToolTip, QVBoxLayout, QWidget)
 
-from .common import (BAD, GOOD, MUTED, ROSE, WARN, WEEK, fmt_ago, fmt_clock, fmt_money, fmt_span,
-                     fmt_tokens, get_theme, palette, remain_rgb)
+from .common import (APP_VERSION, BAD, GOOD, MUTED, ROSE, WARN, WEEK, fmt_ago, fmt_clock, fmt_money,
+                     fmt_span, fmt_tokens, get_theme, palette, remain_rgb)
 from .sessions import STATE_RGB, clip
 from .sysinfo import SysInfo, fmt_bytes
 
@@ -2067,6 +2068,349 @@ class ProvidersPage(QWidget):
         self.ds_where.setText(("已保存 · " + where) if saved else "未保存密钥")
 
 
+class SettingsPage(QWidget):
+    """统一设置页：把分散在右键子菜单的全部选项集中到一个可滚动页面，改动即时生效。"""
+
+    def __init__(self, pet):
+        super().__init__()
+        self.pet = pet
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+
+        # ---- 1. 外观与角色 ----
+        look = CollapsibleBox("外观与角色", expanded=True)
+        skin_row = QHBoxLayout()
+        skin_row.setSpacing(6)
+        skin_row.addWidget(make_label("皮肤", "sub"))
+        self.skin_cb = QComboBox()
+        self.skin_cb.currentIndexChanged.connect(self._on_skin)
+        skin_row.addWidget(self.skin_cb, 1)
+        self.del_skin_btn = self._btn("删除", lambda: self._call("delete_skin", self.skin_cb.currentData()))
+        skin_row.addWidget(self.del_skin_btn)
+        look.body_lay.addLayout(skin_row)
+
+        art_row = QHBoxLayout()
+        art_row.setSpacing(6)
+        art_row.addWidget(self._btn("导入 AI 精灵表…", lambda: self._call("import_sprite_sheet")))
+        art_row.addWidget(self._btn("导入 GIF 文件夹…", lambda: self._call("import_skin_folder")))
+        art_row.addWidget(self._btn("素材目录", lambda: self._call("open_assets_dir")))
+        art_row.addWidget(self._btn("重载", lambda: self._call("reload_assets")))
+        art_row.addStretch(1)
+        look.body_lay.addLayout(art_row)
+
+        row_theme = QHBoxLayout()
+        row_theme.setSpacing(6)
+        row_theme.addWidget(make_label("主题", "sub"))
+        self.theme_light = self._btn("浅粉", lambda: self._set_theme("light"))
+        self.theme_dark = self._btn("暗夜", lambda: self._set_theme("dark"))
+        row_theme.addWidget(self.theme_light)
+        row_theme.addWidget(self.theme_dark)
+        row_theme.addStretch(1)
+        row_theme.addWidget(make_label("大小", "sub"))
+        self.scale_cb = QComboBox()
+        for s in (0.35, 0.5, 0.7, 0.9, 1.15):
+            self.scale_cb.addItem(f"{int(s * 100)}%", s)
+        self.scale_cb.currentIndexChanged.connect(self._on_scale)
+        row_theme.addWidget(self.scale_cb)
+        look.body_lay.addLayout(row_theme)
+
+        pos_row = QHBoxLayout()
+        pos_row.setSpacing(6)
+        self.chk_sharp = self._chk("像素锐利模式（像素画不发糊）",
+                                   lambda on: self._call("set_pixel_sharp", on))
+        pos_row.addWidget(self.chk_sharp, 1)
+        pos_row.addWidget(self._btn("回到右下角", lambda: self._call("reset_position")))
+        look.body_lay.addLayout(pos_row)
+        lay.addWidget(look)
+
+        # ---- 2. 显示与顶部额度条 ----
+        disp = CollapsibleBox("显示与额度条", expanded=True)
+        dg = QGridLayout()
+        dg.setContentsMargins(0, 0, 0, 0)
+        dg.setHorizontalSpacing(10)
+        dg.setVerticalSpacing(4)
+        self.chk_on_top = self._toggle_chk("总在最前", "on_top", "on_top")
+        self.chk_bubble = self._toggle_chk("显示气泡", "bubble_on", "bubble")
+        self.chk_hud = self._toggle_chk("悬停血条", "hud_on", "hud")
+        self.chk_walk_art = self._toggle_chk("跑步动画", "use_walk_art", "walk_art")
+        self.chk_privacy = self._toggle_chk("隐私模式", "privacy", "privacy")
+        self.chk_strip = self._chk("顶部额度条", lambda on: self._call("set_strip_on", on))
+        self.chk_strip_hide = self._chk("贴边自动收起", self._on_strip_auto_hide)
+        self.chk_strip_cd = self._chk("显示重置倒计时", self._on_strip_countdown)
+        for idx, cb in enumerate((
+            self.chk_on_top, self.chk_bubble,
+            self.chk_hud, self.chk_walk_art,
+            self.chk_strip, self.chk_strip_hide,
+            self.chk_strip_cd, self.chk_privacy,
+        )):
+            dg.addWidget(cb, idx // 2, idx % 2)
+        disp.body_lay.addLayout(dg)
+        lay.addWidget(disp)
+
+        # ---- 3. 行为与提醒 ----
+        beh = CollapsibleBox("行为与提醒", expanded=True)
+        bg = QGridLayout()
+        bg.setContentsMargins(0, 0, 0, 0)
+        bg.setHorizontalSpacing(10)
+        bg.setVerticalSpacing(4)
+        self.chk_wander = self._toggle_chk("自己溜达", "wander_on", "wander")
+        self.chk_follow = self._toggle_chk("跟随鼠标", "follow_on", "follow")
+        self.chk_physics = self._toggle_chk("可抛掷", "physics_on", "physics")
+        self.chk_qalert = self._toggle_chk("额度提醒", "quota_alerts_on", "quota_alerts")
+        self.chk_ambient = self._toggle_chk("本地感知", "ambient_on", "ambient")
+        self.chk_sit = self._toggle_chk("久坐提醒", "sit_reminder_on", "sit_reminder")
+        self.chk_sound = self._toggle_chk("提示音", "sound_on", "sound")
+        self.chk_dnd = self._toggle_chk("勿扰模式", "dnd", "dnd")
+        for idx, cb in enumerate((
+            self.chk_wander, self.chk_follow,
+            self.chk_physics, self.chk_qalert,
+            self.chk_ambient, self.chk_sit,
+            self.chk_sound, self.chk_dnd,
+        )):
+            bg.addWidget(cb, idx // 2, idx % 2)
+        beh.body_lay.addLayout(bg)
+
+        focus_row = QHBoxLayout()
+        focus_row.setSpacing(6)
+        focus_row.addWidget(make_label("专注计时", "sub"))
+        self.focus_cb = QComboBox()
+        self.focus_cb.addItem("关闭", 0)
+        for m in (15, 25, 45, 60):
+            self.focus_cb.addItem(f"{m} 分钟", m)
+        self.focus_cb.currentIndexChanged.connect(self._on_focus)
+        focus_row.addWidget(self.focus_cb)
+        self.focus_status = make_label("", "tiny")
+        focus_row.addWidget(self.focus_status, 1)
+        beh.body_lay.addLayout(focus_row)
+        lay.addWidget(beh)
+
+        # ---- 4. Claude / Codex / 多设备同步 ----
+        link = CollapsibleBox("Claude / Codex / 同步", expanded=False)
+        lg = QGridLayout()
+        lg.setContentsMargins(0, 0, 0, 0)
+        lg.setHorizontalSpacing(10)
+        lg.setVerticalSpacing(4)
+        self.chk_codex = self._toggle_chk("跟随 Codex", "codex_on", "codex")
+        self.chk_approvals = self._toggle_chk("桌宠审批", "approvals_on", "approvals")
+        self.chk_autowake = self._chk("会话自动唤醒", lambda on: self._call("set_autowake", on))
+        self.chk_fetch = self._toggle_chk("拉取官方额度", "fetch_quota_on", "fetch_quota")
+        self.chk_cli_fb = self._toggle_chk("CLI 兜底", "cli_fallback_on", "cli_fallback")
+        self.chk_sync = self._chk("多设备同步中心", lambda on: self._call("set_sync_hub", on))
+        for idx, cb in enumerate((
+            self.chk_codex, self.chk_approvals,
+            self.chk_autowake, self.chk_fetch,
+            self.chk_cli_fb, self.chk_sync,
+        )):
+            lg.addWidget(cb, idx // 2, idx % 2)
+        link.body_lay.addLayout(lg)
+
+        t_row = QHBoxLayout()
+        t_row.setSpacing(6)
+        t_row.addWidget(make_label("审批超时", "sub"))
+        self.wait_cb = QComboBox()
+        for sec, label in ((60, "1 分钟"), (120, "2 分钟"), (300, "5 分钟"), (0, "不自动取消")):
+            self.wait_cb.addItem(label, sec)
+        self.wait_cb.currentIndexChanged.connect(self._on_wait)
+        t_row.addWidget(self.wait_cb)
+        t_row.addWidget(make_label("闲置收起", "sub"))
+        self.clean_cb = QComboBox()
+        for mins, label in ((15, "15 分钟"), (30, "30 分钟"), (60, "1 小时"), (0, "不自动收起")):
+            self.clean_cb.addItem(label, mins)
+        self.clean_cb.currentIndexChanged.connect(self._on_clean)
+        t_row.addWidget(self.clean_cb)
+        link.body_lay.addLayout(t_row)
+
+        sync_row = QHBoxLayout()
+        sync_row.setSpacing(6)
+        self.sync_info_btn = self._btn("同步地址与密钥", lambda: self._call("show_sync_info"))
+        self.sync_rot_btn = self._btn("重置密钥", lambda: self._call("rotate_sync_secret"))
+        sync_row.addWidget(self.sync_info_btn)
+        sync_row.addWidget(self.sync_rot_btn)
+        sync_row.addWidget(self._btn("添加外部记录目录…", lambda: self._call("add_extra_root")))
+        sync_row.addStretch(1)
+        link.body_lay.addLayout(sync_row)
+        lay.addWidget(link)
+
+        # ---- 5. 系统与快速更新 ----
+        sys_box = CollapsibleBox("系统与更新", expanded=True)
+        self.chk_boot = self._chk("开机自启（Windows）", lambda on: self._call("set_autostart", on))
+        sys_box.body_lay.addWidget(self.chk_boot)
+
+        mode_text = "便携版" if getattr(sys, "frozen", False) else "源码版"
+        upd_row = QHBoxLayout()
+        upd_row.setSpacing(6)
+        upd_row.addWidget(make_label(f"当前版本：v{APP_VERSION}（{mode_text}）", "sub"))
+        upd_row.addStretch(1)
+        self.update_btn = self._btn("检查并更新", lambda: self._call("check_updates"))
+        upd_row.addWidget(self.update_btn)
+        sys_box.body_lay.addLayout(upd_row)
+        self.update_status = make_label("支持一键下载便携版更新，保留 data 与自定义素材", "tiny", wrap=True)
+        sys_box.body_lay.addWidget(self.update_status)
+
+        act_row = QHBoxLayout()
+        act_row.setSpacing(6)
+        act_row.addWidget(self._btn("打开数据目录", lambda: self._call("open_data_dir")))
+        act_row.addWidget(self._btn("重启桌宠", lambda: self._call("restart_app")))
+        act_row.addStretch(1)
+        sys_box.body_lay.addLayout(act_row)
+        lay.addWidget(sys_box)
+        lay.addStretch(1)
+
+    def _btn(self, text, slot):
+        b = QPushButton(text)
+        b.setObjectName("smallBtn")
+        b.setCursor(Qt.PointingHandCursor)
+        b.clicked.connect(lambda _=False: slot())
+        return b
+
+    def _chk(self, text, slot):
+        c = QCheckBox(text)
+        c.toggled.connect(lambda on: slot(bool(on)))
+        return c
+
+    def _toggle_chk(self, text, attr, key):
+        return self._chk(text, lambda on, a=attr, k=key: self._call("_toggle", a, k, on))
+
+    def _call(self, name, *args):
+        fn = getattr(self.pet, name, None)
+        if callable(fn):
+            fn(*args)
+        self.refresh()
+
+    def _set_theme(self, mode):
+        self._call("set_theme_mode", mode)
+
+    def _on_skin(self, _idx):
+        sid = self.skin_cb.currentData()
+        if sid:
+            self._call("set_skin", str(sid))
+
+    def _on_scale(self, _idx):
+        val = self.scale_cb.currentData()
+        if val is not None:
+            self._call("set_scale", float(val))
+
+    def _on_strip_auto_hide(self, on):
+        strip = getattr(self.pet, "strip", None)
+        if strip is not None:
+            strip._toggle_auto_hide(on)
+
+    def _on_strip_countdown(self, on):
+        strip = getattr(self.pet, "strip", None)
+        if strip is not None:
+            strip._toggle_countdown(on)
+
+    def _on_focus(self, _idx):
+        mins = int(self.focus_cb.currentData() or 0)
+        if mins <= 0:
+            self._call("stop_focus")
+        else:
+            self._call("start_focus", mins)
+
+    def _on_wait(self, _idx):
+        val = self.wait_cb.currentData()
+        if val is not None:
+            self._call("set_approval_wait", int(val))
+
+    def _on_clean(self, _idx):
+        val = self.clean_cb.currentData()
+        if val is not None:
+            self._call("set_idle_cleanup", int(val))
+
+    @staticmethod
+    def _sync_chk(cb, checked):
+        if cb.isChecked() != bool(checked):
+            cb.blockSignals(True)
+            cb.setChecked(bool(checked))
+            cb.blockSignals(False)
+
+    @staticmethod
+    def _sync_combo(cb, value):
+        idx = cb.findData(value)
+        if idx >= 0 and cb.currentIndex() != idx:
+            cb.blockSignals(True)
+            cb.setCurrentIndex(idx)
+            cb.blockSignals(False)
+
+    def set_update_status(self, text, busy=False):
+        self.update_status.setText(text)
+        self.update_btn.setEnabled(not busy)
+
+    def refresh(self):
+        pet = self.pet
+        t = get_theme()
+        self.theme_light.setEnabled(t != "light")
+        self.theme_dark.setEnabled(t != "dark")
+
+        scale = float(getattr(pet, "scale", 0.7))
+        best_s = min((0.35, 0.5, 0.7, 0.9, 1.15), key=lambda s: abs(s - scale))
+        self._sync_combo(self.scale_cb, best_s)
+        self._sync_chk(self.chk_sharp, getattr(pet, "pixel_sharp", True))
+
+        anim = getattr(pet, "anim", None)
+        skins = anim.available_skins() if (anim and hasattr(anim, "available_skins")) else [
+            {"id": "default", "label": "内置默认（原创像素）", "count": 9}
+        ]
+        cur_skin = anim.active_skin_id() if (anim and hasattr(anim, "active_skin_id")) else "default"
+        sig = [(s["id"], f"{s['label']}（{s['count']}）") for s in skins]
+        existing = [(self.skin_cb.itemData(i), self.skin_cb.itemText(i)) for i in range(self.skin_cb.count())]
+        if sig != existing:
+            self.skin_cb.blockSignals(True)
+            self.skin_cb.clear()
+            for sid, label in sig:
+                self.skin_cb.addItem(label, sid)
+            self.skin_cb.blockSignals(False)
+        self._sync_combo(self.skin_cb, cur_skin)
+        self.del_skin_btn.setEnabled(str(cur_skin).startswith("skins/"))
+
+        self._sync_chk(self.chk_on_top, getattr(pet, "on_top", True))
+        self._sync_chk(self.chk_bubble, getattr(pet, "bubble_on", True))
+        self._sync_chk(self.chk_hud, getattr(pet, "hud_on", True))
+        self._sync_chk(self.chk_walk_art, getattr(pet, "use_walk_art", True))
+        self._sync_chk(self.chk_privacy, getattr(pet, "privacy", False))
+
+        strip = getattr(pet, "strip", None)
+        if strip is not None:
+            self._sync_chk(self.chk_strip, strip.prefs.enabled)
+            self._sync_chk(self.chk_strip_hide, strip.prefs.auto_hide)
+            self._sync_chk(self.chk_strip_cd, strip.prefs.countdown)
+
+        self._sync_chk(self.chk_wander, getattr(pet, "wander_on", True))
+        self._sync_chk(self.chk_follow, getattr(pet, "follow_on", False))
+        self._sync_chk(self.chk_physics, getattr(pet, "physics_on", True))
+        self._sync_chk(self.chk_qalert, getattr(pet, "quota_alerts_on", True))
+        self._sync_chk(self.chk_ambient, getattr(pet, "ambient_on", True))
+        self._sync_chk(self.chk_sit, getattr(pet, "sit_reminder_on", True))
+        self._sync_chk(self.chk_sound, getattr(pet, "sound_on", False))
+        self._sync_chk(self.chk_dnd, getattr(pet, "dnd", False))
+
+        focus_on = bool(getattr(pet, "focus_on", False))
+        self._sync_combo(self.focus_cb, int(getattr(pet, "focus_minutes", 25)) if focus_on else 0)
+        left_fn = getattr(pet, "focus_left_text", None)
+        self.focus_status.setText(left_fn().strip("（）") if (focus_on and callable(left_fn)) else "")
+
+        self._sync_chk(self.chk_codex, getattr(pet, "codex_on", True))
+        self._sync_chk(self.chk_approvals, getattr(pet, "approvals_on", True))
+        aw_fn = getattr(pet, "autowake_enabled", None)
+        self._sync_chk(self.chk_autowake, aw_fn() if callable(aw_fn) else True)
+        self._sync_chk(self.chk_fetch, getattr(pet, "fetch_quota_on", True))
+        self._sync_chk(self.chk_cli_fb, getattr(pet, "cli_fallback_on", True))
+        sync_running = bool(getattr(pet, "sync", None) and pet.sync.running)
+        self._sync_chk(self.chk_sync, sync_running)
+        self.sync_info_btn.setEnabled(sync_running)
+        self.sync_rot_btn.setEnabled(sync_running)
+        self._sync_combo(self.wait_cb, int(getattr(pet, "approval_wait", 120)))
+        self._sync_combo(self.clean_cb, int(getattr(pet, "idle_cleanup_min", 30)))
+
+        boot_fn = getattr(pet, "autostart_enabled", None)
+        self._sync_chk(self.chk_boot, boot_fn() if callable(boot_fn) else False)
+        upd_msg = getattr(pet, "_update_status_text", "")
+        upd_busy = bool(getattr(pet, "_updater", None) and pet._updater.is_busy())
+        if upd_msg:
+            self.set_update_status(upd_msg, busy=upd_busy)
+
+
 class UsagePanel(QWidget):
     def __init__(self, hub, pet):
         super().__init__(None)
@@ -2120,6 +2464,12 @@ class UsagePanel(QWidget):
         self.more_button.setToolTip('Gemini / DeepSeek / 自定义 / 代理')
         self.more_button.clicked.connect(lambda: self.show_providers())
         top.addWidget(self.more_button)
+        self.settings_button = QPushButton('⚙')
+        self.settings_button.setObjectName('tab')
+        self.settings_button.setCheckable(True)
+        self.settings_button.setToolTip('设置与更新')
+        self.settings_button.clicked.connect(self.show_settings)
+        top.addWidget(self.settings_button)
         self.theme_button = self._icon_button("☀" if get_theme() == "dark" else "☾", "切换浅粉 / 暗夜主题", self._toggle_theme)
         top.addWidget(self.theme_button)
         top.addWidget(self._icon_button("↻", "刷新", self._refresh_now))
@@ -2157,10 +2507,11 @@ class UsagePanel(QWidget):
         self.stack = QStackedWidget()
         self.page_keys=[('claude','quota'),('claude','sessions'),('claude','stats'),
                         ('codex','quota'),('codex','sessions'),('codex','stats'),('system','system'),
-                        ('devices','devices'),('providers','providers')]
+                        ('devices','devices'),('providers','providers'),('settings','settings')]
+        self.settings_page = SettingsPage(pet)
         self.pages = [QuotaPage(hub),SessionsPage(pet,'claude'),StatsPage(hub,pet),
                       CodexPage(pet),SessionsPage(pet,'codex'),CodexStatsPage(pet.codex,pet),SystemPage(self.info),
-                      DevicesPage(hub,pet),ProvidersPage(pet)]
+                      DevicesPage(hub,pet),ProvidersPage(pet),self.settings_page]
         for page in self.pages:
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
@@ -2246,6 +2597,10 @@ class UsagePanel(QWidget):
         return btn
 
     def _refresh_now(self):
+        if self.section == "settings":
+            self.settings_page.refresh()
+            self.status.setText("设置已同步")
+            return
         if self.section == "providers":
             count = 0
             for p in getattr(self.pet, "providers", {}).values():
@@ -2276,6 +2631,7 @@ class UsagePanel(QWidget):
         self.system_button.setChecked(False)
         self.devices_button.setChecked(False)
         self.more_button.setChecked(False)
+        self.settings_button.setChecked(False)
         self.stack.setCurrentIndex(self.page_keys.index((provider,section)))
         self.info.set_active(False)
         self.refresh()
@@ -2290,6 +2646,7 @@ class UsagePanel(QWidget):
         self.system_button.setChecked(key=='system')
         self.devices_button.setChecked(key=='devices')
         self.more_button.setChecked(key=='providers')
+        self.settings_button.setChecked(key=='settings')
         self.info.set_active(self.isVisible() and key=='system')
         self.refresh()
 
@@ -2304,16 +2661,21 @@ class UsagePanel(QWidget):
         page.focus(pid)
         self._show_extra('providers')
 
+    def show_settings(self):
+        self._show_extra('settings')
+
     def show_tab(self, idx):
-        # 保留老版本命令行里 pet.bat panel <数字> 的页码。
+        # 保留老版本命令行里 pet.bat panel <数字> 的页码，也支持字符串名（如 'settings'）。
         routes={0:('claude','quota'),1:('claude','stats'),2:('claude','sessions'),
                 4:('codex','quota'),5:('codex','sessions'),6:('codex','stats')}
-        if idx==3:
+        if idx in (3, 'system'):
             self.show_system()
-        elif idx==7:
+        elif idx in (7, 'devices'):
             self.show_devices()
-        elif idx==8:
+        elif idx in (8, 'providers'):
             self.show_providers()
+        elif idx in (9, 'settings'):
+            self.show_settings()
         elif idx in routes:
             self.navigate(*routes[idx])
 
@@ -2327,7 +2689,7 @@ class UsagePanel(QWidget):
         q = (self.pet.codex.quota if self.provider == 'codex' else self.hub.quota) or {}
         plan = str(q.get("plan") or "").strip()
         self.plan.setText(plan.capitalize())
-        self.plan.setVisible(bool(plan) and self.section not in ('system','devices','providers'))
+        self.plan.setVisible(bool(plan) and self.section not in ('system','devices','providers','settings'))
         self.pages[self.stack.currentIndex()].refresh()
         self.status.setText(self._status_text())
 
@@ -2338,6 +2700,8 @@ class UsagePanel(QWidget):
             return '多设备用量 · 本机 + 局域网/Tailscale 上报'
         if self.section=='providers':
             return '其它来源 · 密钥仅存本机'
+        if self.section=='settings':
+            return f'设置 · v{APP_VERSION} · 所有改动立即生效'
         if self.provider == 'codex':
             local=self.pet.codex.local or {}
             return self.pet.codex.error or (self.pet.codex.quota_status() +

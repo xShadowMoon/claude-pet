@@ -18,6 +18,7 @@ COMMON_HIDDEN = [
     "petapp.providers.antigravity",
     "petapp.providers.custom",
     "petapp.sprite_slicer",
+    "petapp.updater",
 ]
 
 CLI_HIDDEN = COMMON_HIDDEN + [

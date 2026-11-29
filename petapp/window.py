@@ -32,13 +32,13 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (QApplication, QFileDialog, QInputDialog, QMenu, QPushButton,
                                QSystemTrayIcon, QWidget)
 
-from . import winutil
+from . import updater, winutil
 from .ambient import Ambient
 from .animator import Animator
 from .approval import ApprovalCard
 from .bubble import Bubble
-from .common import (APP_DIR, ASSET_DIR, DEFAULT_ASSET_DIR, data_path, fmt_clock, fmt_money, fmt_span,
-                     fmt_tokens, get_theme, set_proxy, set_theme)
+from .common import (APP_DIR, APP_VERSION, ASSET_DIR, DATA_DIR, DEFAULT_ASSET_DIR, data_path,
+                     fmt_clock, fmt_money, fmt_span, fmt_tokens, get_theme, set_proxy, set_theme)
 from .codex import CodexMonitor
 from .hud import QuotaHud
 from .server import BRIDGE, PENDING, STATUS, EventServer
@@ -166,12 +166,20 @@ class Pet(QWidget):
         self.idle_cleanup_min = int(st.value("idle_cleanup", 30))
         self.codex_on = st.value("codex", True, type=bool)
         self.pixel_sharp = st.value("pixel_sharp", True, type=bool)
+        self.skin = str(st.value("skin", "default") or "default")
         self.theme = set_theme(st.value("theme", "light"))
         set_proxy(st.value("proxy_url", ""))
         self._paint_sig = None
+        self._update_status_text = ""
+        self._updater = updater.UpdateWorker(self)
+        self._updater.checked.connect(self._on_update_checked)
+        self._updater.progress.connect(self._on_update_progress)
+        self._updater.ready_portable.connect(self._on_update_ready_portable)
+        self._updater.ready_source.connect(self._on_update_ready_source)
+        self._updater.failed.connect(self._on_update_failed)
 
         # ---- 动画 ----
-        self.anim = Animator(ASSET_DIR, DEFAULT_ASSET_DIR, pixel_sharp=self.pixel_sharp)
+        self.anim = Animator(ASSET_DIR, DEFAULT_ASSET_DIR, pixel_sharp=self.pixel_sharp, skin=self.skin)
         self.anim.set_scale(self.scale)
         self.anim.preload_all(sorted({s["gif"] for s in STATES.values()}))
 
@@ -1711,8 +1719,7 @@ class Pet(QWidget):
         menu.addAction(act)
         menu.addSeparator()
 
-        look_menu = menu.addMenu("外观与位置")
-        act_menu = look_menu.addMenu("切换动作")
+        act_menu = menu.addMenu("切换动作")
         group = QActionGroup(act_menu)
         group.setExclusive(True)
         for key in MENU_STATES:
@@ -1722,120 +1729,25 @@ class Pet(QWidget):
             act.triggered.connect(lambda _=False, k=key: self._manual_state(k))
             group.addAction(act)
             act_menu.addAction(act)
-        size_menu = look_menu.addMenu("大小")
-        self._radio(size_menu, [(s, f"{int(s * 100)}%") for s in SCALE_CHOICES],
-                    min(SCALE_CHOICES, key=lambda s: abs(s - self.scale)), self.set_scale)
-        theme_menu = look_menu.addMenu("主题")
-        self._radio(theme_menu, [("light", "浅粉"), ("dark", "暗夜")], get_theme(), self.set_theme_mode)
-        sharp_act = QAction("像素锐利模式", look_menu)
-        sharp_act.setCheckable(True)
-        sharp_act.setChecked(self.pixel_sharp)
-        sharp_act.toggled.connect(self.set_pixel_sharp)
-        look_menu.addAction(sharp_act)
 
-        art_menu = look_menu.addMenu("角色素材")
-        act = QAction("从 AI 精灵表导入…", art_menu)
+        skin_menu = menu.addMenu("切换皮肤")
+        sgroup = QActionGroup(skin_menu)
+        sgroup.setExclusive(True)
+        cur_skin = self.anim.active_skin_id()
+        for sk in self.anim.available_skins():
+            act = QAction(f"{sk['label']}（{sk['count']}）", skin_menu)
+            act.setCheckable(True)
+            act.setChecked(sk["id"] == cur_skin)
+            act.triggered.connect(lambda _=False, sid=sk["id"]: self.set_skin(sid))
+            sgroup.addAction(act)
+            skin_menu.addAction(act)
+        skin_menu.addSeparator()
+        act = QAction("导入 AI 精灵表为新皮肤…", skin_menu)
         act.triggered.connect(self.import_sprite_sheet)
-        art_menu.addAction(act)
-        act = QAction("打开素材文件夹", art_menu)
-        act.triggered.connect(self.open_assets_dir)
-        art_menu.addAction(act)
-        act = QAction("重新加载素材", art_menu)
-        act.triggered.connect(self.reload_assets)
-        art_menu.addAction(act)
-        art_menu.addSeparator()
-        act = QAction("恢复默认角色", art_menu)
-        act.setEnabled(self.anim.has_custom_assets())
-        act.triggered.connect(self.restore_default_assets)
-        art_menu.addAction(act)
-
-        look_menu.addSeparator()
-        act = QAction("回到右下角", look_menu)
-        act.triggered.connect(self.reset_position)
-        look_menu.addAction(act)
-
-        show_menu = menu.addMenu("显示")
-        self._check(show_menu, "总在最前", "on_top", "on_top")
-        self._check(show_menu, "显示气泡", "bubble_on", "bubble")
-        self._check(show_menu, "悬停血条", "hud_on", "hud")
-        act = QAction("顶部额度条", show_menu)
-        act.setCheckable(True)
-        act.setChecked(self.strip.prefs.enabled)
-        act.toggled.connect(self.set_strip_on)
-        show_menu.addAction(act)
-        self._check(show_menu, "跑步动画", "use_walk_art", "walk_art")
-        priv = self._check(show_menu, "隐私模式", "privacy", "privacy")
-        priv.setToolTip("录屏/分享时隐藏具体命令、文件名和回复内容")
-
-        move_menu = menu.addMenu("行为")
-        self._check(move_menu, "自己溜达", "wander_on", "wander")
-        self._check(move_menu, "跟随鼠标", "follow_on", "follow")
-        self._check(move_menu, "可抛掷", "physics_on", "physics")
-
-        tip_menu = menu.addMenu("提醒")
-        self._check(tip_menu, "额度提醒", "quota_alerts_on", "quota_alerts")
-        self._check(tip_menu, "本地感知", "ambient_on", "ambient")
-        self._check(tip_menu, "久坐提醒", "sit_reminder_on", "sit_reminder")
-        self._check(tip_menu, "提示音", "sound_on", "sound")
-        tip_menu.addSeparator()
-        self._check(tip_menu, "勿扰模式", "dnd", "dnd")
-
-        cc_menu = menu.addMenu("Claude Code")
-        self._check(cc_menu, "桌宠审批", "approvals_on", "approvals")
-        wait_menu = cc_menu.addMenu("审批超时")
-        self._radio(wait_menu, APPROVAL_WAIT_CHOICES, self.approval_wait, self.set_approval_wait)
-        auto = QAction("自动唤醒", cc_menu)
-        auto.setCheckable(True)
-        auto.setChecked(self.autowake_enabled())
-        auto.toggled.connect(self.set_autowake)
-        cc_menu.addAction(auto)
-        clean_menu = cc_menu.addMenu("闲置收起")
-        self._radio(clean_menu, IDLE_CLEANUP_CHOICES, self.idle_cleanup_min, self.set_idle_cleanup)
-        cc_menu.addSeparator()
-        self._check(cc_menu, "拉取官方额度", "fetch_quota_on", "fetch_quota")
-        self._check(cc_menu, "CLI 兜底", "cli_fallback_on", "cli_fallback")
-        act = QAction("刷新额度", cc_menu)
-        act.triggered.connect(lambda: self.usage.refresh_quota(force=True))
-        cc_menu.addAction(act)
-        dev_menu = cc_menu.addMenu("外部记录目录")
-        for name, path in self.usage.scanner.extra_roots:
-            act = QAction(f"移除 {name}（{path}）", dev_menu)
-            act.triggered.connect(lambda _=False, p=path: self.remove_extra_root(p))
-            dev_menu.addAction(act)
-        act = QAction("添加目录…", dev_menu)
-        act.triggered.connect(self.add_extra_root)
-        dev_menu.addAction(act)
-        self._info(dev_menu, "选择其它电脑共享的 .claude\\projects")
-
-        cx_menu = menu.addMenu("Codex")
-        self._check(cx_menu, "跟随 Codex", "codex_on", "codex")
-        act = QAction("Codex 面板", cx_menu)
-        act.triggered.connect(lambda: self.open_panel(force_show=True, tab=4))
-        cx_menu.addAction(act)
-        act = QAction("刷新 Codex", cx_menu)
-        act.triggered.connect(self.codex.refresh_quota)
-        cx_menu.addAction(act)
-
-        sy_menu = menu.addMenu("多设备同步")
-        hub_on = QAction("开启同步中心", sy_menu)
-        hub_on.setCheckable(True)
-        hub_on.setChecked(bool(self.sync and self.sync.running))
-        hub_on.toggled.connect(self.set_sync_hub)
-        sy_menu.addAction(hub_on)
-        act = QAction("地址与密钥…", sy_menu)
-        act.triggered.connect(self.show_sync_info)
-        act.setEnabled(bool(self.sync and self.sync.running))
-        sy_menu.addAction(act)
-        act = QAction("重置密钥", sy_menu)
-        act.triggered.connect(self.rotate_sync_secret)
-        act.setEnabled(bool(self.sync and self.sync.running))
-        sy_menu.addAction(act)
-        act = QAction("设备用量", sy_menu)
-        act.triggered.connect(lambda: self.open_panel(force_show=True, tab=7))
-        sy_menu.addAction(act)
-        if self.sync is not None and self.sync.error:
-            self._info(sy_menu, self.sync.error)
-        self._info(sy_menu, f"仅限局域网 / Tailscale，端口 {sync_hub.DEFAULT_PORT}")
+        skin_menu.addAction(act)
+        act = QAction("导入 GIF 文件夹为新皮肤…", skin_menu)
+        act.triggered.connect(self.import_skin_folder)
+        skin_menu.addAction(act)
 
         focus_menu = menu.addMenu("专注模式")
         fgroup = QActionGroup(focus_menu)
@@ -1857,11 +1769,15 @@ class Pet(QWidget):
             focus_menu.addSeparator()
             self._info(focus_menu, self.focus_left_text().strip("（）"))
 
-        boot = QAction("开机自启", menu)
-        boot.setCheckable(True)
-        boot.setChecked(self.autostart_enabled())
-        boot.toggled.connect(self.set_autostart)
-        menu.addAction(boot)
+        menu.addSeparator()
+        act = QAction("设置…", menu)
+        act.triggered.connect(self.open_settings)
+        menu.addAction(act)
+        upd_label = "正在更新…" if self._updater.is_busy() else f"检查更新（v{APP_VERSION}）"
+        upd_act = QAction(upd_label, menu)
+        upd_act.setEnabled(not self._updater.is_busy())
+        upd_act.triggered.connect(self.check_updates)
+        menu.addAction(upd_act)
 
         menu.addSeparator()
         act = QAction("重启桌宠", menu)
@@ -1924,6 +1840,9 @@ class Pet(QWidget):
                 self.tracker.sessions = {sid:s for sid,s in self.tracker.sessions.items() if s.provider != 'codex'}
             self.on_codex_quota()
             self._refresh_views()
+            if getattr(self, "strip", None) is not None:
+                self.strip.refresh(force=True)
+                self.strip.apply_visibility()
         if key == "on_top":
             self.apply_on_top()
         if key == "bubble" and not checked:
@@ -1997,6 +1916,20 @@ class Pet(QWidget):
         except Exception as err:
             self.say(f"打不开素材目录：{err}", 4000)
 
+    def set_skin(self, skin_id, quiet=False):
+        self.skin = str(skin_id or "default")
+        self.settings.setValue("skin", self.skin)
+        self.anim.set_skin(self.skin, sorted({s["gif"] for s in STATES.values()}))
+        self.anim.play(STATES[self.state]["gif"])
+        self._refresh_frame()
+        self._sync_geometry()
+        self._paint_sig = None
+        self.update()
+        self._refresh_tray_icon()
+        if not quiet:
+            label = next((s["label"] for s in self.anim.available_skins() if s["id"] == self.anim.active_skin_id()), self.skin)
+            self.say(f"已切换皮肤：{label}", 3000)
+
     def reload_assets(self, quiet=False):
         self.anim.reload(sorted({s["gif"] for s in STATES.values()}))
         self.anim.play(STATES[self.state]["gif"])
@@ -2006,10 +1939,11 @@ class Pet(QWidget):
         self.update()
         self._refresh_tray_icon()
         if not quiet:
-            src = "自定义角色" if self.anim.has_custom_assets() else "内置默认像素角色"
-            self.say(f"素材已重载（当前：{src}）", 3000)
+            label = next((s["label"] for s in self.anim.available_skins() if s["id"] == self.anim.active_skin_id()), "默认")
+            self.say(f"素材已重载（当前：{label}）", 3000)
 
     def import_sprite_sheet(self):
+        from .animator import SKINS_SUBDIR, sanitize_skin_name
         path, _ = QFileDialog.getOpenFileName(
             self,
             "选择 AI 生成的像素精灵表（3×3 九宫格或 1×4 走路条）",
@@ -2018,37 +1952,191 @@ class Pet(QWidget):
         )
         if not path:
             return
+        cur = self.anim.active_skin_id()
+        default_name = cur[len(SKINS_SUBDIR) + 1:] if cur.startswith(f"{SKINS_SUBDIR}/") else os.path.splitext(os.path.basename(path))[0]
+        raw_name, ok = QInputDialog.getText(
+            self, "保存为皮肤",
+            "输入皮肤名字（填已有皮肤名可追加/覆盖走路动作）：",
+            text=default_name or "我的像素皮肤",
+        )
+        if not ok:
+            return
+        name = sanitize_skin_name(raw_name)
+        if not name:
+            self.say("皮肤名不能为空", 3000)
+            return
+        target_dir = os.path.join(ASSET_DIR, SKINS_SUBDIR, name)
+        skin_id = f"{SKINS_SUBDIR}/{name}"
         try:
             from . import sprite_slicer
             self.anim.release()
-            written = sprite_slicer.slice_sheet_to_assets(path, ASSET_DIR, layout="auto")
-            self.reload_assets(quiet=True)
-            self.play_once("cheer", f"换皮成功！导入了 {len(written)} 个动作", hold_ms=3500)
+            written = sprite_slicer.slice_sheet_to_assets(path, target_dir, layout="auto")
+            self.set_skin(skin_id, quiet=True)
+            self.play_once("cheer", f"皮肤「{name}」已保存并启用（{len(written)} 个动作）", hold_ms=3500)
         except Exception as err:
             self.reload_assets(quiet=True)
             self.say(f"导入失败：{err}", 5000)
 
-    def restore_default_assets(self):
-        if not self.anim.has_custom_assets():
+    def import_skin_folder(self):
+        import shutil
+        from .animator import ASSET_EXTS, SKINS_SUBDIR, sanitize_skin_name
+        src_dir = QFileDialog.getExistingDirectory(self, "选择装有角色 GIF 的文件夹", ASSET_DIR)
+        if not src_dir:
             return
-        from .animator import ASSET_EXTS
-        backup = os.path.join(ASSET_DIR, f"_custom_backup_{time.strftime('%Y%m%d_%H%M%S')}")
-        moved = 0
+        files = sorted(
+            f for f in os.listdir(src_dir)
+            if os.path.isfile(os.path.join(src_dir, f)) and f.lower().endswith(ASSET_EXTS)
+        )
+        if not files:
+            self.say("这个文件夹里没有找到 GIF / PNG / WebP 素材", 4000)
+            return
+        raw_name, ok = QInputDialog.getText(
+            self, "保存为新皮肤",
+            f"找到 {len(files)} 个素材文件，给这套皮肤起个名字：",
+            text=os.path.basename(os.path.normpath(src_dir)) or "我的皮肤",
+        )
+        if not ok:
+            return
+        name = sanitize_skin_name(raw_name)
+        if not name:
+            self.say("皮肤名不能为空", 3000)
+            return
+        target_dir = os.path.join(ASSET_DIR, SKINS_SUBDIR, name)
+        skin_id = f"{SKINS_SUBDIR}/{name}"
         try:
             self.anim.release()
-            os.makedirs(backup, exist_ok=True)
-            for fname in os.listdir(ASSET_DIR):
-                full = os.path.join(ASSET_DIR, fname)
-                if os.path.isfile(full) and fname.lower().endswith(ASSET_EXTS):
-                    os.replace(full, os.path.join(backup, fname))
-                    moved += 1
-            if moved == 0:
-                os.rmdir(backup)
-            self.reload_assets(quiet=True)
-            self.say("已恢复内置默认角色（旧素材已备份在 assets 目录）", 4500)
+            os.makedirs(target_dir, exist_ok=True)
+            for fname in files:
+                src_f = os.path.join(src_dir, fname)
+                dst_f = os.path.join(target_dir, fname)
+                if os.path.normcase(os.path.abspath(src_f)) != os.path.normcase(os.path.abspath(dst_f)):
+                    shutil.copy2(src_f, dst_f)
+            self.set_skin(skin_id, quiet=True)
+            self.play_once("cheer", f"已保存并切换皮肤「{name}」（{len(files)} 个素材）", hold_ms=3500)
         except Exception as err:
             self.reload_assets(quiet=True)
-            self.say(f"恢复失败：{err}", 5000)
+            self.say(f"导入失败：{err}", 5000)
+
+    def delete_skin(self, skin_id=None):
+        import shutil
+        from PySide6.QtWidgets import QMessageBox
+        from .animator import SKINS_SUBDIR, sanitize_skin_name
+        sid = str(skin_id or self.anim.active_skin_id())
+        if not sid.startswith(f"{SKINS_SUBDIR}/"):
+            self.say("内置默认皮肤不可删除", 3000)
+            return
+        name = sanitize_skin_name(sid[len(SKINS_SUBDIR) + 1:])
+        target_dir = os.path.join(ASSET_DIR, SKINS_SUBDIR, name)
+        if not name or not os.path.isdir(target_dir):
+            return
+        ans = QMessageBox.question(
+            None, "删除皮肤",
+            f"确定要删除已保存的皮肤「{name}」吗？（不会影响内置默认角色）",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if ans != QMessageBox.Yes:
+            return
+        try:
+            self.anim.release()
+            shutil.rmtree(target_dir)
+            self.set_skin("default", quiet=True)
+            self.say(f"已删除皮肤「{name}」，切回内置默认角色", 3500)
+        except Exception as err:
+            self.reload_assets(quiet=True)
+            self.say(f"删除失败：{err}", 5000)
+
+    def restore_default_assets(self):
+        self.set_skin("default")
+
+    def open_settings(self):
+        self.open_panel(force_show=True, tab="settings")
+
+    def open_data_dir(self):
+        os.makedirs(DATA_DIR, exist_ok=True)
+        try:
+            if sys.platform.startswith("win") and hasattr(os, "startfile"):
+                os.startfile(DATA_DIR)
+            else:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(DATA_DIR))
+        except Exception as err:
+            self.say(f"打不开数据目录：{err}", 4000)
+
+    # ==================================================================
+    # 快速更新
+    # ==================================================================
+
+    def _set_update_ui(self, text, busy=False):
+        self._update_status_text = text
+        if self.panel is not None and hasattr(self.panel, "settings_page"):
+            self.panel.settings_page.set_update_status(text, busy=busy)
+
+    def check_updates(self):
+        if self._updater.is_busy():
+            return
+        self._set_update_ui("正在检查 GitHub 最新版本…", busy=True)
+        self.say("正在检查更新…", 3000)
+        self._updater.check_async()
+
+    def _on_update_checked(self, info):
+        if not info.get("has_update"):
+            msg = f"已是最新版本（v{info.get('current', APP_VERSION)}）"
+            self._set_update_ui(msg, busy=False)
+            self.say(msg, 4000)
+            return
+
+        from PySide6.QtWidgets import QMessageBox
+        tag = info.get("tag") or f"v{info.get('latest', '')}"
+        pre = "（预览版）" if info.get("prerelease") else ""
+        notes = (info.get("body") or "").strip()
+        if len(notes) > 420:
+            notes = notes[:420].rstrip() + "…"
+        mode = "便携版自动下载替换并重启" if getattr(sys, "frozen", False) else "源码版 git pull 并重启"
+        self._set_update_ui(f"发现新版本 {tag}{pre}，等待确认更新", busy=False)
+
+        box = QMessageBox(None)
+        box.setWindowTitle("发现新版本")
+        box.setText(f"当前版本：v{APP_VERSION}\n最新版本：{tag}{pre}\n更新方式：{mode}（自动保留 data 与自定义素材）")
+        if notes:
+            box.setInformativeText(notes)
+        btn_now = box.addButton("立即更新", QMessageBox.AcceptRole)
+        btn_web = box.addButton("打开发布页", QMessageBox.ActionRole)
+        box.addButton("稍后再说", QMessageBox.RejectRole)
+        box.exec()
+
+        clicked = box.clickedButton()
+        if clicked == btn_web:
+            QDesktopServices.openUrl(QUrl(info.get("html_url") or ""))
+            return
+        if clicked != btn_now:
+            self._set_update_ui(f"已发现 {tag}（暂未更新）", busy=False)
+            return
+
+        self._set_update_ui(f"正在更新到 {tag}…", busy=True)
+        self.say(f"开始更新到 {tag}，完成后会自动重启…", 6000)
+        self._updater.apply_async(info)
+
+    def _on_update_progress(self, _pct, text):
+        self._set_update_ui(text, busy=True)
+
+    def _on_update_ready_portable(self, script_path):
+        self._set_update_ui("更新包就绪，正在重启应用更新…", busy=True)
+        try:
+            self.anim.release()
+            updater.launch_windows_update(script_path, APP_DIR)
+        except Exception as err:
+            self._set_update_ui(f"启动更新脚本失败：{err}", busy=False)
+            self.say(f"启动更新失败：{err}", 6000)
+            return
+        self.quit_app()
+
+    def _on_update_ready_source(self, msg):
+        self._set_update_ui("源码已更新，正在重启…", busy=False)
+        self.say("代码拉取完成，正在重启桌宠…", 3000)
+        self.restart_app()
+
+    def _on_update_failed(self, err):
+        self._set_update_ui(err, busy=False)
+        self.say(err, 6000)
 
     def apply_on_top(self):
         self.setWindowFlag(Qt.WindowStaysOnTopHint, self.on_top)
