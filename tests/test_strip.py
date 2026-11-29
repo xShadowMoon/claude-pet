@@ -362,6 +362,31 @@ class StripWidgetTests(unittest.TestCase):
         page.deleteLater()
         APP.processEvents()
 
+    def test_system_page_visual_tiles(self):
+        from petapp.panel import SystemPage
+
+        class FakeSysInfo:
+            def __init__(self):
+                self.data = {
+                    "cpu": 18.0,
+                    "mem": (16 * 1024 ** 3, 32 * 1024 ** 3, 50.0),
+                    "gpu": {"name": "NVIDIA GeForce RTX 5070 Ti", "util": 28.0, "temp": 50.0,
+                            "mem_used": 7270.0, "mem_total": 16281.0},
+                    "disk": (486.8 * 1024 ** 3, 592.7 * 1024 ** 3, 82.1, "C:"),
+                    "net": (15 * 1024, 830 * 1024),
+                    "boot": time.time() - 3600 * 5,
+                }
+
+        page = SystemPage(FakeSysInfo())
+        page.refresh()
+        self.assertEqual(page.tiles["gpu"][2].text(), "RTX 5070 Ti")
+        self.assertEqual(page.tiles["gpu"][4].text(), "50°C")
+        self.assertEqual(page.tiles["disk"][4].text(), "C:")
+        self.assertIn("↑", page.net.text())
+        self.assertIn("⏱", page.misc.text())
+        page.deleteLater()
+        APP.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()
