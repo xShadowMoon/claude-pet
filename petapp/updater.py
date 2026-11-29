@@ -1,0 +1,303 @@
+# -*- coding: utf-8 -*-
+"""应用内一键检查与快速更新（支持 Windows 便携版 ZIP 与源码 Git 仓库）。
+
+设计要点：
+- 查询 GitHub Releases API（包含 Pre-release，方便 0.x 预览阶段快速迭代），自动走用户配置的代理；
+- 便携版（sys.frozen）：后台下载最新 win-x64.zip，若附带 .sha256 则先校验完整性，
+  解压后用独立更新脚本等待当前进程退出、覆盖程序文件（严格保留 data\\ 与用户自定义 assets\\*.gif）并自动重启；
+- 源码版：执行 `git pull --ff-only` 后自动重启（若有未提交改动则安全中止并提示）。
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import urllib.request
+import zipfile
+
+from PySide6.QtCore import QObject, Signal
+
+from .common import APP_DIR, APP_VERSION, DATA_DIR, GITHUB_REPO, make_url_opener
+
+_VER_RE = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
+_UA = f"claude-pet/{APP_VERSION}"
+
+
+def parse_version(text):
+    """把 v0.4.4 / 0.4.4-beta 解析成可比较的三元组 (major, minor, patch)。"""
+    m = _VER_RE.search(str(text or ""))
+    if not m:
+        return (0, 0, 0)
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+
+
+def is_newer(remote_tag, current=APP_VERSION):
+    return parse_version(remote_tag) > parse_version(current)
+
+
+def _pick_win_assets(assets):
+    zip_url = ""
+    zip_name = ""
+    sha_url = ""
+    for a in assets or []:
+        name = str(a.get("name") or "")
+        url = str(a.get("browser_download_url") or "")
+        low = name.lower()
+        if low.endswith("-win-x64.zip") and url:
+            zip_url, zip_name = url, name
+        elif low.endswith("-win-x64.zip.sha256") and url:
+            sha_url = url
+    return zip_name, zip_url, sha_url
+
+
+def check_latest_release(repo=GITHUB_REPO, current=APP_VERSION, include_prerelease=True, timeout=10):
+    """查询 GitHub Releases，返回最新版本信息字典。"""
+    url = f"https://api.github.com/repos/{repo}/releases?per_page=10"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": _UA,
+        },
+    )
+    opener = make_url_opener()
+    with opener.open(req, timeout=timeout) as resp:
+        releases = json.loads(resp.read().decode("utf-8", "ignore"))
+
+    candidates = []
+    for rel in releases or []:
+        if rel.get("draft"):
+            continue
+        if not include_prerelease and rel.get("prerelease"):
+            continue
+        tag = str(rel.get("tag_name") or "").strip()
+        if not tag or parse_version(tag) == (0, 0, 0):
+            continue
+        candidates.append(rel)
+
+    if not candidates:
+        return {
+            "has_update": False,
+            "current": current,
+            "latest": current,
+            "name": f"v{current}",
+            "body": "",
+            "html_url": f"https://github.com/{repo}/releases",
+            "prerelease": False,
+            "zip_name": "",
+            "zip_url": "",
+            "sha256_url": "",
+        }
+
+    best = max(candidates, key=lambda r: parse_version(r.get("tag_name")))
+    tag = str(best.get("tag_name") or "").strip()
+    zip_name, zip_url, sha_url = _pick_win_assets(best.get("assets"))
+    return {
+        "has_update": is_newer(tag, current),
+        "current": current,
+        "latest": tag.lstrip("v"),
+        "tag": tag,
+        "name": str(best.get("name") or tag),
+        "body": str(best.get("body") or "").strip(),
+        "html_url": str(best.get("html_url") or f"https://github.com/{repo}/releases"),
+        "prerelease": bool(best.get("prerelease")),
+        "zip_name": zip_name,
+        "zip_url": zip_url,
+        "sha256_url": sha_url,
+    }
+
+
+def _download_bytes(url, timeout=15):
+    req = urllib.request.Request(url, headers={"User-Agent": _UA})
+    with make_url_opener().open(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def download_and_stage_zip(zip_url, updates_dir=None, sha256_url="", progress_cb=None, timeout=60):
+    """下载便携版 ZIP、可选校验 SHA256 并安全解压到 staging 目录，返回包含 claude-pet.exe 的源目录。"""
+    if not zip_url:
+        raise ValueError("该版本未附带 Windows 便携版 ZIP 包")
+
+    base = updates_dir or os.path.join(DATA_DIR, "updates")
+    os.makedirs(base, exist_ok=True)
+    zip_path = os.path.join(base, "release.zip")
+    stage_dir = os.path.join(base, "staging")
+
+    req = urllib.request.Request(zip_url, headers={"User-Agent": _UA})
+    h = hashlib.sha256()
+    with make_url_opener().open(req, timeout=timeout) as resp:
+        total = int(resp.headers.get("Content-Length") or 0)
+        done = 0
+        with open(zip_path, "wb") as fh:
+            while True:
+                chunk = resp.read(1 << 16)
+                if not chunk:
+                    break
+                fh.write(chunk)
+                h.update(chunk)
+                done += len(chunk)
+                if progress_cb and total > 0:
+                    progress_cb(min(99, int(done * 100 / total)))
+
+    if sha256_url:
+        raw_sha = _download_bytes(sha256_url, timeout=15).decode("utf-8", "ignore").strip()
+        expected = raw_sha.split()[0].lower() if raw_sha else ""
+        actual = h.hexdigest().lower()
+        if expected and len(expected) == 64 and actual != expected:
+            raise ValueError(f"安装包 SHA256 校验失败（期望 {expected[:12]}…，实际 {actual[:12]}…）")
+
+    if os.path.isdir(stage_dir):
+        shutil.rmtree(stage_dir, ignore_errors=True)
+    os.makedirs(stage_dir, exist_ok=True)
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for member in zf.namelist():
+            norm = os.path.normpath(member)
+            if norm.startswith("..") or os.path.isabs(norm):
+                raise ValueError(f"压缩包包含非法路径：{member}")
+        zf.extractall(stage_dir)
+
+    # 定位解压后的根目录（单顶层 claude-pet/ 或直接平铺）
+    cand = os.path.join(stage_dir, "claude-pet")
+    if os.path.isfile(os.path.join(cand, "claude-pet.exe")):
+        return cand, zip_path
+    if os.path.isfile(os.path.join(stage_dir, "claude-pet.exe")):
+        return stage_dir, zip_path
+    raise ValueError("压缩包中未找到 claude-pet.exe，已取消更新")
+
+
+def write_windows_update_script(stage_root, app_dir=APP_DIR, pid=None, updates_dir=None):
+    """生成 Windows 自更新脚本：等待主进程退出 → 覆盖更新（保留 data 与自定义 assets）→ 重启。"""
+    base = updates_dir or os.path.join(DATA_DIR, "updates")
+    os.makedirs(base, exist_ok=True)
+    script_path = os.path.join(base, "apply_update.cmd")
+    pid_val = int(os.getpid() if pid is None else pid)
+
+    content = (
+        "@echo off\r\n"
+        "chcp 65001 >nul\r\n"
+        "setlocal\r\n"
+        f'set "SRC={stage_root}"\r\n'
+        f'set "DST={app_dir}"\r\n'
+        f'set "PID={pid_val}"\r\n'
+        "echo 正在等待 Claude Pet 退出...\r\n"
+        "for /L %%i in (1,1,30) do (\r\n"
+        '    tasklist /FI "PID eq %PID%" 2>nul | find "%PID%" >nul || goto :apply\r\n'
+        "    timeout /t 1 /nobreak >nul\r\n"
+        ")\r\n"
+        ":apply\r\n"
+        "echo 正在应用更新（保留 data 与自定义角色素材）...\r\n"
+        'if exist "%SRC%\\_internal" robocopy "%SRC%\\_internal" "%DST%\\_internal" /MIR /R:3 /W:1 /NFL /NDL /NJH /NJS >nul\r\n'
+        'if exist "%SRC%\\assets\\default" robocopy "%SRC%\\assets\\default" "%DST%\\assets\\default" /MIR /R:3 /W:1 /NFL /NDL /NJH /NJS >nul\r\n'
+        'if exist "%SRC%\\docs" robocopy "%SRC%\\docs" "%DST%\\docs" /E /R:3 /W:1 /NFL /NDL /NJH /NJS >nul\r\n'
+        'if exist "%SRC%\\assets\\README.md" copy /Y "%SRC%\\assets\\README.md" "%DST%\\assets\\README.md" >nul\r\n'
+        'for %%F in ("%SRC%\\*.*") do copy /Y "%%~fF" "%DST%\\%%~nxF" >nul\r\n'
+        "echo 更新完成，正在重新启动 Claude Pet...\r\n"
+        'start "" "%DST%\\claude-pet.exe"\r\n'
+        'rmdir /S /Q "%SRC%" >nul 2>&1\r\n'
+        "endlocal\r\n"
+        "exit /b 0\r\n"
+    )
+    with open(script_path, "w", encoding="utf-8") as fh:
+        fh.write(content)
+    return script_path
+
+
+def launch_windows_update(script_path, app_dir=APP_DIR):
+    flags = 0x00000008 | 0x00000200 if sys.platform.startswith("win") else 0
+    subprocess.Popen(
+        ["cmd", "/c", script_path],
+        cwd=app_dir,
+        creationflags=flags,
+        close_fds=True,
+    )
+
+
+def run_git_update(app_dir=APP_DIR):
+    """源码版通过 git pull --ff-only 快速更新。"""
+    if not os.path.isdir(os.path.join(app_dir, ".git")):
+        return False, "当前目录不是 Git 仓库，请前往 GitHub Releases 下载便携版"
+    if shutil.which("git") is None:
+        return False, "系统未安装 git，请手动下载新版"
+    st = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=app_dir, capture_output=True, text=True, timeout=10,
+    )
+    if st.returncode != 0:
+        return False, st.stderr.strip() or "检查 git 状态失败"
+    if st.stdout.strip():
+        return False, "当前源码目录有未提交的本地修改，为防覆盖已取消自动 pull"
+    res = subprocess.run(
+        ["git", "pull", "--ff-only"],
+        cwd=app_dir, capture_output=True, text=True, timeout=30,
+    )
+    if res.returncode != 0:
+        return False, (res.stderr or res.stdout or "git pull 失败").strip()
+    return True, (res.stdout or "已拉取最新代码").strip()
+
+
+class UpdateWorker(QObject):
+    """后台检查与下载更新的异步桥，保证 Qt 主线程零卡顿。"""
+    checked = Signal(dict)          # 成功查到版本信息
+    progress = Signal(int, str)     # (百分比 0-100, 提示文字)
+    ready_portable = Signal(str)    # (apply_update.cmd 路径)
+    ready_source = Signal(str)      # (git pull 成功信息)
+    failed = Signal(str)            # 错误信息
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._busy = False
+
+    def is_busy(self):
+        return self._busy
+
+    def check_async(self):
+        if self._busy:
+            return
+        self._busy = True
+
+        def job():
+            try:
+                info = check_latest_release()
+                self.checked.emit(info)
+            except Exception as err:
+                self.failed.emit(f"检查更新失败：{err}")
+            finally:
+                self._busy = False
+
+        threading.Thread(target=job, daemon=True).start()
+
+    def apply_async(self, info):
+        if self._busy:
+            return
+        self._busy = True
+
+        def job():
+            try:
+                if getattr(sys, "frozen", False) and sys.platform.startswith("win"):
+                    self.progress.emit(1, "正在下载新版安装包…")
+                    stage_root, _ = download_and_stage_zip(
+                        info.get("zip_url") or "",
+                        sha256_url=info.get("sha256_url") or "",
+                        progress_cb=lambda pct: self.progress.emit(pct, f"正在下载更新… {pct}%"),
+                    )
+                    self.progress.emit(100, "下载校验完成，准备重启应用更新…")
+                    script = write_windows_update_script(stage_root, APP_DIR, os.getpid())
+                    self.ready_portable.emit(script)
+                else:
+                    self.progress.emit(50, "正在通过 git pull 拉取最新代码…")
+                    ok, msg = run_git_update(APP_DIR)
+                    if ok:
+                        self.ready_source.emit(msg)
+                    else:
+                        self.failed.emit(msg)
+            except Exception as err:
+                self.failed.emit(f"更新失败：{err}")
+            finally:
+                self._busy = False
+
+        threading.Thread(target=job, daemon=True).start()

@@ -266,6 +266,85 @@ class StripWidgetTests(unittest.TestCase):
             anim.release()
             APP.processEvents()
 
+    def test_disabled_provider_hidden_from_strip(self):
+        p_on = Fixed("claude", "Claude", [{"key": "5h", "label": "5 小时", "used": 30}], panel="claude")
+        p_off = Fixed("codex", "Codex", [], kind="off", panel="codex")
+        w = S.QuotaStrip(lambda: {"claude": p_on, "codex": p_off}, FakeSettings(), fullscreen_check=lambda: False)
+        self.addCleanup(w.close)
+        # 未开启的 Codex 不应出现在顶部额度条和菜单里
+        self.assertEqual([c["id"] for c in w.cells], ["claude"])
+        menu = w.build_menu()
+        show_menu = next(a.menu() for a in menu.actions() if a.text() == "显示项")
+        self.assertEqual([a.text() for a in show_menu.actions()], ["Claude"])
+
+    def test_settings_page_smoke(self):
+        from petapp.panel import SettingsPage
+
+        class FakeAnim:
+            def has_custom_assets(self): return False
+
+        class FakeStrip:
+            def __init__(self):
+                self.prefs = S.StripPrefs(FakeSettings())
+            def _toggle_auto_hide(self, on): self.prefs.auto_hide = on
+            def _toggle_countdown(self, on): self.prefs.countdown = on
+
+        class FakePet:
+            scale = 0.7
+            pixel_sharp = True
+            on_top = True
+            bubble_on = True
+            hud_on = True
+            use_walk_art = True
+            privacy = False
+            wander_on = True
+            follow_on = False
+            physics_on = True
+            quota_alerts_on = True
+            ambient_on = True
+            sit_reminder_on = True
+            sound_on = False
+            dnd = False
+            focus_on = False
+            focus_minutes = 25
+            codex_on = False
+            approvals_on = True
+            fetch_quota_on = True
+            cli_fallback_on = True
+            approval_wait = 120
+            idle_cleanup_min = 30
+            sync = None
+            _updater = None
+            _update_status_text = ""
+
+            def __init__(self):
+                self.anim = FakeAnim()
+                self.strip = FakeStrip()
+                self.calls = []
+
+            def _toggle(self, attr, key, checked):
+                setattr(self, attr, checked)
+                self.calls.append((key, checked))
+
+            def set_pixel_sharp(self, on):
+                self.pixel_sharp = on
+                self.calls.append(("pixel_sharp", on))
+
+            def set_strip_on(self, on):
+                self.strip.prefs.enabled = on
+                self.calls.append(("strip", on))
+
+        pet = FakePet()
+        page = SettingsPage(pet)
+        page.refresh()
+        self.assertFalse(page.chk_codex.isChecked())
+        page.chk_codex.setChecked(True)
+        self.assertTrue(pet.codex_on)
+        page.chk_sharp.setChecked(False)
+        self.assertFalse(pet.pixel_sharp)
+        page.deleteLater()
+        APP.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()
