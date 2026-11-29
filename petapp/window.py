@@ -2020,10 +2020,12 @@ class Pet(QWidget):
             return
         try:
             from . import sprite_slicer
+            self.anim.release()
             written = sprite_slicer.slice_sheet_to_assets(path, ASSET_DIR, layout="auto")
             self.reload_assets(quiet=True)
             self.play_once("cheer", f"换皮成功！导入了 {len(written)} 个动作", hold_ms=3500)
         except Exception as err:
+            self.reload_assets(quiet=True)
             self.say(f"导入失败：{err}", 5000)
 
     def restore_default_assets(self):
@@ -2033,6 +2035,7 @@ class Pet(QWidget):
         backup = os.path.join(ASSET_DIR, f"_custom_backup_{time.strftime('%Y%m%d_%H%M%S')}")
         moved = 0
         try:
+            self.anim.release()
             os.makedirs(backup, exist_ok=True)
             for fname in os.listdir(ASSET_DIR):
                 full = os.path.join(ASSET_DIR, fname)
@@ -2044,6 +2047,7 @@ class Pet(QWidget):
             self.reload_assets(quiet=True)
             self.say("已恢复内置默认角色（旧素材已备份在 assets 目录）", 4500)
         except Exception as err:
+            self.reload_assets(quiet=True)
             self.say(f"恢复失败：{err}", 5000)
 
     def apply_on_top(self):
