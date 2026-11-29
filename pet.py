@@ -213,6 +213,28 @@ def main():
             tell(port, "cmd_failed", f"失败了（退出码 {code}，{took}）：{clip(line, 22)}")
         return code
 
+    if word in ("slice", "切图"):
+        import argparse
+        from petapp.common import ASSET_DIR
+        from petapp import sprite_slicer
+        p = argparse.ArgumentParser(prog="pet.bat slice", description="将 AI 像素精灵表切成透明 GIF")
+        p.add_argument("image", help="AI 生成的 3x3 九宫格或 1x4 走路精灵表图片路径")
+        p.add_argument("--layout", choices=("auto", "3x3", "walk"), default="auto",
+                       help="精灵表排版：auto（自动识别）/ 3x3 / walk（1x4 走路条）")
+        p.add_argument("--out", default=ASSET_DIR, help="输出目录（默认 assets/）")
+        p.add_argument("--grid", type=int, default=80, help="逻辑像素网格尺寸（默认 80）")
+        p.add_argument("--size", type=int, default=240, help="输出 GIF 尺寸（默认 240）")
+        parsed = p.parse_args(rest)
+        written = sprite_slicer.slice_sheet_to_assets(
+            parsed.image, parsed.out, layout=parsed.layout,
+            pixel_grid=parsed.grid, out_size=parsed.size,
+        )
+        print(f"切图完成，已导出 {len(written)} 个动作到 {parsed.out}：")
+        for name in written:
+            print(f"  - {name}")
+        print("如桌宠正在运行，右键 → 外观与位置 → 角色素材 → 重新加载素材 即可立即生效。")
+        return 0
+
     event = ALIASES.get(word)
     if event is None:
         print(f"不认识这个词：{word}")
