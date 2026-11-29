@@ -11,10 +11,14 @@ from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
-from .common import INK, MUTED, PINK, WEEK, fmt_hm, remain_rgb
+from .common import BAD, GOOD, WARN, WEEK, fmt_hm, palette, remain_rgb
+from .providers import win_value_text
 
-W = 222
+W = 228
+ROW_H = 30
 H = 62
+MAX_EXTRA_ROWS = 4
+LEVEL_RGB = {"good": GOOD, "warn": WARN, "bad": BAD, "none": (190, 180, 186)}
 
 
 class QuotaHud(QWidget):
@@ -39,6 +43,7 @@ class QuotaHud(QWidget):
         self.codex_week = None
         self.codex_stale = False
         self.codex_enabled = True
+        self.extra_rows = []          # 除 Claude / Codex 以外的提供方状态列表
         self._claude_tip = ""
         self._codex_tip = ""
         self._font = QFont()
@@ -48,6 +53,12 @@ class QuotaHud(QWidget):
         self._small = QFont(self._font)
         self._small.setBold(False)
         self._small.setPixelSize(10)
+
+    def _sync_height(self):
+        rows = 1 + (1 if self.codex_enabled else 0) + len(self.extra_rows)
+        h = rows * ROW_H + 2
+        if self.height() != h:
+            self.resize(W, h)
 
     def set_quota(self, five=None, five_reset=None, week=None, stale=False, note="", tip="",
                   after_reset=False):
@@ -65,12 +76,31 @@ class QuotaHud(QWidget):
         self.codex_five, self.codex_reset, self.codex_week = five, five_reset, week
         self.codex_stale, self.codex_enabled = stale, enabled
         self._codex_tip = tip
-        self.resize(W, H if enabled else 32)
+        self._sync_height()
+        self._update_tip()
+        self.update()
+
+    def set_extra_providers(self, states):
+        """接收其它已启用提供方的 state() 列表（如 Antigravity/Gemini、DeepSeek、自定义）。"""
+        rows = [s for s in (states or []) if isinstance(s, dict) and s.get("kind") not in ("claude", "codex")]
+        self.extra_rows = rows[:MAX_EXTRA_ROWS]
+        self._sync_height()
         self._update_tip()
         self.update()
 
     def _update_tip(self):
-        self.setToolTip("Claude\n" + self._claude_tip + ("\n\n" + self._codex_tip if self.codex_enabled else ""))
+        parts = ["Claude\n" + self._claude_tip]
+        if self.codex_enabled and self._codex_tip:
+            parts.append(self._codex_tip)
+        for st in self.extra_rows:
+            name = st.get("name") or st.get("id") or ""
+            wins = st.get("windows") or []
+            if wins:
+                desc = " · ".join(f"{w.get('label', '')} {win_value_text(w)}".strip() for w in wins[:3])
+                parts.append(f"{name}\n{desc}")
+            else:
+                parts.append(f"{name}\n{st.get('error') or '等数据'}")
+        self.setToolTip("\n\n".join(parts))
 
     def set_claude_tip(self, tip):
         self._claude_tip = tip
@@ -85,24 +115,32 @@ class QuotaHud(QWidget):
             event.accept()
 
     def paintEvent(self, _event):
+        pal = palette()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         w, h = self.width(), self.height()
         body = QRectF(0.5, 0.5, w - 1, h - 1)
-        p.setPen(QPen(QColor(*PINK), 1.2))
-        p.setBrush(QColor(255, 253, 254, 232))
+        p.setPen(QPen(QColor(*pal["border"]), 1.2))
+        p.setBrush(QColor(*pal["card"], 236))
         p.drawRoundedRect(body, 9, 9)
 
-        self._draw_row(p, 1, "Claude", self.five, self.five_reset, self.week, self.stale, self.note,
+        y = 1
+        self._draw_row(p, y, "Claude", self.five, self.five_reset, self.week, self.stale, self.note,
                        getattr(self, "after_reset", False))
+        y += ROW_H
         if self.codex_enabled:
-            self._draw_row(p, 31, "Codex", self.codex_five, self.codex_reset,
+            self._draw_row(p, y, "Codex", self.codex_five, self.codex_reset,
                            self.codex_week, self.codex_stale, "等待用量记录")
+            y += ROW_H
+        for st in self.extra_rows:
+            self._draw_provider_row(p, y, st)
+            y += ROW_H
 
     def _draw_row(self, p, y, label, used, reset, week, stale, note, after_reset=False):
+        pal = palette()
         w = self.width()
         p.setFont(self._font)
-        p.setPen(QColor(*(MUTED if stale else INK)))
+        p.setPen(QColor(*(pal["muted"] if stale else pal["ink"])))
         if used is None:
             p.drawText(QRectF(8, y + 2, w - 16, 20), Qt.AlignLeft | Qt.AlignVCenter, f"{label} · {note}")
             return
@@ -110,7 +148,7 @@ class QuotaHud(QWidget):
         p.drawText(QRectF(8, y + 2, w - 16, 14), Qt.AlignLeft | Qt.AlignVCenter, f"{label} 5h 剩{remain:.0f}%")
         left = (reset or 0) - time.time()
         p.setFont(self._small)
-        p.setPen(QColor(*MUTED))
+        p.setPen(QColor(*pal["muted"]))
         if after_reset:
             suffix = "已重置，等刷新"
         else:
@@ -120,11 +158,44 @@ class QuotaHud(QWidget):
         if week is not None:
             self._bar(p, QRectF(8, y + 24, w - 16, 3), max(0.0, 100.0 - week) / 100.0, QColor(*WEEK))
 
+    def _draw_provider_row(self, p, y, st):
+        pal = palette()
+        w = self.width()
+        wins = st.get("windows") or []
+        name = st.get("name") or st.get("id") or ""
+        p.setFont(self._font)
+        if not wins:
+            p.setPen(QColor(*pal["muted"]))
+            p.drawText(QRectF(8, y + 2, w - 16, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                       f"{name} · {st.get('error') or '等数据'}")
+            return
+        main = wins[0]
+        p.setPen(QColor(*pal["ink"]))
+        p.drawText(QRectF(8, y + 2, w - 16, 14), Qt.AlignLeft | Qt.AlignVCenter,
+                   f"{name} {win_value_text(main)}")
+        reset = main.get("resets_at")
+        left = (reset or 0) - time.time()
+        p.setFont(self._small)
+        p.setPen(QColor(*pal["muted"]))
+        if main.get("after_reset"):
+            suffix = "已重置，等刷新"
+        elif left > 0:
+            suffix = f"{fmt_hm(left)} 重置"
+        else:
+            suffix = main.get("label") or ""
+        if suffix:
+            p.drawText(QRectF(8, y + 2, w - 16, 14), Qt.AlignRight | Qt.AlignVCenter, suffix)
+        frac = main.get("frac")
+        rgb = LEVEL_RGB.get(main.get("level"), LEVEL_RGB["none"])
+        self._bar(p, QRectF(8, y + 17, w - 16, 5), 0.0 if frac is None else frac, QColor(*rgb))
+        if len(wins) > 1 and wins[1].get("frac") is not None:
+            self._bar(p, QRectF(8, y + 24, w - 16, 3), wins[1]["frac"], QColor(*WEEK))
+
     @staticmethod
     def _bar(p, rect, frac, color):
         rad = rect.height() / 2
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(243, 228, 235))
+        p.setBrush(QColor(*palette()["bar_bg"]))
         p.drawRoundedRect(rect, rad, rad)
         frac = max(0.0, min(1.0, frac))
         if frac > 0:

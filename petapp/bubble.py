@@ -132,6 +132,8 @@ class Bubble(QWidget):
 
     # ------------------------------------------------------------------
     def paintEvent(self, _event):
+        from .common import palette
+        pal = palette()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
 
@@ -150,12 +152,12 @@ class Bubble(QWidget):
         tail.closeSubpath()
         path = path.united(tail)
 
-        p.setPen(QPen(QColor(236, 170, 196), 1.4))
-        p.setBrush(QColor(255, 253, 254, 244))
+        p.setPen(QPen(QColor(*pal["border"]), 1.4))
+        p.setBrush(QColor(*pal["card"], 244))
         p.drawPath(path)
 
         p.setFont(self._font)
-        p.setPen(QColor(72, 56, 66))
+        p.setPen(QColor(*pal["ink"]))
         y = PAD_Y
         for line in self.lines:
             p.drawText(QRectF(PAD_X, y, w - PAD_X * 2, self._line_h),
@@ -164,11 +166,11 @@ class Bubble(QWidget):
 
         if self.sub_lines:
             y += SUB_GAP / 2
-            p.setPen(QPen(QColor(244, 214, 226), 1))
+            p.setPen(QPen(QColor(*pal["sep"]), 1))
             p.drawLine(QPointF(PAD_X, y), QPointF(w - PAD_X, y))
             y += SUB_GAP / 2
             p.setFont(self._sub_font)
-            p.setPen(QColor(150, 128, 140))
+            p.setPen(QColor(*pal["muted"]))
             for line in self.sub_lines:
                 p.drawText(QRectF(PAD_X, y, w - PAD_X * 2, self._sub_h),
                            Qt.AlignLeft | Qt.AlignVCenter, line)

@@ -2,6 +2,16 @@
 
 项目导航：[核心模块说明](petapp/README.md) · [测试方法](tests/README.md) · [素材准备](assets/README.md) · [素材来源](CREDITS.md)
 
+**4.2 版：Antigravity / Gemini 额度、浅色/深色主题、贴边自动收起、便携版 ZIP。**
+
+- **Antigravity / Gemini 额度**：支持本机 Antigravity CLI（`agy`）/ 桌面端免登录读取，也支持独立 Google OAuth 登录查询，展示 Gemini Pro / Flash / Claude 等各模型池剩余额度与重置倒计时。
+- **全局代理与通用提醒**：在「来源」页统一配置 HTTP/SOCKS 代理；所有额度来源支持低额、见底、回满自动气泡提醒，429 自动退避与重置后自动补刷；自定义接口内置 OpenRouter / NewAPI / 硅基流动 / Kimi 预设并支持 POST。
+- **界面交互升级**：
+  - 浅粉 / 深色夜间双主题一键切换（面板右上角 ☾/☀ 或右键 → 外观与位置 → 主题）。
+  - 顶部额度条支持「贴边自动收起」（不悬停时缩为 6px 状态色细条）与更精简的右键菜单。
+  - 「来源」页配置卡片支持折叠/展开，面板右下角可拖拽调大小并记住位置与尺寸。
+- **Windows 免安装便携版**：GitHub Releases 提供 `claude-pet-*-win-x64.zip`，内置运行环境，解压放好素材即可双击 `claude-pet.exe` 直接启动，无需安装 Python。
+
 **4.1 版：屏幕顶部额度条、DeepSeek 余额、自定义接口。**
 
 - **顶部额度条**：屏幕最上方一格一个来源，悬停展开看详情，可拖动、可选屏幕，全屏游戏时自动藏。
@@ -73,7 +83,18 @@
 
 ## 一、先跑起来
 
-> **仓库里不带角色素材。** 原作的素材有版权，不能重新发布。先往 `assets` 文件夹里放九个 GIF，文件名和用途见 [`assets/README.md`](assets/README.md)。
+> **仓库与 Release 压缩包里均不带角色素材。** 原作的素材有版权，不能重新发布。先往 `assets` 文件夹里放九个 GIF，文件名和用途见 [`assets/README.md`](assets/README.md)。
+
+### 方式一：下载便携版 ZIP（推荐，无需安装 Python）
+
+1. 前往本仓库 **Releases** 页面，下载最新的 `claude-pet-*-win-x64.zip` 并解压到任意文件夹。
+2. 把 9 个动作 GIF 放入解压后的 `assets\` 文件夹。
+3. 直接双击 `claude-pet.exe`（或 `run.bat`），她就出现在屏幕右下角了。
+
+> 便携版已内置运行环境，`install-hooks.bat`、`remove-hooks.bat`、`check.bat`、`pet.bat`、`agent.bat`、`run-debug.bat` 会自动调用同目录的 `claude-pet-cli.exe`，全程无需安装 Python。
+> 想自己本地打包便携版：安装依赖后执行 `pip install pyinstaller && python build_release.py`；或推送 `v*` 标签由 GitHub Actions 自动构建并发布 Release。
+
+### 方式二：从源码运行
 
 电脑上要有 Python 3.9 或更新的版本，安装时记得勾 "Add Python to PATH"。
 
@@ -159,14 +180,17 @@
 - 拿不到数据的格子是灰的，写着原因：需要登录、登录过期、密钥不对、还没填密钥……不会拿旧数字冒充。
 - 和头顶血条是同一份数据，两个可以分开开关：右键菜单 → 显示 →“屏幕顶部额度条”/“鼠标悬停时显示额度血条”。
 
-### 其它额度来源：DeepSeek、自定义接口
+### 其它额度来源：Gemini (Antigravity)、DeepSeek、自定义接口
 
 用量面板右上角点 **其它**：
 
+- **Gemini (Antigravity)**：勾上“显示 Antigravity 额度”。开着 Antigravity CLI（`agy`）或桌面端时，桌宠通过本机回环 RPC 自动读取分组额度（Gemini / Claude·GPT / 5 小时 / 本周），零配置、不耗 token；可选点“连接 Google 账号（后台直连）”走 PKCE 授权，令牌存在 Windows 凭据管理器，关掉 CLI 后也能持续更新。
+- **网络代理与通用提醒**：可配独立代理地址（只用于 Claude / Google / 外部额度接口，不影响本机 RPC 和局域网同步）；可设百分比低额度阈值和“回满 100% / 恢复时提醒”，全平台生效。
 - **DeepSeek**：勾上“显示 DeepSeek 余额”，把 API 密钥粘进去点保存。桌宠十分钟问一次 `GET https://api.deepseek.com/user/balance`，显示人民币 / 美元余额，以及其中赠送和充值各多少。余额低于你设的线（默认 10）时提醒一次。
-- **自定义接口**：填名字、网址、请求头（一行一个 `名字: 值`）和 JSON 路径（比如 `data.balance`、`data.items[0].left`），选这个数是余额、已用百分比还是剩余百分比。
-- **密钥放哪**：存在 Windows 凭据管理器里（目标名 `claude-pet/…`）；凭据管理器用不了才放 `data\secrets.json`（`data\` 不进 git）。界面上只说“已保存”，不显示明文，也不写进日志。自定义接口的网址和请求头也按密钥存。
-- **以后想加别的**（OpenRouter、Kimi、智谱……）：在 `petapp/providers/` 里加一个模块，写一个 `Provider` 子类、用 `@register("名字")` 登记，主程序不用改。格式说明在 `petapp/providers/__init__.py` 开头。
+- **自定义接口**：内置 OpenRouter / NewAPI / 硅基流动 / Kimi 预设模板，支持 `GET` / `POST`、请求体、JSON 路径、重置时间路径、满格值、实时“测试连接”和“编辑”。
+- **密钥放哪**：存在 Windows 凭据管理器里（目标名 `claude-pet/…`）；凭据管理器用不了才放 `data\secrets.json`（`data\` 不进 git）。界面上只说“已保存”，不显示明文，也不写进日志。自定义接口的网址、请求头和请求体也按密钥存。
+- **头顶血条联动**：已开启的 Antigravity / DeepSeek / 自定义来源会自动同步到悬停头顶血条与屏幕顶部额度条。
+- **以后想加别的**：在 `petapp/providers/` 里加一个模块，写一个 `Provider` 子类、用 `@register("名字")` 登记，主程序不用改。格式说明在 `petapp/providers/__init__.py` 开头。
 
 ### 用量面板
 

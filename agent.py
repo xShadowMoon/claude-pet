@@ -28,7 +28,11 @@ import urllib.request
 import uuid
 
 VERSION = "1.0"
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = (
+    os.path.dirname(os.path.abspath(sys.executable))
+    if getattr(sys, "frozen", False)
+    else os.path.dirname(os.path.abspath(__file__))
+)
 CONFIG_PATH = os.path.join(HERE, "data", "agent_config.json")
 STATE_PATH = os.path.join(HERE, "data", "agent_state.json")
 DEFAULT_PORT = 47900

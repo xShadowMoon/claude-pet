@@ -138,6 +138,69 @@ def pid_for_local_port(port, server_port=None):
     return None
 
 
+def listening_ports_for_pid(pid, loopback_only=True):
+    """查询指定进程正在监听的 TCP 端口（升序）。Windows 走原生 iphlpapi，其余走 psutil。"""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return []
+    if pid <= 0:
+        return []
+    if IS_WIN:
+        try:
+            size = wintypes.DWORD(0)
+            iphlpapi.GetExtendedTcpTable(None, ctypes.byref(size), False, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0)
+            for _ in range(4):
+                buf = ctypes.create_string_buffer(size.value + 8192)
+                size = wintypes.DWORD(len(buf))
+                ret = iphlpapi.GetExtendedTcpTable(buf, ctypes.byref(size), False, AF_INET,
+                                                   TCP_TABLE_OWNER_PID_ALL, 0)
+                if ret == 0:
+                    break
+                if ret != ERROR_INSUFFICIENT_BUFFER:
+                    buf = None
+                    break
+            else:
+                buf = None
+            if buf is not None:
+                count = ctypes.cast(buf, ctypes.POINTER(wintypes.DWORD))[0]
+                rows = ctypes.cast(ctypes.addressof(buf) + 4, ctypes.POINTER(MIB_TCPROW_OWNER_PID))
+                ports = set()
+                for i in range(count):
+                    row = rows[i]
+                    if int(row.dwOwningPid) != pid or int(row.dwState) != 2:  # 2 = MIB_TCP_STATE_LISTEN
+                        continue
+                    addr = int(row.dwLocalAddr) & 0xFFFFFFFF
+                    if loopback_only and addr not in (0x0100007F, 0x00000000):  # 127.0.0.1 / 0.0.0.0
+                        continue
+                    port = _swap16(int(row.dwLocalPort) & 0xFFFF)
+                    if 0 < port < 65536:
+                        ports.add(port)
+                if ports:
+                    return sorted(ports)
+        except Exception:
+            pass
+    try:
+        import psutil
+        proc = psutil.Process(pid)
+        ports = set()
+        for conn in proc.net_connections(kind="tcp"):
+            if getattr(conn, "status", "") != "LISTEN":
+                continue
+            laddr = getattr(conn, "laddr", None)
+            if not laddr:
+                continue
+            ip = getattr(laddr, "ip", "") or ""
+            port = int(getattr(laddr, "port", 0) or 0)
+            if loopback_only and ip not in ("127.0.0.1", "0.0.0.0", "::1", "::", ""):
+                continue
+            if 0 < port < 65536:
+                ports.add(port)
+        return sorted(ports)
+    except Exception:
+        return []
+
+
 def ancestry(pid, table=None, limit=14):
     """[(pid, exe), ...]：从这个进程开始，一路往上到最老的祖先。"""
     if not pid:

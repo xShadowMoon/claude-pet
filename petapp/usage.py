@@ -29,7 +29,7 @@ from PySide6.QtCore import QObject, Signal
 
 from . import __version__, claude_auth, usage_cli
 from .common import (claude_home, data_path, day_key, fmt_clock, fmt_money,
-                     fmt_span, fmt_tokens, load_json, parse_iso, save_json)
+                     fmt_span, fmt_tokens, load_json, make_url_opener, parse_iso, save_json)
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 QUOTA_INTERVAL_S = 300      # 平时五分钟问一次
@@ -894,7 +894,7 @@ def _retry_after(err):
 
 def fetch_quota_api(cred, opener=None):
     """拿一份令牌问一次额度接口。401/403 抛 kind="unauthorized"，由上一层决定怎么办。"""
-    opener = opener or urllib.request.urlopen
+    opener = opener or make_url_opener()
     req = urllib.request.Request(USAGE_URL, headers={
         "Authorization": "Bearer " + cred.token,
         "anthropic-beta": "oauth-2025-04-20",

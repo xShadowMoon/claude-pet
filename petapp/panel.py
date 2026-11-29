@@ -9,17 +9,18 @@
 - 电脑：CPU、内存、显卡、系统盘、电池、网速。
 """
 
+import threading
 import time
 
-from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPainterPath
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame,
                                QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
-                               QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy,
-                               QStackedWidget, QToolTip, QVBoxLayout, QWidget)
+                               QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizeGrip,
+                               QSizePolicy, QStackedWidget, QToolTip, QVBoxLayout, QWidget)
 
 from .common import (BAD, GOOD, MUTED, ROSE, WARN, WEEK, fmt_ago, fmt_clock, fmt_money, fmt_span,
-                     fmt_tokens, remain_rgb)
+                     fmt_tokens, get_theme, palette, remain_rgb)
 from .sessions import STATE_RGB, clip
 from .sysinfo import SysInfo, fmt_bytes
 
@@ -52,6 +53,8 @@ QPushButton#providerTab:checked { background: rgb(252, 228, 238); border-color: 
 QPushButton#providerTab[provider="codex"]:checked { background: rgb(239, 235, 255); border-color: rgb(189, 180, 234); color: rgb(126, 108, 192); }
 QPushButton#icon { border: none; border-radius: 10px; padding: 2px 8px; color: rgb(150, 128, 140); background: transparent; font-size: 15px; }
 QPushButton#icon:hover { background: rgb(252, 228, 238); color: rgb(214, 92, 140); }
+QPushButton#collapseBtn { border: none; background: transparent; text-align: left; font-size: 13px; font-weight: 700; color: rgb(72, 56, 66); padding: 2px 0; }
+QPushButton#collapseBtn:hover { color: rgb(214, 92, 140); }
 QLineEdit, QPlainTextEdit, QComboBox, QDoubleSpinBox { background: white; border: 1px solid rgb(242, 213, 227); border-radius: 8px; padding: 3px 6px; }
 QLineEdit:focus, QPlainTextEdit:focus { border-color: rgb(236, 170, 196); }
 QPushButton#soft { border: 1px solid rgb(242, 213, 227); border-radius: 10px; padding: 4px 12px; background: rgb(255, 249, 252); color: rgb(214, 92, 140); }
@@ -65,6 +68,52 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 QToolTip { color: rgb(72, 56, 66); background: rgb(255, 253, 254); border: 1px solid rgb(236, 170, 196); padding: 4px; }
 """
+
+QSS_DARK = """
+QWidget { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"; font-size: 13px; color: rgb(236, 238, 246); }
+#card { background: rgba(26, 27, 34, 250); border: 1px solid rgb(78, 82, 102); border-radius: 16px; }
+QLabel { background: transparent; }
+QLabel[role="title"] { font-size: 15px; font-weight: 700; }
+QLabel[role="chip"] { color: rgb(240, 132, 174); background: rgb(56, 40, 54); border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 700; }
+QLabel[role="h"] { font-size: 13px; font-weight: 700; }
+QLabel[role="big"] { font-size: 28px; font-weight: 800; }
+QLabel[role="mid"] { font-size: 20px; font-weight: 700; }
+QLabel[role="sub"] { color: rgb(158, 164, 184); font-size: 12px; }
+QLabel[role="tiny"] { color: rgb(134, 140, 160); font-size: 11px; }
+QLabel[role="warn"] { color: rgb(242, 116, 124); font-size: 12px; }
+QLabel[role="good"] { color: rgb(88, 206, 144); font-size: 12px; }
+QFrame#box { background: rgb(36, 38, 47); border: 1px solid rgb(62, 66, 84); border-radius: 12px; }
+QFrame#row { background: rgb(36, 38, 47); border: 1px solid rgb(62, 66, 84); border-radius: 12px; }
+QFrame#row:hover { border: 1px solid rgb(120, 126, 156); background: rgb(44, 46, 58); }
+QPushButton#tab { border: none; padding: 5px 12px; border-radius: 12px; color: rgb(158, 164, 184); background: transparent; font-size: 13px; }
+QPushButton#tab:checked { background: rgb(56, 40, 54); color: rgb(240, 132, 174); font-weight: 700; }
+QPushButton#tab:hover:!checked { background: rgb(44, 46, 58); }
+QPushButton#providerTab { border: 1px solid rgb(62, 66, 84); border-radius: 12px; padding: 9px 20px; font-size: 16px; font-weight: 700; background: rgb(34, 36, 45); color: rgb(158, 164, 184); }
+QPushButton#providerTab:checked { background: rgb(56, 40, 54); border-color: rgb(180, 96, 132); color: rgb(240, 132, 174); }
+QPushButton#providerTab[provider="codex"]:checked { background: rgb(44, 42, 68); border-color: rgb(126, 116, 192); color: rgb(174, 166, 240); }
+QPushButton#icon { border: none; border-radius: 10px; padding: 2px 8px; color: rgb(158, 164, 184); background: transparent; font-size: 15px; }
+QPushButton#icon:hover { background: rgb(50, 53, 66); color: rgb(240, 132, 174); }
+QPushButton#collapseBtn { border: none; background: transparent; text-align: left; font-size: 13px; font-weight: 700; color: rgb(236, 238, 246); padding: 2px 0; }
+QPushButton#collapseBtn:hover { color: rgb(240, 132, 174); }
+QLineEdit, QPlainTextEdit, QComboBox, QDoubleSpinBox { background: rgb(26, 27, 34); color: rgb(236, 238, 246); border: 1px solid rgb(72, 76, 96); border-radius: 8px; padding: 3px 6px; }
+QLineEdit:focus, QPlainTextEdit:focus { border-color: rgb(240, 132, 174); }
+QComboBox QAbstractItemView { background: rgb(32, 34, 42); color: rgb(236, 238, 246); selection-background-color: rgb(56, 40, 54); }
+QCheckBox { color: rgb(220, 224, 236); }
+QPushButton#soft { border: 1px solid rgb(78, 82, 102); border-radius: 10px; padding: 4px 12px; background: rgb(44, 46, 58); color: rgb(240, 132, 174); }
+QPushButton#soft:hover { background: rgb(56, 40, 54); }
+QScrollArea { background: transparent; border: none; }
+#holder { background: transparent; }
+QStackedWidget { background: transparent; }
+QScrollBar:vertical { width: 6px; background: transparent; margin: 4px 0; }
+QScrollBar::handle:vertical { background: rgb(82, 86, 106); border-radius: 3px; min-height: 24px; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+QToolTip { color: rgb(236, 238, 246); background: rgb(32, 34, 42); border: 1px solid rgb(78, 82, 102); padding: 4px; }
+"""
+
+
+def panel_qss(theme=None):
+    return QSS_DARK if (theme or get_theme()) == "dark" else QSS
 
 
 # ---------------------------------------------------------------------------
@@ -94,6 +143,49 @@ def make_box(name="box"):
     lay.setContentsMargins(12, 10, 12, 10)
     lay.setSpacing(5)
     return frame, lay
+
+
+class CollapsibleBox(QFrame):
+    """可折叠分组卡片：标题行点一下展开/收起，右侧可放快捷控件（如启用勾选框）。"""
+
+    def __init__(self, title, expanded=False, right_widget=None):
+        super().__init__()
+        self.setObjectName("box")
+        self._title = title
+        self._expanded = bool(expanded)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 8, 12, 8)
+        lay.setSpacing(6)
+        head = QHBoxLayout()
+        head.setSpacing(6)
+        self.toggle_btn = QPushButton()
+        self.toggle_btn.setObjectName("collapseBtn")
+        self.toggle_btn.setCursor(Qt.PointingHandCursor)
+        self.toggle_btn.clicked.connect(lambda: self.set_expanded(not self._expanded))
+        head.addWidget(self.toggle_btn, 1)
+        if right_widget is not None:
+            head.addWidget(right_widget)
+        lay.addLayout(head)
+        self.body = QWidget()
+        self.body.setAutoFillBackground(False)
+        self.body_lay = QVBoxLayout(self.body)
+        self.body_lay.setContentsMargins(0, 2, 0, 2)
+        self.body_lay.setSpacing(6)
+        lay.addWidget(self.body)
+        self._sync()
+
+    def set_title(self, title):
+        self._title = title
+        self._sync()
+
+    def set_expanded(self, on):
+        self._expanded = bool(on)
+        self._sync()
+
+    def _sync(self):
+        arrow = "▾" if self._expanded else "▸"
+        self.toggle_btn.setText(f"{arrow} {self._title}")
+        self.body.setVisible(self._expanded)
 
 
 def clear_layout(lay):
@@ -145,7 +237,7 @@ class Bar(QWidget):
         r = QRectF(0, 0, self.width(), self.height())
         rad = r.height() / 2
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(243, 228, 235))
+        p.setBrush(QColor(*palette()["bar_bg"]))
         p.drawRoundedRect(r, rad, rad)
         if self.segments:
             path = QPainterPath()
@@ -1381,40 +1473,112 @@ class DevicesPage(QWidget):
 
 
 class ProvidersPage(QWidget):
-    """其它额度：DeepSeek、自定义接口的余额 / 额度，和它们的设置。密钥只说"已保存"，不显示明文。"""
+    """其它额度：Gemini (Antigravity)、DeepSeek、自定义接口、代理与通用提醒设置。密钥不显示明文。"""
+
+    _async_done = Signal(str, object)
 
     def __init__(self, pet):
         super().__init__()
         self.pet = pet
+        self._editing_custom = ""
+        self._oauth_busy = False
+        self._async_done.connect(self._on_async_done)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(10)
-        lay.addWidget(make_label("屏幕顶部额度条里，每个来源一格；在条上点右键可以选显示哪些、调顺序。", "tiny", wrap=True))
+        lay.setSpacing(8)
+        lay.addWidget(make_label("顶部条与头顶血条共用此处数据，点下方标题展开配置。", "tiny", wrap=True))
         self.list_lay = QVBoxLayout()
         self.list_lay.setSpacing(8)
         lay.addLayout(self.list_lay)
         self._sig = None
         self._focus = ""
 
+        # ---- Gemini / Antigravity ----
+        self.ag_on = QCheckBox("启用")
+        self.ag_on.toggled.connect(self._toggle_antigravity)
+        self.ag_box = CollapsibleBox("✦ Gemini (Antigravity)", expanded=False, right_widget=self.ag_on)
+        b = self.ag_box.body_lay
+        b.addWidget(make_label("运行 agy CLI 或桌面端时本机零配置读取；登录 Google 后关闭 CLI 也能查。", "tiny", wrap=True))
+        row = QHBoxLayout()
+        row.addWidget(make_label("来源", "sub"))
+        self.ag_mode = QComboBox()
+        from .providers.antigravity import MODES as AG_MODES
+        for k, v in AG_MODES.items():
+            self.ag_mode.addItem(v, k)
+        saved_mode = str(pet.settings.value("antigravity_mode", "auto") or "auto")
+        idx = self.ag_mode.findData(saved_mode)
+        if idx >= 0:
+            self.ag_mode.setCurrentIndex(idx)
+        self.ag_mode.currentIndexChanged.connect(self._set_ag_mode)
+        row.addWidget(self.ag_mode, 1)
+        b.addLayout(row)
+        row = QHBoxLayout()
+        self.ag_login_btn = QPushButton("登录 Google")
+        self.ag_login_btn.setObjectName("soft")
+        self.ag_login_btn.clicked.connect(self._start_ag_oauth)
+        row.addWidget(self.ag_login_btn)
+        self.ag_drop_btn = QPushButton("断开")
+        self.ag_drop_btn.setObjectName("soft")
+        self.ag_drop_btn.clicked.connect(self._drop_ag_oauth)
+        row.addWidget(self.ag_drop_btn)
+        row.addStretch(1)
+        b.addLayout(row)
+        self.ag_info = make_label("", "tiny", wrap=True)
+        b.addWidget(self.ag_info)
+        lay.addWidget(self.ag_box)
+
+        # ---- 网络代理 & 通用提醒 ----
+        self.net_box = CollapsibleBox("网络代理与提醒", expanded=False)
+        b = self.net_box.body_lay
+        row = QHBoxLayout()
+        self.proxy_edit = QLineEdit()
+        self.proxy_edit.setPlaceholderText("http://127.0.0.1:7890（留空走系统默认）")
+        self.proxy_edit.setText(str(pet.settings.value("proxy_url", "") or ""))
+        row.addWidget(self.proxy_edit, 1)
+        btn = QPushButton("保存")
+        btn.setObjectName("soft")
+        btn.clicked.connect(self._save_proxy)
+        row.addWidget(btn)
+        btn = QPushButton("清除")
+        btn.setObjectName("soft")
+        btn.clicked.connect(self._clear_proxy)
+        row.addWidget(btn)
+        b.addLayout(row)
+        self.proxy_msg = make_label("仅作用于外部额度接口，不影响本机 RPC 与局域网同步。", "tiny", wrap=True)
+        b.addWidget(self.proxy_msg)
+        row = QHBoxLayout()
+        row.addWidget(make_label("低额提醒", "sub"))
+        self.low_pct_spin = QDoubleSpinBox()
+        self.low_pct_spin.setRange(0, 95)
+        self.low_pct_spin.setDecimals(0)
+        self.low_pct_spin.setSuffix("%")
+        self.low_pct_spin.setValue(self._float(pet.settings.value("quota_alert_low_pct", 20.0), 20.0))
+        self.low_pct_spin.valueChanged.connect(self._save_alert_prefs)
+        row.addWidget(self.low_pct_spin)
+        self.refill_cb = QCheckBox("回满/恢复提醒")
+        raw_refill = pet.settings.value("quota_refill_alerts", True)
+        self.refill_cb.setChecked(raw_refill.lower() in ("1", "true", "yes") if isinstance(raw_refill, str) else bool(raw_refill))
+        self.refill_cb.toggled.connect(self._save_alert_prefs)
+        row.addWidget(self.refill_cb)
+        row.addStretch(1)
+        b.addLayout(row)
+        lay.addWidget(self.net_box)
+
         # ---- DeepSeek ----
-        box, b = make_box()
-        head = QHBoxLayout()
-        head.addWidget(make_label("DeepSeek 设置", "h"))
-        head.addStretch(1)
-        self.ds_on = QCheckBox("显示 DeepSeek 余额")
+        self.ds_on = QCheckBox("启用")
         self.ds_on.toggled.connect(self._toggle_deepseek)
-        head.addWidget(self.ds_on)
-        b.addLayout(head)
+        self.ds_box = CollapsibleBox("◆ DeepSeek 余额", expanded=False, right_widget=self.ds_on)
+        b = self.ds_box.body_lay
         row = QHBoxLayout()
         self.ds_key = QLineEdit()
         self.ds_key.setEchoMode(QLineEdit.Password)
-        self.ds_key.setPlaceholderText("粘贴 API 密钥（sk-…），只存在这台电脑")
+        self.ds_key.setPlaceholderText("粘贴 API Key（sk-…），仅存本机")
         row.addWidget(self.ds_key, 1)
         btn = QPushButton("保存")
         btn.setObjectName("soft")
         btn.clicked.connect(self._save_key)
         row.addWidget(btn)
-        btn = QPushButton("删掉")
+        btn = QPushButton("删除")
         btn.setObjectName("soft")
         btn.clicked.connect(self._drop_key)
         row.addWidget(btn)
@@ -1422,56 +1586,94 @@ class ProvidersPage(QWidget):
         self.ds_where = make_label("", "tiny", wrap=True)
         b.addWidget(self.ds_where)
         row = QHBoxLayout()
-        row.addWidget(make_label("余额低于", "sub"))
+        row.addWidget(make_label("低于", "sub"))
         self.ds_low = QDoubleSpinBox()
         self.ds_low.setRange(0, 100000)
         self.ds_low.setDecimals(2)
         self.ds_low.setValue(self._float(pet.settings.value("deepseek_low", 10.0), 10.0))
         self.ds_low.valueChanged.connect(self._set_low)
         row.addWidget(self.ds_low)
-        row.addWidget(make_label("时提醒我（0 = 不提醒）", "sub"))
+        row.addWidget(make_label("提醒（0=关）", "sub"))
         row.addStretch(1)
         b.addLayout(row)
-        lay.addWidget(box)
+        lay.addWidget(self.ds_box)
 
         # ---- 自定义接口 ----
-        box, b = make_box()
-        b.addWidget(make_label("加一个自定义接口", "h"))
-        b.addWidget(make_label("填网址、请求头（一行一个“名字: 值”）和 JSON 路径（比如 data.balance）。"
-                               "网址和请求头里的密钥跟上面一样存在本机，不进日志。", "tiny", wrap=True))
+        self.cu_preset = QComboBox()
+        from .providers.custom import METHODS, MODES, PRESETS
+        for key, label, _ in PRESETS:
+            self.cu_preset.addItem(label, key)
+        self.cu_preset.currentIndexChanged.connect(self._apply_preset)
+        self.cu_box = CollapsibleBox("▣ 自定义接口", expanded=False, right_widget=self.cu_preset)
+        b = self.cu_box.body_lay
+        b.addWidget(make_label("支持 GET/POST、预设与实时测试；密钥信息仅存本机。", "tiny", wrap=True))
         grid = QGridLayout()
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(5)
         self.cu_name = QLineEdit()
-        self.cu_name.setPlaceholderText("名字，比如 OpenRouter")
+        self.cu_name.setPlaceholderText("如 OpenRouter")
+        self.cu_method = QComboBox()
+        for m in METHODS:
+            self.cu_method.addItem(m, m)
+        self.cu_method.currentIndexChanged.connect(self._sync_custom_method)
         self.cu_url = QLineEdit()
         self.cu_url.setPlaceholderText("https://…")
         self.cu_headers = QPlainTextEdit()
         self.cu_headers.setPlaceholderText("Authorization: Bearer …")
-        self.cu_headers.setFixedHeight(54)
+        self.cu_headers.setFixedHeight(48)
+        self.cu_body = QPlainTextEdit()
+        self.cu_body.setPlaceholderText('{"key": "value"}')
+        self.cu_body.setFixedHeight(42)
+        self.cu_body_lab = make_label("请求体", "sub")
         self.cu_path = QLineEdit()
         self.cu_path.setPlaceholderText("data.balance")
+        self.cu_reset_path = QLineEdit()
+        self.cu_reset_path.setPlaceholderText("可选，如 data.resets_at")
         self.cu_unit = QLineEdit()
         self.cu_unit.setPlaceholderText("USD / CNY / 次")
+        self.cu_full = QDoubleSpinBox()
+        self.cu_full.setRange(0, 10000000)
+        self.cu_full.setDecimals(2)
+        self.cu_full.setToolTip("余额进度条满格值（0=仅判断是否大于0）")
         self.cu_mode = QComboBox()
-        from .providers.custom import MODES
         for k, v in MODES.items():
             self.cu_mode.addItem(v, k)
-        for r, (title, w) in enumerate((("名字", self.cu_name), ("网址", self.cu_url), ("请求头", self.cu_headers),
-                                        ("JSON 路径", self.cu_path), ("单位", self.cu_unit),
-                                        ("这个数是", self.cu_mode))):
-            grid.addWidget(make_label(title, "sub"), r, 0)
+        rows = (
+            ("名称", self.cu_name),
+            ("方式", self.cu_method),
+            ("网址", self.cu_url),
+            ("请求头", self.cu_headers),
+            (self.cu_body_lab, self.cu_body),
+            ("JSON 路径", self.cu_path),
+            ("重置路径", self.cu_reset_path),
+            ("单位", self.cu_unit),
+            ("满格值", self.cu_full),
+            ("数值类型", self.cu_mode),
+        )
+        for r, (title, w) in enumerate(rows):
+            lab = title if isinstance(title, QLabel) else make_label(title, "sub")
+            grid.addWidget(lab, r, 0)
             grid.addWidget(w, r, 1)
         b.addLayout(grid)
+        self._sync_custom_method()
         row = QHBoxLayout()
         self.cu_msg = make_label("", "tiny", wrap=True)
         row.addWidget(self.cu_msg, 1)
-        btn = QPushButton("加上")
-        btn.setObjectName("soft")
-        btn.clicked.connect(self._add_custom)
-        row.addWidget(btn)
+        self.cu_test_btn = QPushButton("测试")
+        self.cu_test_btn.setObjectName("soft")
+        self.cu_test_btn.clicked.connect(self._test_custom)
+        row.addWidget(self.cu_test_btn)
+        self.cu_cancel_btn = QPushButton("取消")
+        self.cu_cancel_btn.setObjectName("soft")
+        self.cu_cancel_btn.hide()
+        self.cu_cancel_btn.clicked.connect(self._cancel_edit_custom)
+        row.addWidget(self.cu_cancel_btn)
+        self.cu_save_btn = QPushButton("添加")
+        self.cu_save_btn.setObjectName("soft")
+        self.cu_save_btn.clicked.connect(self._add_custom)
+        row.addWidget(self.cu_save_btn)
         b.addLayout(row)
-        lay.addWidget(box)
+        lay.addWidget(self.cu_box)
         lay.addStretch(1)
 
     @staticmethod
@@ -1485,6 +1687,72 @@ class ProvidersPage(QWidget):
 
     def _confs(self):
         return self.pet.provider_configs()
+
+    def _toggle_antigravity(self, on):
+        conf = [c for c in self._confs() if c["kind"] != "antigravity"]
+        if on:
+            mode = str(self.ag_mode.currentData() or "auto")
+            conf.append({"id": "antigravity", "kind": "antigravity", "name": "Gemini (AG)", "mode": mode})
+        if [c["id"] for c in conf] != [c["id"] for c in self._confs()]:
+            self.pet.save_provider_configs(conf)
+            self._sig = None
+            self.refresh()
+
+    def _set_ag_mode(self):
+        mode = str(self.ag_mode.currentData() or "auto")
+        self.pet.settings.setValue("antigravity_mode", mode)
+        conf = self._confs()
+        changed = False
+        for c in conf:
+            if c.get("kind") == "antigravity":
+                c["mode"] = mode
+                changed = True
+        if changed:
+            self.pet.save_provider_configs(conf)
+        p = self.pet.providers.get("antigravity")
+        if p is not None and hasattr(p, "set_mode"):
+            p.set_mode(mode)
+        self._sig = None
+        self.refresh()
+
+    def _start_ag_oauth(self):
+        if self._oauth_busy:
+            return
+        self._oauth_busy = True
+        self.ag_login_btn.setEnabled(False)
+        self.ag_info.setText("正在打开浏览器授权 Google 账号……")
+
+        def worker():
+            from . import antigravity as ag
+            try:
+                cred = ag.start_oauth_login()
+                self._async_done.emit("ag_oauth", {"ok": True, "cred": cred})
+            except Exception as err:
+                self._async_done.emit("ag_oauth", {"ok": False, "error": str(err)})
+
+        threading.Thread(target=worker, daemon=True, name="ag-oauth-login").start()
+
+    def _drop_ag_oauth(self):
+        from .providers.antigravity import SECRET_NAME
+        self.pet.secrets.remove(SECRET_NAME)
+        p = self.pet.providers.get("antigravity")
+        if p is not None:
+            p.account_email = ""
+            p.refresh(force=True)
+        self._sig = None
+        self.refresh()
+
+    def _save_proxy(self):
+        url = self.pet.set_proxy_url(self.proxy_edit.text())
+        self.proxy_edit.setText(url)
+        self.proxy_msg.setText(f"已启用：{url}" if url else "已切回系统默认网络")
+
+    def _clear_proxy(self):
+        self.proxy_edit.clear()
+        self._save_proxy()
+
+    def _save_alert_prefs(self):
+        self.pet.set_alert_prefs(self.low_pct_spin.value(), self.refill_cb.isChecked())
 
     def _toggle_deepseek(self, on):
         conf = [c for c in self._confs() if c["kind"] != "deepseek"]
@@ -1523,31 +1791,178 @@ class ProvidersPage(QWidget):
         if p is not None:
             p.set_low(value)
 
+    def _sync_custom_method(self):
+        is_post = str(self.cu_method.currentData() or "GET").upper() == "POST"
+        self.cu_body_lab.setVisible(is_post)
+        self.cu_body.setVisible(is_post)
+
+    def _apply_preset(self):
+        from .providers.custom import PRESETS
+        key = self.cu_preset.currentData()
+        preset = next((d for k, _, d in PRESETS if k == key), None)
+        if not preset:
+            return
+        self.cu_box.set_expanded(True)
+        self.cu_name.setText(preset.get("name", ""))
+        midx = self.cu_method.findData(preset.get("method", "GET"))
+        if midx >= 0:
+            self.cu_method.setCurrentIndex(midx)
+        self.cu_url.setText(preset.get("url", ""))
+        self.cu_headers.setPlainText(preset.get("headers", ""))
+        self.cu_body.setPlainText(preset.get("body", ""))
+        self.cu_path.setText(preset.get("path", ""))
+        self.cu_reset_path.setText(preset.get("reset_path", ""))
+        self.cu_unit.setText(preset.get("unit", ""))
+        self.cu_full.setValue(float(preset.get("full") or 0))
+        mode_idx = self.cu_mode.findData(preset.get("mode", "balance"))
+        if mode_idx >= 0:
+            self.cu_mode.setCurrentIndex(mode_idx)
+        self.cu_msg.setText("已填入预设，替换密钥后可测试")
+
+    def _test_custom(self):
+        from .providers.custom import fetch_custom_window, parse_headers
+        url = self.cu_url.text().strip()
+        path = self.cu_path.text().strip()
+        if not url or not path:
+            self.cu_msg.setText("请先填网址和 JSON 路径")
+            return
+        headers = parse_headers(self.cu_headers.toPlainText())
+        method = str(self.cu_method.currentData() or "GET")
+        body = self.cu_body.toPlainText()
+        mode = str(self.cu_mode.currentData() or "balance")
+        unit = self.cu_unit.text().strip()
+        reset_path = self.cu_reset_path.text().strip()
+        full = self.cu_full.value()
+        self.cu_test_btn.setEnabled(False)
+        self.cu_msg.setText("测试中……")
+
+        def worker():
+            try:
+                win = fetch_custom_window(url, headers, path, mode=mode, unit=unit,
+                                          reset_path=reset_path, full=full, method=method, body=body)
+                self._async_done.emit("custom_test", {"ok": True, "win": win})
+            except Exception as err:
+                self._async_done.emit("custom_test", {"ok": False, "error": str(err)})
+
+        threading.Thread(target=worker, daemon=True, name="custom-test").start()
+
+    def _on_async_done(self, kind, payload):
+        if kind == "ag_oauth":
+            self._oauth_busy = False
+            self.ag_login_btn.setEnabled(True)
+            if payload.get("ok"):
+                from .providers.antigravity import SECRET_NAME
+                cred = payload["cred"]
+                self.pet.secrets.set_json(SECRET_NAME, cred)
+                if not self.ag_on.isChecked():
+                    self.ag_on.setChecked(True)
+                p = self.pet.providers.get("antigravity")
+                if p is not None:
+                    p.refresh(force=True)
+                email = cred.get("email") or "已连接"
+                self.ag_info.setText(f"已登录（{email}），正在刷新……")
+                self._sig = None
+                self.refresh()
+            else:
+                self.ag_info.setText("登录失败：" + str(payload.get("error") or "未知错误"))
+        elif kind == "custom_test":
+            self.cu_test_btn.setEnabled(True)
+            if payload.get("ok"):
+                from .providers import win_value_text
+                win = payload["win"]
+                extra = " · 重置时间已识别" if win.get("resets_at") else ""
+                self.cu_msg.setText(f"测试成功：{win.get('label', '')} {win_value_text(win)}{extra}")
+            else:
+                self.cu_msg.setText("测试失败：" + str(payload.get("error") or "未知错误"))
+
+    def _edit_custom(self, pid):
+        from .providers.custom import format_headers
+        conf = next((c for c in self._confs() if c.get("id") == pid and c.get("kind") == "custom"), None)
+        if conf is None:
+            return
+        sec = self.pet.secrets.get_json("custom_" + pid, {}) or {}
+        self._editing_custom = pid
+        self.cu_box.set_title(f"▣ 编辑：{conf.get('name') or pid}")
+        self.cu_box.set_expanded(True)
+        self.cu_save_btn.setText("保存")
+        self.cu_cancel_btn.show()
+        self.cu_name.setText(conf.get("name") or "")
+        midx = self.cu_method.findData(str(conf.get("method") or "GET").upper())
+        if midx >= 0:
+            self.cu_method.setCurrentIndex(midx)
+        self.cu_url.setText(sec.get("url") or "")
+        self.cu_headers.setPlainText(format_headers(sec.get("headers")))
+        self.cu_body.setPlainText(sec.get("body") or "")
+        self.cu_path.setText(conf.get("path") or "")
+        self.cu_reset_path.setText(conf.get("reset_path") or "")
+        self.cu_unit.setText(conf.get("unit") or "")
+        self.cu_full.setValue(float(conf.get("full") or 0))
+        mode_idx = self.cu_mode.findData(conf.get("mode") or "balance")
+        if mode_idx >= 0:
+            self.cu_mode.setCurrentIndex(mode_idx)
+        self.cu_msg.setText("修改后点“保存”生效")
+
+    def _cancel_edit_custom(self):
+        self._editing_custom = ""
+        self.cu_box.set_title("▣ 自定义接口")
+        self.cu_save_btn.setText("添加")
+        self.cu_cancel_btn.hide()
+        for w in (self.cu_name, self.cu_url, self.cu_path, self.cu_reset_path, self.cu_unit):
+            w.clear()
+        self.cu_headers.clear()
+        self.cu_body.clear()
+        self.cu_full.setValue(0)
+        self.cu_method.setCurrentIndex(0)
+        self.cu_msg.setText("")
+
     def _add_custom(self):
         from .providers.custom import parse_headers
         name = self.cu_name.text().strip()
         url = self.cu_url.text().strip()
         path = self.cu_path.text().strip()
         if not name or not path or not url.lower().startswith(("https://", "http://")):
-            self.cu_msg.setText("名字、以 https:// 开头的网址和 JSON 路径都要填")
+            self.cu_msg.setText("名称、网址和 JSON 路径必填")
             return
-        ids = {c["id"] for c in self._confs()}
-        n = 1
-        while f"custom{n}" in ids:
-            n += 1
-        pid = f"custom{n}"
-        self.pet.secrets.set_json("custom_" + pid, {"url": url, "headers": parse_headers(self.cu_headers.toPlainText())})
-        conf = self._confs() + [{"id": pid, "kind": "custom", "name": name, "path": path,
-                                 "unit": self.cu_unit.text().strip(), "mode": self.cu_mode.currentData()}]
-        self.pet.save_provider_configs(conf)
-        for w in (self.cu_name, self.cu_url, self.cu_path, self.cu_unit):
-            w.clear()
-        self.cu_headers.clear()
-        self.cu_msg.setText(f"加上了“{name}”，几秒后就去问一次")
+        method = str(self.cu_method.currentData() or "GET").upper()
+        item = {
+            "kind": "custom",
+            "name": name,
+            "method": method,
+            "path": path,
+            "reset_path": self.cu_reset_path.text().strip(),
+            "unit": self.cu_unit.text().strip(),
+            "full": float(self.cu_full.value()),
+            "mode": self.cu_mode.currentData(),
+        }
+        confs = self._confs()
+        if self._editing_custom:
+            pid = self._editing_custom
+            item["id"] = pid
+            confs = [item if c["id"] == pid else c for c in confs]
+            msg = f"已更新“{name}”"
+        else:
+            ids = {c["id"] for c in confs}
+            n = 1
+            while f"custom{n}" in ids:
+                n += 1
+            pid = f"custom{n}"
+            item["id"] = pid
+            confs = confs + [item]
+            msg = f"已添加“{name}”"
+        self.pet.secrets.set_json("custom_" + pid, {
+            "url": url,
+            "headers": parse_headers(self.cu_headers.toPlainText()),
+            "body": self.cu_body.toPlainText() if method == "POST" else "",
+        })
+        self.pet.save_provider_configs(confs)
+        self._cancel_edit_custom()
+        self.cu_msg.setText(msg)
         self._sig = None
         self.refresh()
 
     def _remove(self, pid):
+        if self._editing_custom == pid:
+            self._cancel_edit_custom()
         conf = [c for c in self._confs() if c["id"] != pid]
         if pid.startswith("custom"):
             self.pet.secrets.remove("custom_" + pid)
@@ -1573,13 +1988,17 @@ class ProvidersPage(QWidget):
             btn.clicked.connect(lambda _=False, i=st["id"]: self.pet.providers[i].refresh(force=True))
             head.addWidget(btn)
         if st["kind"] == "custom":
-            btn = QPushButton("删掉")
+            edit_btn = QPushButton("编辑")
+            edit_btn.setObjectName("soft")
+            edit_btn.clicked.connect(lambda _=False, i=st["id"]: self._edit_custom(i))
+            head.addWidget(edit_btn)
+            btn = QPushButton("删除")
             btn.setObjectName("soft")
             btn.clicked.connect(lambda _=False, i=st["id"]: self._remove(i))
             head.addWidget(btn)
         b.addLayout(head)
         if not st["windows"]:
-            b.addWidget(make_label(st["error"] or "等数据", "warn" if st["error_kind"] in ("key", "login", "expired") else "sub"))
+            b.addWidget(make_label(st["error"] or "等数据", "warn" if st["error_kind"] in ("key", "login", "expired", "verify") else "sub"))
             if st["error_text"] and st["error_text"] != st["error"]:
                 b.addWidget(make_label(st["error_text"], "tiny", wrap=True))
         for w in st["windows"]:
@@ -1606,6 +2025,7 @@ class ProvidersPage(QWidget):
         return box
 
     def refresh(self):
+        from .providers.antigravity import SECRET_NAME as AG_SECRET
         from .providers.deepseek import SECRET_NAME
         from .secret_store import WHERE_TEXT
         pet = self.pet
@@ -1616,9 +2036,27 @@ class ProvidersPage(QWidget):
             self._sig = sig
             clear_layout(self.list_lay)
             if not states:
-                self.list_lay.addWidget(make_label("还没有别的额度来源。在下面填 DeepSeek 密钥，或者加一个自定义接口。", "sub", wrap=True))
+                self.list_lay.addWidget(make_label("暂无其它来源，点下方展开添加。", "sub", wrap=True))
             for st in states:
                 self.list_lay.addWidget(self._box(st))
+        has_ag = any(c["kind"] == "antigravity" for c in self._confs())
+        if self.ag_on.isChecked() != has_ag:
+            self.ag_on.blockSignals(True)
+            self.ag_on.setChecked(has_ag)
+            self.ag_on.blockSignals(False)
+        if not self._oauth_busy:
+            ag_cred = pet.secrets.get_json(AG_SECRET)
+            ag_p = pet.providers.get("antigravity")
+            if isinstance(ag_cred, dict) and ag_cred.get("access_token"):
+                email = (ag_p.account_email if ag_p else "") or ag_cred.get("email") or "已登录"
+                plan = f" · {ag_p.account_plan}" if ag_p and ag_p.account_plan else ""
+                src = f" · {ag_p.last_source}" if ag_p and ag_p.last_source else ""
+                self.ag_info.setText(f"Google：{email}{plan}{src}")
+                self.ag_drop_btn.setEnabled(True)
+            else:
+                src = ag_p.last_source if ag_p and ag_p.last_source else "未登录（CLI 运行时自动本机读取）"
+                self.ag_info.setText(src)
+                self.ag_drop_btn.setEnabled(False)
         has_ds = any(c["kind"] == "deepseek" for c in self._confs())
         if self.ds_on.isChecked() != has_ds:
             self.ds_on.blockSignals(True)
@@ -1626,7 +2064,7 @@ class ProvidersPage(QWidget):
             self.ds_on.blockSignals(False)
         saved = pet.secrets.has(SECRET_NAME)
         where = WHERE_TEXT.get(pet.secrets.last_where if saved else "", "")
-        self.ds_where.setText(("密钥已保存，" + where + "。不会显示出来。") if saved else "还没保存密钥")
+        self.ds_where.setText(("已保存 · " + where) if saved else "未保存密钥")
 
 
 class UsagePanel(QWidget):
@@ -1634,10 +2072,13 @@ class UsagePanel(QWidget):
         super().__init__(None)
         self.hub = hub
         self.pet = pet
+        self._bound_providers = []
+        self._moved_manually = False
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setWindowTitle("Claude + Codex 用量")
-        self.setStyleSheet(QSS)
+        self.setStyleSheet(panel_qss())
+        self.setMinimumSize(360, 480)
         self.info = SysInfo(cpu_fallback=lambda: getattr(pet.ambient, "cpu_percent", None))
         self.provider=str(pet.settings.value('panel_provider','claude'))
         if self.provider not in ('claude','codex'):
@@ -1656,7 +2097,7 @@ class UsagePanel(QWidget):
         lay.setSpacing(8)
 
         top = QHBoxLayout()
-        top.setSpacing(6)
+        top.setSpacing(4)
         top.addWidget(make_label("Claude + Codex", "title"))
         self.plan = make_label("", "chip")
         self.plan.hide()
@@ -1670,17 +2111,19 @@ class UsagePanel(QWidget):
         self.devices_button=QPushButton('设备')
         self.devices_button.setObjectName('tab')
         self.devices_button.setCheckable(True)
-        self.devices_button.setToolTip('每台电脑用了多少（多设备同步）')
+        self.devices_button.setToolTip('多设备同步用量')
         self.devices_button.clicked.connect(self.show_devices)
         top.addWidget(self.devices_button)
         self.more_button=QPushButton('其它')
         self.more_button.setObjectName('tab')
         self.more_button.setCheckable(True)
-        self.more_button.setToolTip('其它额度来源：DeepSeek、自定义接口')
+        self.more_button.setToolTip('Gemini / DeepSeek / 自定义 / 代理')
         self.more_button.clicked.connect(lambda: self.show_providers())
         top.addWidget(self.more_button)
-        top.addWidget(self._icon_button("↻", "马上刷新额度", self._refresh_now))
-        top.addWidget(self._icon_button("×", "关掉（Esc）", self.hide))
+        self.theme_button = self._icon_button("☀" if get_theme() == "dark" else "☾", "切换浅粉 / 暗夜主题", self._toggle_theme)
+        top.addWidget(self.theme_button)
+        top.addWidget(self._icon_button("↻", "刷新", self._refresh_now))
+        top.addWidget(self._icon_button("×", "关闭（Esc）", self.hide))
         lay.addLayout(top)
 
         providers=QHBoxLayout()
@@ -1738,9 +2181,20 @@ class UsagePanel(QWidget):
             self.stack.addWidget(scroll)
         lay.addWidget(self.stack, 1)
 
+        foot = QHBoxLayout()
+        foot.setContentsMargins(0, 0, 0, 0)
+        foot.setSpacing(4)
         self.status = make_label("", "tiny", wrap=True)
-        lay.addWidget(self.status)
-        self.resize(404, 640)
+        foot.addWidget(self.status, 1)
+        grip = QSizeGrip(card)
+        grip.setFixedSize(14, 14)
+        grip.setToolTip("拖动调整面板大小")
+        foot.addWidget(grip, 0, Qt.AlignRight | Qt.AlignBottom)
+        lay.addLayout(foot)
+
+        pw = max(360, int(pet.settings.value("panel_w", 412) or 412))
+        ph = max(480, int(pet.settings.value("panel_h", 640) or 640))
+        self.resize(pw, ph)
         self._drag = None
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -1751,7 +2205,37 @@ class UsagePanel(QWidget):
         pet.codex.quota_changed.connect(self._on_data)
         pet.codex.status_changed.connect(self._on_data)
         pet.codex.stats_changed.connect(self._on_data)
+        self.bind_providers()
         self.select_provider(self.provider)
+
+    def apply_theme(self, theme=None):
+        t = theme or get_theme()
+        self.setStyleSheet(panel_qss(t))
+        self.theme_button.setText("☀" if t == "dark" else "☾")
+        self.update()
+
+    def _toggle_theme(self):
+        nxt = "light" if get_theme() == "dark" else "dark"
+        if hasattr(self.pet, "set_theme_mode"):
+            self.pet.set_theme_mode(nxt)
+        else:
+            self.apply_theme(nxt)
+
+    def bind_providers(self):
+        for p in self._bound_providers:
+            try:
+                p.changed.disconnect(self._on_data)
+            except (RuntimeError, TypeError):
+                pass
+        self._bound_providers = []
+        for p in getattr(self.pet, "providers", {}).values():
+            if p.kind in ("claude", "codex"):
+                continue
+            try:
+                p.changed.connect(self._on_data)
+                self._bound_providers.append(p)
+            except Exception:
+                pass
 
     def _icon_button(self, text, tip, slot):
         btn = QPushButton(text)
@@ -1762,6 +2246,14 @@ class UsagePanel(QWidget):
         return btn
 
     def _refresh_now(self):
+        if self.section == "providers":
+            count = 0
+            for p in getattr(self.pet, "providers", {}).values():
+                if p.kind not in ("claude", "codex"):
+                    p.refresh(force=True)
+                    count += 1
+            self.status.setText(f"正在刷新 {count} 个来源……" if count else "暂无其它来源")
+            return
         (self.pet.codex if self.provider=='codex' else self.hub).refresh_quota(force=True)
         self.status.setText("正在刷新……")
 
@@ -1841,11 +2333,11 @@ class UsagePanel(QWidget):
 
     def _status_text(self):
         if self.section=='system':
-            return '电脑状态 · Claude 和 Codex 共用'
+            return '电脑状态 · 共用'
         if self.section=='devices':
-            return '各台电脑的用量 · 这台电脑读本机记录，别的电脑靠上报器推送'
+            return '多设备用量 · 本机 + 局域网/Tailscale 上报'
         if self.section=='providers':
-            return '其它额度来源 · 密钥只存在这台电脑，不显示、不进日志'
+            return '其它来源 · 密钥仅存本机'
         if self.provider == 'codex':
             local=self.pet.codex.local or {}
             return self.pet.codex.error or (self.pet.codex.quota_status() +
@@ -1862,20 +2354,38 @@ class UsagePanel(QWidget):
         return " · ".join(bits)
 
     def show_near(self, rect):
-        screen = QGuiApplication.screenAt(rect.center()) or QGuiApplication.primaryScreen()
-        area = screen.availableGeometry()
-        w, h = self.width(), self.height()
-        x = rect.left() - w + 30
-        if x < area.left():
-            x = rect.right() - 30
-        x = max(area.left(), min(x, area.right() - w))
-        y = max(area.top(), min(rect.bottom() - h + 20, area.bottom() - h))
-        self.move(int(x), int(y))
+        saved_x = self.pet.settings.value("panel_x", None)
+        saved_y = self.pet.settings.value("panel_y", None)
+        placed = False
+        if saved_x is not None and saved_y is not None:
+            try:
+                sx, sy = int(saved_x), int(saved_y)
+                from PySide6.QtCore import QPoint
+                if QGuiApplication.screenAt(QPoint(sx + 40, sy + 40)) is not None:
+                    self.move(sx, sy)
+                    placed = True
+            except (TypeError, ValueError):
+                pass
+        if not placed:
+            screen = QGuiApplication.screenAt(rect.center()) or QGuiApplication.primaryScreen()
+            area = screen.availableGeometry()
+            w, h = self.width(), self.height()
+            x = rect.left() - w + 30
+            if x < area.left():
+                x = rect.right() - 30
+            x = max(area.left(), min(x, area.right() - w))
+            y = max(area.top(), min(rect.bottom() - h + 20, area.bottom() - h))
+            self.move(int(x), int(y))
         self.show()
         self.raise_()
         self.activateWindow()
         self.info.set_active(self.section == 'system')
         self.refresh()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.pet.settings.setValue("panel_w", self.width())
+        self.pet.settings.setValue("panel_h", self.height())
 
     def hideEvent(self, event):
         self.info.set_active(False)
@@ -1886,8 +2396,9 @@ class UsagePanel(QWidget):
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setPen(Qt.NoPen)
         r = QRectF(self.card.geometry())
+        sh = palette()["shadow"]
         for i in range(12, 0, -1):
-            p.setBrush(QColor(214, 92, 140, 4))
+            p.setBrush(QColor(*sh))
             p.drawRoundedRect(r.adjusted(-i, -i + 4, i, i + 4), 16 + i, 16 + i)
 
     def mousePressEvent(self, event):
@@ -1898,9 +2409,13 @@ class UsagePanel(QWidget):
     def mouseMoveEvent(self, event):
         if self._drag is not None:
             self.move(event.globalPosition().toPoint() - self._drag)
+            self._moved_manually = True
             event.accept()
 
     def mouseReleaseEvent(self, _event):
+        if self._drag is not None and self._moved_manually:
+            self.pet.settings.setValue("panel_x", self.x())
+            self.pet.settings.setValue("panel_y", self.y())
         self._drag = None
 
     def keyPressEvent(self, event):

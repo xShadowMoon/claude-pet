@@ -59,7 +59,7 @@ class CellTests(unittest.TestCase):
         self.assertEqual(c["countdown"], "2:10")
         self.assertEqual(len(c["rows"]), 2)
         self.assertEqual(c["rows"][1]["level"], "bad")
-        self.assertEqual(c["age"], "2 分钟前的数据")
+        self.assertEqual(c["age"], "2 分钟前")
         self.assertEqual(S.cell_model(p["claude"].state(now), now, countdown=False)["countdown"], "")
         g = S.cell_model(p["codex"].state(now), now)
         self.assertTrue(g["grey"])
@@ -104,6 +104,15 @@ class StripWidgetTests(unittest.TestCase):
         self.assertGreater(w.width(), 0)
         self.assertNotEqual((w.width(), w.height()), (small, S.COLLAPSED_H))
 
+    def test_auto_hide_edge_mode(self):
+        w = self.make(strip_auto_hide=True)
+        w.apply_visibility()
+        self.assertEqual((w.width(), w.height()), (S.AUTO_HIDE_W, S.AUTO_HIDE_H))
+        w.set_expanded(True)
+        self.assertGreater(w.height(), S.COLLAPSED_H)
+        w.set_expanded(False)
+        self.assertEqual(w.height(), S.AUTO_HIDE_H)
+
     def test_click_cell_opens_page(self):
         w = self.make()
         w.set_expanded(True)
@@ -133,8 +142,101 @@ class StripWidgetTests(unittest.TestCase):
     def test_menu_builds(self):
         w = self.make()
         names = [a.text() for a in w.build_menu().actions()]
-        for want in ("显示哪些", "顺序", "显示重置倒计时", "回到顶部正中间", "关掉顶部额度条"):
+        for want in ("显示项", "排序", "重置倒计时", "贴边自动收起", "居中置顶", "隐藏额度条"):
             self.assertIn(want, names)
+
+    def test_signal_driven_refresh(self):
+        p = provs()
+        w = S.QuotaStrip(lambda: p, FakeSettings(), fullscreen_check=lambda: None)
+        self.addCleanup(w.deleteLater)
+        self.assertEqual(w.cells[0]["value"], "剩 60%")
+        p["claude"].wins[0]["used"] = 75.0
+        p["claude"].changed.emit()
+        self.assertEqual(w.cells[0]["value"], "剩 25%")
+
+    def test_hud_dynamic_extra_providers(self):
+        from petapp.hud import QuotaHud, ROW_H
+        hud = QuotaHud()
+        self.addCleanup(hud.deleteLater)
+        base_h = hud.height()
+        p = provs()
+        hud.set_extra_providers([p["deepseek"].state()])
+        self.assertEqual(hud.height(), base_h + ROW_H)
+        self.assertIn("DeepSeek", hud.toolTip())
+        hud.set_extra_providers([])
+        self.assertEqual(hud.height(), base_h)
+
+    def test_providers_page_ui_smoke(self):
+        from petapp import common
+        from petapp.panel import ProvidersPage
+        from petapp.secret_store import MemoryStore, SecretStore
+
+        class FakePet:
+            def __init__(self):
+                self.settings = FakeSettings()
+                self.secrets = SecretStore(primary=False, fallback=MemoryStore())
+                self.providers = {}
+                self.confs = [{"id": "claude", "kind": "claude"}, {"id": "codex", "kind": "codex"}]
+                self.proxy = ""
+                self.alert_args = None
+
+            def provider_configs(self):
+                return list(self.confs)
+
+            def save_provider_configs(self, conf):
+                self.confs = list(conf)
+
+            def set_proxy_url(self, url):
+                self.proxy = common.normalize_proxy(url)
+                self.settings.setValue("proxy_url", self.proxy)
+                return self.proxy
+
+            def set_alert_prefs(self, low, refill):
+                self.alert_args = (low, refill)
+
+        pet = FakePet()
+        page = ProvidersPage(pet)
+        self.addCleanup(page.deleteLater)
+        page.refresh()
+        # 1. 勾选 Antigravity
+        page.ag_on.setChecked(True)
+        self.assertTrue(any(c["kind"] == "antigravity" for c in pet.confs))
+        # 2. 保存代理
+        page.proxy_edit.setText("127.0.0.1:7890")
+        page._save_proxy()
+        self.assertEqual(pet.proxy, "http://127.0.0.1:7890")
+        # 3. 预设填入 + 新增 + 编辑
+        idx = page.cu_preset.findData("openrouter")
+        page.cu_preset.setCurrentIndex(idx)
+        self.assertEqual(page.cu_name.text(), "OpenRouter")
+        page._add_custom()
+        self.assertTrue(any(c["kind"] == "custom" and c["name"] == "OpenRouter" for c in pet.confs))
+        cid = next(c["id"] for c in pet.confs if c["kind"] == "custom")
+        page._edit_custom(cid)
+        self.assertEqual(page._editing_custom, cid)
+        page.cu_name.setText("OR-Edited")
+        page._add_custom()
+        self.assertTrue(any(c["id"] == cid and c["name"] == "OR-Edited" for c in pet.confs))
+        page.deleteLater()
+        APP.processEvents()
+
+    def test_collapsible_box_toggle(self):
+        from PySide6.QtWidgets import QLabel
+        from petapp.panel import CollapsibleBox
+
+        box = CollapsibleBox("测试折叠", expanded=False)
+        box.body_lay.addWidget(QLabel("内容"))
+        self.assertFalse(box._expanded)
+        self.assertTrue(box.body.isHidden())
+        box.toggle_btn.click()
+        self.assertTrue(box._expanded)
+        self.assertFalse(box.body.isHidden())
+        box.set_expanded(False)
+        self.assertFalse(box._expanded)
+        self.assertTrue(box.body.isHidden())
+        box.close()
+        box.deleteLater()
+        APP.processEvents()
 
 
 if __name__ == "__main__":
