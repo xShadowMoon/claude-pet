@@ -66,6 +66,15 @@ jobs:
           if (-not (Test-Path .\dist\claude-pet\assets\default\06_idle.gif)) { throw "Missing built-in default pixel pet assets" }
           if (-not (Test-Path .\dist\claude-pet\docs\ASSET-PROMPTS.md)) { throw "Missing AI prompt guide" }
           if (Get-ChildItem .\dist\claude-pet\assets -File -Filter *.gif) { throw "Custom top-level GIFs must not be bundled" }
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $p = Start-Process -FilePath .\dist\claude-pet\claude-pet.exe -WorkingDirectory .\dist\claude-pet -PassThru
+          Start-Sleep -Seconds 3
+          if ($p.HasExited) {
+            if (Test-Path .\dist\claude-pet\data\pet.log) { Get-Content .\dist\claude-pet\data\pet.log }
+            throw "claude-pet.exe crashed on startup (exit code $($p.ExitCode))"
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath .\dist\claude-pet\data -Recurse -Force -ErrorAction SilentlyContinue
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4

@@ -4,6 +4,7 @@
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -340,14 +341,30 @@ class UpdaterTests(unittest.TestCase):
                     )
 
             script = updater.write_windows_update_script(stage_root, app_dir=tmp, pid=12345, updates_dir=tmp)
-            with open(script, "r", encoding="utf-8") as fh:
-                cmd = fh.read()
-            self.assertIn("12345", cmd)
-            self.assertIn("assets\\default", cmd)
+            self.assertTrue(script.endswith("apply_update.ps1"))
+            with open(script, "rb") as fh:
+                raw_script = fh.read()
+            self.assertTrue(raw_script.startswith(b"\xef\xbb\xbf"))  # UTF-8 BOM for PowerShell 5.1
+            cmd = raw_script.decode("utf-8-sig")
+            self.assertIn("$TargetPid = 12345", cmd)
+            self.assertIn("Wait-Unlocked", cmd)
+            self.assertIn("Start-Sleep", cmd)
+            self.assertIn("Start-Process -FilePath $exeDst -WorkingDirectory $Dst", cmd)
             self.assertIn("claude-pet.exe", cmd)
-            # 确认脚本不会镜像覆盖 data 或用户自定义顶层 assets
-            self.assertNotIn('robocopy "%SRC%\\data"', cmd)
-            self.assertNotIn('robocopy "%SRC%\\assets" "%DST%\\assets"', cmd)
+            self.assertIn("'default'", cmd)
+            # 确认脚本不会镜像覆盖 data 或用户自定义顶层 assets / skins
+            self.assertNotIn("Join-Path $Src 'data'", cmd)
+            self.assertNotIn("Invoke-Robocopy (Join-Path $Src 'assets') (Join-Path $Dst 'assets')", cmd)
+            # 在 Windows CI 上用真实 PowerShell 语法解析器校验零语法错误
+            if sys.platform.startswith("win"):
+                check_ps = (
+                    "$e = $null; "
+                    f"[System.Management.Automation.Language.Parser]::ParseFile('{script}', [ref]$null, [ref]$e) | Out-Null; "
+                    "if ($e -and $e.Count -gt 0) { $e | ForEach-Object { Write-Error $_.Message }; exit 1 }"
+                )
+                res = subprocess.run(["powershell.exe", "-NoProfile", "-Command", check_ps],
+                                     capture_output=True, text=True, timeout=15)
+                self.assertEqual(res.returncode, 0, res.stderr)
 
 
 class BehaviorAndMessageTests(unittest.TestCase):
