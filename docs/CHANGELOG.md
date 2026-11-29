@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to Claude Pet are documented in this file.
+
+## v0.4.7 (2026-11-29)
+- **fix(updater)**: Replaced detached `cmd.exe` updater (`timeout` failure without console) with a UTF-8 BOM PowerShell self-updater (`apply_update.ps1`) that reliably waits for process exit, verifies `claude-pet.exe` & `_internal\python312.dll` unlock before copying, logs to `data\updates\update.log`, and cleanly restarts.
+- **fix(tray)**: Hide system tray icon cleanly on `quit_app()` to prevent ghost tray icons on Windows restart.
+- **ci(release)**: Added a live frozen `claude-pet.exe` startup smoke test to `release.yml` before publishing releases.
+
+## v0.4.6 (2026-11-29)
+- **feat(ui)**: Replaced cramped `◈` button with an equal dynamic provider icon bar (`Claude`, `Codex`, `Gemini`, `DeepSeek`, custom APIs, plus `＋` manage button); clicking any provider opens its dedicated view directly.
+- **feat(skins)**: Added an inline 3×3 visual action-slot grid in Settings (`⚙`) so users can click any action image directly to swap GIF / PNG / WebP files and rename skins inline.
+- **feat(providers)**: Prioritized non-zero DeepSeek currencies (hiding `$0.00` when another currency has balance) and removed raw English quota descriptions from Antigravity/Gemini cards.
+- **fix(behavior)**: Mapped `web` and `bye` away from the napping sprite (`04_smile.gif`) and restricted random wandering/walk animation strictly to `idle` state.
+- **feat(bubble)**: Dynamic 5s–14s reading duration with cursor hover-to-pause (while preserving click-through), stripped shell prefixes & markdown noise from tool/reply summaries.
+
+## v0.4.5 (2026-11-29)
+- **feat(ui)**: Visual 2-column System dashboard with `RingGauge` and `MiniSparkline`, compact icon top bar, opaque dark-mode card, and auto-hidden disabled Codex tab.
+- **fix(updater)**: Fixed `make_url_opener()` callable invocation in `updater.py`.
+
+## v0.4.4 (2026-11-29)
+- **feat(skins)**: Multi-skin manager (`assets/skins/<name>/`, built-in `default`, legacy root fallback) with instant switching.
+- **feat(settings)**: Unified scrollable Settings page (`⚙`) and slim right-click menu.
+- **feat(updater)**: One-click in-app self-updater preserving `data/` and custom skins.
+- **feat(strip)**: Automatically hide disabled providers from the top quota strip.
+
+## v0.4.3 (2026-11-29)
+- **feat(assets)**: Bundled original 16-bit pixel default pet (`assets/default/`), AI prompt guide (`docs/ASSET-PROMPTS.md`), zero-dependency sprite sheet slicer (`sprite_slicer.py`), and pixel-sharp rendering mode.
+
+## v0.4.2 (2026-11-29)
+- **feat(providers)**: Antigravity / Gemini dual-channel quota provider (local RPC + Google OAuth PKCE), global proxy, universal quota alerts, custom POST presets, light/dark themes, auto-hiding strip, and Windows portable ZIP releases.
+
+## v4.1 / v4.0 / v3.x
+- Top quota strip, pluggable provider architecture, DeepSeek balance, custom HTTP APIs, multi-device LAN/Tailscale sync hub & agent, Codex dual-assistant support, hover quota HUD, and Claude Code hooks/approval cards.

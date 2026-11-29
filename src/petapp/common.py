@@ -19,7 +19,8 @@ if getattr(sys, "frozen", False):
     _def_exe = os.path.join(_EXE_DIR, "assets", "default")
     DEFAULT_ASSET_DIR = _def_exe if os.path.isdir(_def_exe) else os.path.join(_MEI_DIR, "assets", "default")
 else:
-    APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _PKG_PARENT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    APP_DIR = os.path.dirname(_PKG_PARENT) if os.path.basename(_PKG_PARENT) == "src" else _PKG_PARENT
     DATA_DIR = os.path.join(APP_DIR, "data")
     ASSET_DIR = os.path.join(APP_DIR, "assets")
     DEFAULT_ASSET_DIR = os.path.join(ASSET_DIR, "default")

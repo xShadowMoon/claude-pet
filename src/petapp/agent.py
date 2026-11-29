@@ -28,11 +28,14 @@ import urllib.request
 import uuid
 
 VERSION = "1.0"
-HERE = (
-    os.path.dirname(os.path.abspath(sys.executable))
-    if getattr(sys, "frozen", False)
-    else os.path.dirname(os.path.abspath(__file__))
-)
+def _resolve_here():
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    pkg_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.dirname(pkg_parent) if os.path.basename(pkg_parent) == "src" else pkg_parent
+
+
+HERE = _resolve_here()
 CONFIG_PATH = os.path.join(HERE, "data", "agent_config.json")
 STATE_PATH = os.path.join(HERE, "data", "agent_state.json")
 DEFAULT_PORT = 47900

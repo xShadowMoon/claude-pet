@@ -1,5 +1,5 @@
 @echo off
-rem 双击运行轻量上报器：把这台电脑的用量推给主电脑上的桌宠同步中心。第一次会问地址和密钥。
+rem Purpose: Run the lightweight multi-device usage sync agent.
 chcp 65001 >nul
 cd /d "%~dp0"
 if exist "%~dp0claude-pet-cli.exe" (
@@ -7,10 +7,12 @@ if exist "%~dp0claude-pet-cli.exe" (
     pause
     exit /b 0
 )
+cd /d "%~dp0.."
+set "PYTHONPATH=%CD%\src;%PYTHONPATH%"
 where python >nul 2>nul
 if %errorlevel%==0 (
-    python agent.py %*
+    python -m petapp.agent %*
 ) else (
-    py -3 agent.py %*
+    py -3 -m petapp.agent %*
 )
 pause

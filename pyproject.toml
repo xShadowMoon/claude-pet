@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "claude-pet"
+version = "0.4.7"
+description = "Cross-assistant desktop pet with real-time quota HUD, approval cards, and visual skin customization for Claude Code, Codex, Gemini (Antigravity), DeepSeek, and custom APIs."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "PySide6>=6.6",
+    "psutil>=5.9",
+    "tzdata>=2024.1",
+]
+
+[project.scripts]
+claude-pet = "petapp.main:main"
+claude-pet-cli = "petapp.cli_entry:dispatch"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["petapp*"]

@@ -6,7 +6,7 @@ import os
 import tempfile
 import unittest
 
-import agent
+from petapp import agent
 
 
 def meta():
