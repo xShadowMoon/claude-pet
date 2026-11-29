@@ -15,3 +15,4 @@ assets/*
 build/
 dist/
 *.spec
+!claude-pet.spec
