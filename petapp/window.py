@@ -2480,5 +2480,7 @@ class Pet(QWidget):
             self.sync.stop()
         else:
             self.sync_store.save()
+        if getattr(self, "tray", None) is not None:
+            self.tray.hide()
         self.server.stop()
         QApplication.quit()
