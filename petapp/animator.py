@@ -131,12 +131,13 @@ class Animator:
         for name, movie in self._movies.items():
             self._apply_scale(movie, self._sizes[name])
 
-    def reload(self, filenames=None):
-        """清空缓存并重新扫描 assets/ 与 assets/default/，实现无重启换皮。"""
-        cur = self.current_file
+    def release(self):
+        """停止并释放所有 QMovie 文件句柄（Windows 上覆盖或移动 assets/*.gif 前必须先释放）。"""
         for movie in self._movies.values():
             try:
                 movie.stop()
+                movie.setFileName("")
+                movie.deleteLater()
             except Exception:
                 pass
         self._movies.clear()
@@ -144,6 +145,11 @@ class Animator:
         self._scaled_cache.clear()
         self.current = None
         self.current_file = None
+
+    def reload(self, filenames=None):
+        """清空缓存并重新扫描 assets/ 与 assets/default/，实现无重启换皮。"""
+        cur = self.current_file
+        self.release()
         self._scan_user_files()
         if filenames:
             self.preload_all(filenames)
