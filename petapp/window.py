@@ -42,7 +42,7 @@ from .common import (APP_DIR, APP_VERSION, ASSET_DIR, DATA_DIR, DEFAULT_ASSET_DI
 from .codex import CodexMonitor
 from .hud import QuotaHud
 from .server import BRIDGE, PENDING, STATUS, EventServer
-from .sessions import STATE_RGB, Session, SessionTracker, clip, project_of
+from .sessions import STATE_RGB, Session, SessionTracker, clip, project_of, summarize_reply
 from .states import (
     AMBIENT_MAP,
     DEFAULT_STATE,
@@ -326,25 +326,30 @@ class Pet(QWidget):
         if self.tray is not None:
             self._update_tray(force_tip=True)
 
-    def set_base_state(self, name, bubble=None, bubble_ms=4200):
+    def set_base_state(self, name, bubble=None, bubble_ms=5200):
         if name not in STATES:
             return
         self.base_state = name
+        if name != "idle":
+            self.walk_target = None
         if time.time() >= self._overlay_until:
             self._apply_state(name)
         text = bubble if bubble is not None else STATES[name].get("bubble")
-        self.say(text, bubble_ms)
+        if text:
+            self.say(text, bubble_ms)
 
     def play_once(self, name, bubble=None, hold_ms=None, sub=None):
         if name not in STATES:
             return
         hold = hold_ms or STATES[name].get("hold_ms") or 2500
         self._overlay_until = time.time() + hold / 1000.0
+        self.walk_target = None
         self._apply_state(name)
         text = bubble if bubble is not None else STATES[name].get("bubble")
-        self.say(text, min(hold, 6000), sub=sub)
+        if text:
+            self.say(text, max(hold, 5200), sub=sub)
 
-    def say(self, text, duration_ms=4200, sub=None):
+    def say(self, text, duration_ms=5200, sub=None):
         if not self.bubble_on or not text or self.card.isVisible():
             self.bubble.dismiss()
             return
@@ -562,8 +567,12 @@ class Pet(QWidget):
 
         text = self._event_text(event, rule, upd)
         if text and s is not None:
-            provider = "Codex" if s.provider == "codex" else "Claude"
-            text = f"[{provider} · {clip(s.name(), 12)}] {text}" if len(self.tracker.sessions) > 1 else f"[{provider}] {text}"
+            is_codex = (s.provider == "codex")
+            if len(self.tracker.sessions) > 1:
+                tag = f"Codex·{clip(s.name(), 8)}" if is_codex else clip(s.name(), 10)
+                text = f"[{tag}] {text}"
+            elif is_codex:
+                text = f"[Codex] {text}"
         if self.dnd or self.card.isVisible():
             text = ""
 
@@ -590,8 +599,8 @@ class Pet(QWidget):
     def _event_text(self, event, rule, upd):
         if event == "done":
             msg = "" if self.privacy else (upd.get("message") or "")
-            first = msg.replace("\r", "").strip().split("\n")[0].strip() if msg else ""
-            return clip(first, 60) if first else "搞定啦"
+            summary = summarize_reply(msg, 46) if msg else ""
+            return f"✓ {summary}" if summary else "✓ 搞定啦"
         if event == "api_error":
             return self._api_error_text(upd.get("error"))
         if event == "session_start":
@@ -1085,15 +1094,15 @@ class Pet(QWidget):
     def _update_visual(self):
         """决定这一帧到底播哪个 gif。
 
-        走起来就换成左右移动的素材，那两张本身分左右，所以不做镜像。
-        一次性动作（庆祝、报错、被摸头这些）优先，不会被走路盖掉。
+        只有在待机溜达或跟随鼠标时才切走路动画；干活、思考、等确认、打盹、一次性动作都不被走路盖掉。
         """
         state_gif = STATES[self.state]["gif"]
         gif = state_gif
         self._flip = not STATES[self.state].get("directional", False)
 
         moving = abs(self._speed_x) > MOVE_ART_SPEED
-        if (self.use_walk_art and moving and not self._dragging
+        walk_ok = self.follow_on or self.base_state == "idle"
+        if (self.use_walk_art and moving and walk_ok and not self._dragging
                 and not self._overlay_until):
             walk = WALK_STATES[1 if self._speed_x > 0 else -1]
             gif = STATES[walk]["gif"]
@@ -1345,6 +1354,11 @@ class Pet(QWidget):
 
     # ---------------- 走动 ----------------
 
+    def can_wander(self):
+        """只有待机、没播一次性动作且没弹窗卡片时才自己溜达，干活/思考/等确认/打盹时老实待着。"""
+        return (self.wander_on and self.base_state == "idle"
+                and not self._overlay_until and not self.card.isVisible())
+
     def _step_walk(self, dt, now):
         rect = self.screen_rect()
         half = self.sprite_w() / 2
@@ -1363,7 +1377,7 @@ class Pet(QWidget):
                 self.ay += dy / dist * step
                 if abs(dx) > 8:
                     self.facing = 1 if dx > 0 else -1
-        elif self.wander_on and self.base_state != "sleeping" and not holding:
+        elif self.can_wander():
             if self.walk_target is None:
                 if now >= self.rest_until:
                     self._pick_target()
@@ -1380,10 +1394,10 @@ class Pet(QWidget):
                     self.ay += dy / dist * step
                     if abs(dx) > 6:
                         self.facing = 1 if dx > 0 else -1
-        elif holding:
+        else:
             self.walk_target = None
 
-        # 等确认的时候蹦两下叫你
+        # 等确认的时候原地蹦两下叫你
         if self.base_state == "waiting":
             self.jump_cooldown -= dt
             if self.jump_cooldown <= 0:
@@ -1828,8 +1842,11 @@ class Pet(QWidget):
     def _manual_state(self, key):
         self._overlay_until = 0.0
         self.base_state = key
+        self.walk_target = None
         self._apply_state(key)
-        self.say(STATES[key].get("bubble"), 3000)
+        text = STATES[key].get("bubble")
+        if text:
+            self.say(text, 4000)
 
     def _toggle(self, attr, key, checked):
         setattr(self, attr, checked)
@@ -1843,6 +1860,8 @@ class Pet(QWidget):
             if getattr(self, "strip", None) is not None:
                 self.strip.refresh(force=True)
                 self.strip.apply_visibility()
+            if getattr(self, "panel", None) is not None and hasattr(self.panel, "bind_providers"):
+                self.panel.bind_providers()
         if key == "on_top":
             self.apply_on_top()
         if key == "bubble" and not checked:
@@ -2044,6 +2063,84 @@ class Pet(QWidget):
         except Exception as err:
             self.reload_assets(quiet=True)
             self.say(f"删除失败：{err}", 5000)
+
+    def replace_skin_slot(self, slot_filename, src_path):
+        """把某张图片直接写入当前皮肤的指定动作槽位；若当前为内置默认皮肤则自动另存一份自定义皮肤。"""
+        from .animator import (SKIN_DEFAULT, SKIN_ROOT, SKINS_SUBDIR, clone_skin,
+                               replace_skin_slot as _replace_slot, unique_skin_name)
+        cur = self.anim.active_skin_id()
+        target_skin = cur
+        if cur == SKIN_DEFAULT:
+            new_name = unique_skin_name(ASSET_DIR, "我的皮肤")
+            target_skin = clone_skin(ASSET_DIR, self.anim.active_skin_dir(), new_name)
+            target_dir = os.path.join(ASSET_DIR, SKINS_SUBDIR, new_name)
+        elif cur == SKIN_ROOT:
+            target_dir = ASSET_DIR
+        else:
+            target_dir = self.anim.active_skin_dir()
+        self.anim.release()
+        _replace_slot(target_dir, slot_filename, src_path)
+        self.set_skin(target_skin, quiet=True)
+        return target_skin
+
+    def replace_skin_slot_interactive(self, slot_filename, label=""):
+        title = f"替换「{label or slot_filename}」动作图片"
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            title,
+            ASSET_DIR,
+            "图片 / 动图 (*.gif *.png *.webp *.jpg *.jpeg *.bmp)",
+        )
+        if not path:
+            return
+        try:
+            was_default = (self.anim.active_skin_id() == "default")
+            new_sid = self.replace_skin_slot(slot_filename, path)
+            extra = f"（已自动另存为「{new_sid.split('/', 1)[-1]}」）" if was_default else ""
+            self.play_once("cheer", f"已替换「{label or slot_filename}」{extra}", hold_ms=3000)
+        except Exception as err:
+            self.reload_assets(quiet=True)
+            self.say(f"替换失败：{err}", 5000)
+
+    def rename_current_skin(self, skin_id=None):
+        from .animator import (SKIN_DEFAULT, SKINS_SUBDIR, clone_skin,
+                               rename_skin as _rename_skin, sanitize_skin_name)
+        sid = str(skin_id or self.anim.active_skin_id())
+        if sid.startswith(f"{SKINS_SUBDIR}/"):
+            old = sid[len(SKINS_SUBDIR) + 1:]
+            raw, ok = QInputDialog.getText(self, "重命名皮肤", "输入新的皮肤名字：", text=old)
+            if not ok:
+                return
+            name = sanitize_skin_name(raw)
+            if not name:
+                self.say("皮肤名不能为空", 3000)
+                return
+            try:
+                self.anim.release()
+                new_sid = _rename_skin(ASSET_DIR, sid, name)
+                self.set_skin(new_sid, quiet=True)
+                self.say(f"皮肤已改名为「{name}」", 3000)
+            except Exception as err:
+                self.reload_assets(quiet=True)
+                self.say(f"改名失败：{err}", 5000)
+        else:
+            # 内置默认或根目录素材：直接另存为自定义皮肤，方便改名和自由换图
+            default_name = "我的皮肤" if sid == SKIN_DEFAULT else "旧版素材"
+            raw, ok = QInputDialog.getText(self, "另存为自定义皮肤", "输入皮肤名字：", text=default_name)
+            if not ok:
+                return
+            name = sanitize_skin_name(raw)
+            if not name:
+                self.say("皮肤名不能为空", 3000)
+                return
+            try:
+                self.anim.release()
+                new_sid = clone_skin(ASSET_DIR, self.anim.active_skin_dir(), name)
+                self.set_skin(new_sid, quiet=True)
+                self.say(f"已保存为皮肤「{name}」", 3000)
+            except Exception as err:
+                self.reload_assets(quiet=True)
+                self.say(f"保存失败：{err}", 5000)
 
     def restore_default_assets(self):
         self.set_skin("default")
