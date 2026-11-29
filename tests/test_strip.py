@@ -246,7 +246,8 @@ class StripWidgetTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             # 1. 空 assets/ 时自动回退到内置默认像素角色
-            anim = Animator(tmp, fallback_dir=DEFAULT_ASSET_DIR, pixel_sharp=True)
+            anim = Animator(tmp, fallback_dir=DEFAULT_ASSET_DIR, pixel_sharp=True, skin="default")
+            self.assertEqual(anim.active_skin_id(), "default")
             self.assertFalse(anim.has_custom_assets())
             self.assertTrue(anim.play("06_idle.gif"))
             anim.set_scale(0.5)
@@ -254,17 +255,112 @@ class StripWidgetTests(unittest.TestCase):
             self.assertFalse(pix.isNull())
             self.assertEqual((pix.width(), pix.height()), (120, 120))
 
-            # 2. 只放 1 张自定义 GIF 时，缺失动作自动回退到用户这张图而非混入默认角色
-            custom_idle = os.path.join(tmp, "06_idle.gif")
-            shutil.copy2(os.path.join(DEFAULT_ASSET_DIR, "06_idle.gif"), custom_idle)
-            anim.reload()
-            self.assertTrue(anim.has_custom_assets())
-            self.assertEqual(anim.resolve_path("01_dizzy.gif"), custom_idle)
+            # 2. 保存一套多皮肤到 assets/skins/小猫/（仅放 1 张图），切换后缺动作回退到同皮肤而非默认角色
+            cat_dir = os.path.join(tmp, "skins", "小猫")
+            os.makedirs(cat_dir, exist_ok=True)
+            cat_idle = os.path.join(cat_dir, "06_idle.gif")
+            shutil.copy2(os.path.join(DEFAULT_ASSET_DIR, "06_idle.gif"), cat_idle)
+            ids = [s["id"] for s in anim.available_skins()]
+            self.assertEqual(ids, ["default", "skins/小猫"])
+
+            anim.set_skin("skins/小猫")
+            self.assertEqual(anim.active_skin_id(), "skins/小猫")
+            self.assertEqual(anim.resolve_path("01_dizzy.gif"), cat_idle)
             self.assertTrue(anim.play("01_dizzy.gif"))
+
+            # 3. 根目录兼容旧素材同时存在时，可自由在 default / root / skins/小猫 间切换
+            root_idle = os.path.join(tmp, "06_idle.gif")
+            shutil.copy2(os.path.join(DEFAULT_ASSET_DIR, "06_idle.gif"), root_idle)
+            ids2 = [s["id"] for s in anim.available_skins()]
+            self.assertEqual(ids2, ["default", "root", "skins/小猫"])
+            anim.set_skin("root")
+            self.assertEqual(anim.resolve_path("02_smug.gif"), root_idle)
+            anim.set_skin("default")
+            self.assertEqual(anim.active_skin_id(), "default")
+
             anim.set_pixel_sharp(False)
             self.assertFalse(anim.pixel_sharp)
             anim.release()
             APP.processEvents()
+
+    def test_disabled_provider_hidden_from_strip(self):
+        p_on = Fixed("claude", "Claude", [{"key": "5h", "label": "5 小时", "used": 30}], panel="claude")
+        p_off = Fixed("codex", "Codex", [], kind="off", panel="codex")
+        w = S.QuotaStrip(lambda: {"claude": p_on, "codex": p_off}, FakeSettings(), fullscreen_check=lambda: False)
+        self.addCleanup(w.close)
+        # 未开启的 Codex 不应出现在顶部额度条和菜单里
+        self.assertEqual([c["id"] for c in w.cells], ["claude"])
+        menu = w.build_menu()
+        show_menu = next(a.menu() for a in menu.actions() if a.text() == "显示项")
+        self.assertEqual([a.text() for a in show_menu.actions()], ["Claude"])
+
+    def test_settings_page_smoke(self):
+        from petapp.panel import SettingsPage
+
+        class FakeAnim:
+            def has_custom_assets(self): return False
+
+        class FakeStrip:
+            def __init__(self):
+                self.prefs = S.StripPrefs(FakeSettings())
+            def _toggle_auto_hide(self, on): self.prefs.auto_hide = on
+            def _toggle_countdown(self, on): self.prefs.countdown = on
+
+        class FakePet:
+            scale = 0.7
+            pixel_sharp = True
+            on_top = True
+            bubble_on = True
+            hud_on = True
+            use_walk_art = True
+            privacy = False
+            wander_on = True
+            follow_on = False
+            physics_on = True
+            quota_alerts_on = True
+            ambient_on = True
+            sit_reminder_on = True
+            sound_on = False
+            dnd = False
+            focus_on = False
+            focus_minutes = 25
+            codex_on = False
+            approvals_on = True
+            fetch_quota_on = True
+            cli_fallback_on = True
+            approval_wait = 120
+            idle_cleanup_min = 30
+            sync = None
+            _updater = None
+            _update_status_text = ""
+
+            def __init__(self):
+                self.anim = FakeAnim()
+                self.strip = FakeStrip()
+                self.calls = []
+
+            def _toggle(self, attr, key, checked):
+                setattr(self, attr, checked)
+                self.calls.append((key, checked))
+
+            def set_pixel_sharp(self, on):
+                self.pixel_sharp = on
+                self.calls.append(("pixel_sharp", on))
+
+            def set_strip_on(self, on):
+                self.strip.prefs.enabled = on
+                self.calls.append(("strip", on))
+
+        pet = FakePet()
+        page = SettingsPage(pet)
+        page.refresh()
+        self.assertFalse(page.chk_codex.isChecked())
+        page.chk_codex.setChecked(True)
+        self.assertTrue(pet.codex_on)
+        page.chk_sharp.setChecked(False)
+        self.assertFalse(pet.pixel_sharp)
+        page.deleteLater()
+        APP.processEvents()
 
 
 if __name__ == "__main__":
