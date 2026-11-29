@@ -25,6 +25,8 @@ import urllib.request
 
 from PySide6.QtCore import QObject, Signal
 
+from ..common import make_url_opener
+
 # 拿不到数据的原因：界面上按这个显示灰色格子里的那句话
 REASONS = {
     "login": "需要登录",
@@ -39,9 +41,14 @@ REASONS = {
     "off": "没开",
     "wait": "等数据",
     "empty": "余额不足",
+    "offline": "未运行",
+    "verify": "需验证账号",
+    "migrated": "已迁移",
 }
 
 REGISTRY = {}          # 种类 -> 工厂函数 (ctx, conf) -> Provider
+RATE_BACKOFF_MAX_S = 1800
+DEFAULT_LOW_PCT = 20.0
 
 
 def register(kind):
@@ -52,10 +59,11 @@ def register(kind):
 
 
 class ProviderError(Exception):
-    def __init__(self, kind, text=""):
+    def __init__(self, kind, text="", retry_after=None):
         super().__init__(text or REASONS.get(kind, kind))
         self.kind = kind
         self.text = text or REASONS.get(kind, kind)
+        self.retry_after = retry_after
 
 
 def frac_of(win):
@@ -99,11 +107,72 @@ def win_value_text(win):
     return "?"
 
 
+class QuotaAlertTracker:
+    """通用百分比额度提醒（低额度提醒一次 + 恢复/回满 100% 提醒，首次读数静默建立基准）。"""
+
+    def __init__(self, low_pct=DEFAULT_LOW_PCT, refill_alerts=True):
+        self.low_pct = max(0.0, float(low_pct))
+        self.refill_alerts = bool(refill_alerts)
+        self._state = {}       # window_key -> {"remain": float, "warned": bool}
+
+    def configure(self, low_pct=None, refill_alerts=None):
+        if low_pct is not None:
+            new_low = max(0.0, float(low_pct))
+            if new_low != self.low_pct:
+                self.low_pct = new_low
+                for st in self._state.values():
+                    st["warned"] = False
+        if refill_alerts is not None:
+            self.refill_alerts = bool(refill_alerts)
+
+    def evaluate(self, provider_name, windows):
+        """检查最新窗口列表，返回本次需要提醒的文案列表。"""
+        msgs = []
+        active_keys = set()
+        for w in windows or []:
+            if w.get("balance") is not None or w.get("used") is None or w.get("after_reset"):
+                continue
+            key = str(w.get("key") or w.get("label") or "")
+            if not key:
+                continue
+            active_keys.add(key)
+            remain = max(0.0, min(100.0, 100.0 - float(w["used"])))
+            label = w.get("label") or key
+            prev = self._state.get(key)
+            if prev is None:
+                # 首次读数只建立基准，不弹提醒（避免刚启动就刷屏）
+                self._state[key] = {"remain": remain, "warned": self.low_pct > 0 and remain <= self.low_pct}
+                continue
+            prev_rem = prev["remain"]
+            warned = prev["warned"]
+            if self.refill_alerts and remain >= 99.5 and prev_rem < 95.0:
+                prev["warned"] = False
+                prev["remain"] = remain
+                msgs.append(f"{provider_name} {label} 已回满 100%！")
+                continue
+            if self.low_pct > 0 and remain <= self.low_pct:
+                if not warned:
+                    prev["warned"] = True
+                    if remain <= 0.5:
+                        msgs.append(f"{provider_name} {label} 额度用完了")
+                    else:
+                        msgs.append(f"{provider_name} {label} 只剩 {remain:.0f}% 了")
+            elif warned and remain >= self.low_pct + 5.0:
+                prev["warned"] = False
+                if self.refill_alerts:
+                    msgs.append(f"{provider_name} {label} 额度已恢复到 {remain:.0f}%")
+            prev["remain"] = remain
+        for stale_key in list(self._state):
+            if stale_key not in active_keys:
+                del self._state[stale_key]
+        return msgs
+
+
 class Provider(QObject):
     """所有提供方的基类。子类至少实现 snapshot()；需要联网的用 PollingProvider。"""
 
     changed = Signal()
-    alert = Signal(str)            # 要提醒用户的话（比如余额低了）
+    alert = Signal(str)            # 要提醒用户的话（比如余额低了 / 回满了）
 
     kind = ""
     icon = "•"                     # 顶部额度条格子左边的小图标（一个字符）
@@ -146,12 +215,35 @@ class Provider(QObject):
         pass
 
 
-def http_json(url, headers=None, timeout=15, opener=None):
-    """GET 一个 JSON 接口。HTTP 错误按种类抛 ProviderError；请求头里的密钥不进任何日志和错误信息。"""
-    opener = opener or urllib.request.urlopen
-    req = urllib.request.Request(url, headers=dict(headers or {}, Accept="application/json"))
+def _retry_after(err):
     try:
-        with opener(req, timeout=timeout) as resp:
+        val = err.headers.get("Retry-After") if err.headers else None
+        return float(val) if val else None
+    except (TypeError, ValueError):
+        return None
+
+
+def http_json(url, headers=None, timeout=15, opener=None, method=None, data=None, proxy=None):
+    """请求一个 JSON 接口（支持 GET / POST 与可选代理）。密钥不进任何日志和错误信息。"""
+    call = opener or make_url_opener(proxy=proxy)
+    hdrs = dict(headers or {})
+    hdrs.setdefault("Accept", "application/json")
+    body = None
+    if data is not None:
+        if isinstance(data, (dict, list)):
+            body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+            if not any(k.lower() == "content-type" for k in hdrs):
+                hdrs["Content-Type"] = "application/json"
+        elif isinstance(data, str):
+            body = data.encode("utf-8")
+            if not any(k.lower() == "content-type" for k in hdrs):
+                hdrs["Content-Type"] = "application/json"
+        else:
+            body = bytes(data)
+    verb = (method or ("POST" if body is not None else "GET")).upper()
+    req = urllib.request.Request(url, data=body, headers=hdrs, method=verb)
+    try:
+        with call(req, timeout=timeout) as resp:
             raw = resp.read()
     except urllib.error.HTTPError as err:
         if err.code in (401, 403):
@@ -159,14 +251,22 @@ def http_json(url, headers=None, timeout=15, opener=None):
         if err.code == 402:
             raise ProviderError("empty", "接口说余额不足（402）")
         if err.code == 429:
-            raise ProviderError("rate", "问得太勤被限流了")
+            raise ProviderError("rate", "问得太勤被限流了", retry_after=_retry_after(err))
         raise ProviderError("server", f"接口返回了 {err.code}")
     except (urllib.error.URLError, OSError):
-        raise ProviderError("net", "连不上接口，看看网络")
+        raise ProviderError("net", "连不上接口，看看网络或代理")
     try:
         return json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise ProviderError("parse", "接口返回的不是 JSON")
+
+
+def _bool_setting(val, default=True):
+    if val is None:
+        return default
+    if isinstance(val, str):
+        return val.lower() in ("1", "true", "yes")
+    return bool(val)
 
 
 class PollingProvider(Provider):
@@ -185,13 +285,33 @@ class PollingProvider(Provider):
         self.error_text = ""
         self._last_try = 0.0
         self._due = 0.0
+        self._backoff = self.INTERVAL_S
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread = None
         self._lock = threading.Lock()
+        self.alert_tracker = QuotaAlertTracker()
+
+    def apply_alert_settings(self, settings):
+        if settings is None:
+            return
+        try:
+            low = float(settings.value("quota_alert_low_pct", DEFAULT_LOW_PCT))
+        except (TypeError, ValueError):
+            low = DEFAULT_LOW_PCT
+        refill = _bool_setting(settings.value("quota_refill_alerts", True), True)
+        self.alert_tracker.configure(low_pct=low, refill_alerts=refill)
 
     def fetch(self):
         raise ProviderError("server", "没实现")
+
+    def _next_due(self, wins, base, now):
+        due = now + base
+        for w in wins or []:
+            reset = w.get("resets_at")
+            if reset and now < reset + 20 < due:
+                due = reset + 20
+        return due
 
     def poll_once(self, now=None):
         """问一次，更新自己的状态。返回下次该问的时间。方便单独测。"""
@@ -202,40 +322,55 @@ class PollingProvider(Provider):
         except ProviderError as err:
             with self._lock:
                 self.error_kind, self.error_text = err.kind, err.text
-                if err.kind in ("key", "nokey", "parse"):
-                    self.windows = []           # 密钥不对 / 读不出数字：旧数字不能再信
+                if err.kind in ("key", "nokey", "parse", "login", "expired", "verify"):
+                    self.windows = []           # 凭据不对 / 读不出数字：旧数字不能再信
             self._after(wins=None, err=err)
             self.changed.emit()
-            return now + (self.INTERVAL_S if err.kind in ("key", "nokey") else self.RETRY_S)
+            if err.kind == "rate":
+                wait = max(self._backoff, float(err.retry_after or 0))
+                self._backoff = min(RATE_BACKOFF_MAX_S, max(self.RETRY_S, wait * 2))
+                return now + min(RATE_BACKOFF_MAX_S, max(self.RETRY_S, wait))
+            return now + (self.INTERVAL_S if err.kind in ("key", "nokey", "login", "verify") else self.RETRY_S)
         except Exception as err:
             with self._lock:
                 self.error_kind, self.error_text = "server", err.__class__.__name__
             self.changed.emit()
             return now + self.RETRY_S
+        self._backoff = self.INTERVAL_S
         with self._lock:
             self.windows = list(wins or [])
             self.fetched_at = now
             self.error_kind, self.error_text = ("parse", "没读到数字") if not wins else ("", "")
+        for msg in self.alert_tracker.evaluate(self.name, wins):
+            self.alert.emit(msg)
         self._after(wins=wins, err=None)
         self.changed.emit()
-        return now + self.INTERVAL_S
+        return self._next_due(wins, self.INTERVAL_S, now)
 
     def _after(self, wins, err):
         """子类可以在每次问完后做点事（比如余额低了提醒）。"""
 
     def snapshot(self, now):
         with self._lock:
-            wins = list(self.windows)
+            wins = [dict(w) for w in self.windows]
             fetched, kind, text = self.fetched_at, self.error_kind, self.error_text
         if wins and fetched and now - fetched > self.STALE_S:
             return [], fetched, kind or "stale", text or "太久没拿到新数据"
-        if kind and kind not in ("net", "rate", "server"):
+        if kind and kind not in ("net", "rate", "server", "offline"):
             return [], fetched, kind, text
+        for w in wins:
+            reset = w.get("resets_at")
+            if reset and reset < now and w.get("used") is not None:
+                w["used"] = 0.0
+                w["after_reset"] = True
+                w["resets_at"] = None
+                w["detail"] = "已重置，等刷新"
         return wins, fetched, (kind or ("wait" if not wins else "")), text
 
     def refresh(self, force=False):
         if force:
             self._due = 0.0
+            self._last_try = 0.0
         self._wake.set()
 
     def start(self):
@@ -304,4 +439,4 @@ def build(ctx, conf=None):
     return out
 
 
-from . import claude, codex, deepseek, custom  # noqa: E402,F401  登记内置的提供方
+from . import claude, codex, antigravity, deepseek, custom  # noqa: E402,F401  登记内置的提供方

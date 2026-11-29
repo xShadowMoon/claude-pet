@@ -13,7 +13,11 @@ import sys
 import urllib.error
 import urllib.request
 
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
+APP_DIR = (
+    os.path.dirname(os.path.abspath(sys.executable))
+    if getattr(sys, "frozen", False)
+    else os.path.dirname(os.path.abspath(__file__))
+)
 MARKER = "claude-pet-notify"
 
 # Windows 控制台有时不是 UTF-8，先掰正，免得中文报错
@@ -57,8 +61,11 @@ def section(name):
 def check_python():
     section("1. 运行环境")
     v = sys.version_info
-    report(v >= (3, 9), f"Python：{v.major}.{v.minor}.{v.micro}",
-           fix="装 Python 3.9 或更新的版本，安装时勾上 Add Python to PATH")
+    if getattr(sys, "frozen", False):
+        report(True, f"便携版内置运行环境（Python {v.major}.{v.minor}.{v.micro}）")
+    else:
+        report(v >= (3, 9), f"Python：{v.major}.{v.minor}.{v.micro}",
+               fix="装 Python 3.9 或更新的版本，安装时勾上 Add Python to PATH")
     try:
         import PySide6
         report(True, f"PySide6：{PySide6.__version__}")
@@ -78,10 +85,14 @@ def check_python():
 def check_assets():
     section("2. 素材")
     folder = os.path.join(APP_DIR, "assets")
-    gifs = sorted(f for f in os.listdir(folder)) if os.path.isdir(folder) else []
+    exts = (".gif", ".png", ".webp")
+    gifs = (
+        sorted(f for f in os.listdir(folder) if f.lower().endswith(exts))
+        if os.path.isdir(folder) else []
+    )
     report(len(gifs) >= 9, f"素材：{len(gifs)} 个动作文件",
            detail="、".join(gifs),
-           fix="assets 文件夹不完整，重新解压一次压缩包")
+           fix="按 assets/README.md 说明把 9 个动作 GIF 放进 assets 文件夹")
 
 
 def read_port():
