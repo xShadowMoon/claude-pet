@@ -36,7 +36,8 @@ from .ambient import Ambient
 from .animator import Animator
 from .approval import ApprovalCard
 from .bubble import Bubble
-from .common import APP_DIR, ASSET_DIR, data_path, fmt_clock, fmt_money, fmt_span, fmt_tokens, set_proxy
+from .common import (APP_DIR, ASSET_DIR, data_path, fmt_clock, fmt_money, fmt_span, fmt_tokens,
+                     get_theme, set_proxy, set_theme)
 from .codex import CodexMonitor
 from .hud import QuotaHud
 from .server import BRIDGE, PENDING, STATUS, EventServer
@@ -163,6 +164,7 @@ class Pet(QWidget):
         self.sound_on = st.value("sound", False, type=bool)
         self.idle_cleanup_min = int(st.value("idle_cleanup", 30))
         self.codex_on = st.value("codex", True, type=bool)
+        self.theme = set_theme(st.value("theme", "light"))
         set_proxy(st.value("proxy_url", ""))
         self._paint_sig = None
 
@@ -1679,23 +1681,35 @@ class Pet(QWidget):
             parts.append(f"{waiting} 个等你")
         return "，".join(parts)
 
+    def set_theme_mode(self, name):
+        self.theme = set_theme(name)
+        self.settings.setValue("theme", self.theme)
+        self.hud.update()
+        self.bubble.update()
+        self.card.apply_theme(self.theme)
+        if getattr(self, "strip", None) is not None:
+            self.strip.refresh(force=True)
+        if getattr(self, "panel", None) is not None and hasattr(self.panel, "apply_theme"):
+            self.panel.apply_theme(self.theme)
+
     def build_menu(self):
         menu = QMenu(self)
         self._info(menu, f"当前：{STATES[self.state]['label']}{self.focus_left_text()}")
         self._info(menu, self.usage.brief())
         self._info(menu, self._sessions_line())
-        self._info(menu, f"事件端口 {self.port}" if self.port else "事件端口没起来")
+        self._info(menu, f"端口 {self.port}" if self.port else "端口未启动")
         menu.addSeparator()
 
-        act = QAction("打开用量面板", menu)
+        act = QAction("用量面板", menu)
         act.triggered.connect(lambda: self.open_panel(force_show=True))
         menu.addAction(act)
-        act = QAction("看看今天干了啥", menu)
+        act = QAction("今日摘要", menu)
         act.triggered.connect(self.show_stats)
         menu.addAction(act)
         menu.addSeparator()
 
-        act_menu = menu.addMenu("手动换动作")
+        look_menu = menu.addMenu("外观与位置")
+        act_menu = look_menu.addMenu("切换动作")
         group = QActionGroup(act_menu)
         group.setExclusive(True)
         for key in MENU_STATES:
@@ -1705,93 +1719,98 @@ class Pet(QWidget):
             act.triggered.connect(lambda _=False, k=key: self._manual_state(k))
             group.addAction(act)
             act_menu.addAction(act)
-
-        size_menu = menu.addMenu("大小")
+        size_menu = look_menu.addMenu("大小")
         self._radio(size_menu, [(s, f"{int(s * 100)}%") for s in SCALE_CHOICES],
                     min(SCALE_CHOICES, key=lambda s: abs(s - self.scale)), self.set_scale)
+        theme_menu = look_menu.addMenu("主题")
+        self._radio(theme_menu, [("light", "浅粉"), ("dark", "暗夜")], get_theme(), self.set_theme_mode)
+        look_menu.addSeparator()
+        act = QAction("回到右下角", look_menu)
+        act.triggered.connect(self.reset_position)
+        look_menu.addAction(act)
 
         show_menu = menu.addMenu("显示")
         self._check(show_menu, "总在最前", "on_top", "on_top")
         self._check(show_menu, "显示气泡", "bubble_on", "bubble")
-        self._check(show_menu, "鼠标悬停时显示额度血条", "hud_on", "hud")
-        act = QAction("屏幕顶部额度条", show_menu)
+        self._check(show_menu, "悬停血条", "hud_on", "hud")
+        act = QAction("顶部额度条", show_menu)
         act.setCheckable(True)
         act.setChecked(self.strip.prefs.enabled)
         act.toggled.connect(self.set_strip_on)
         show_menu.addAction(act)
-        self._check(show_menu, "移动时用跑步动作", "use_walk_art", "walk_art")
-        self._check(show_menu, "隐私模式（分享屏幕时用，不显示命令和文件名）", "privacy", "privacy")
+        self._check(show_menu, "跑步动画", "use_walk_art", "walk_art")
+        priv = self._check(show_menu, "隐私模式", "privacy", "privacy")
+        priv.setToolTip("录屏/分享时隐藏具体命令、文件名和回复内容")
 
         move_menu = menu.addMenu("行为")
         self._check(move_menu, "自己溜达", "wander_on", "wander")
         self._check(move_menu, "跟随鼠标", "follow_on", "follow")
-        self._check(move_menu, "能被甩出去", "physics_on", "physics")
+        self._check(move_menu, "可抛掷", "physics_on", "physics")
 
         tip_menu = menu.addMenu("提醒")
-        self._check(tip_menu, "额度快用完时提醒我", "quota_alerts_on", "quota_alerts")
-        self._check(tip_menu, "本地感知（打字和 CPU）", "ambient_on", "ambient")
+        self._check(tip_menu, "额度提醒", "quota_alerts_on", "quota_alerts")
+        self._check(tip_menu, "本地感知", "ambient_on", "ambient")
         self._check(tip_menu, "久坐提醒", "sit_reminder_on", "sit_reminder")
-        self._check(tip_menu, "提示音（要你确认、做完了）", "sound_on", "sound")
+        self._check(tip_menu, "提示音", "sound_on", "sound")
         tip_menu.addSeparator()
-        self._check(tip_menu, "勿扰模式（不说话、不弹卡片）", "dnd", "dnd")
+        self._check(tip_menu, "勿扰模式", "dnd", "dnd")
 
         cc_menu = menu.addMenu("Claude Code")
-        self._check(cc_menu, "在桌宠上点“允许”", "approvals_on", "approvals")
-        wait_menu = cc_menu.addMenu("审批卡片最多等")
+        self._check(cc_menu, "桌宠审批", "approvals_on", "approvals")
+        wait_menu = cc_menu.addMenu("审批超时")
         self._radio(wait_menu, APPROVAL_WAIT_CHOICES, self.approval_wait, self.set_approval_wait)
-        auto = QAction("开新会话时自动把她叫醒", cc_menu)
+        auto = QAction("自动唤醒", cc_menu)
         auto.setCheckable(True)
         auto.setChecked(self.autowake_enabled())
         auto.toggled.connect(self.set_autowake)
         cc_menu.addAction(auto)
-        clean_menu = cc_menu.addMenu("闲着的会话多久后收起来")
+        clean_menu = cc_menu.addMenu("闲置收起")
         self._radio(clean_menu, IDLE_CLEANUP_CHOICES, self.idle_cleanup_min, self.set_idle_cleanup)
         cc_menu.addSeparator()
-        self._check(cc_menu, "从 Anthropic 拉额度数据", "fetch_quota_on", "fetch_quota")
-        self._check(cc_menu, "允许用命令行兜底读额度", "cli_fallback_on", "cli_fallback")
-        act = QAction("马上刷新额度", cc_menu)
+        self._check(cc_menu, "拉取官方额度", "fetch_quota_on", "fetch_quota")
+        self._check(cc_menu, "CLI 兜底", "cli_fallback_on", "cli_fallback")
+        act = QAction("刷新额度", cc_menu)
         act.triggered.connect(lambda: self.usage.refresh_quota(force=True))
         cc_menu.addAction(act)
-        dev_menu = cc_menu.addMenu("别的电脑的用量记录")
+        dev_menu = cc_menu.addMenu("外部记录目录")
         for name, path in self.usage.scanner.extra_roots:
             act = QAction(f"移除 {name}（{path}）", dev_menu)
             act.triggered.connect(lambda _=False, p=path: self.remove_extra_root(p))
             dev_menu.addAction(act)
-        act = QAction("添加一个记录文件夹…", dev_menu)
+        act = QAction("添加目录…", dev_menu)
         act.triggered.connect(self.add_extra_root)
         dev_menu.addAction(act)
-        self._info(dev_menu, "选那台电脑的 .claude\\projects（共享或同步过来的）")
+        self._info(dev_menu, "选择其它电脑共享的 .claude\\projects")
+
+        cx_menu = menu.addMenu("Codex")
+        self._check(cx_menu, "跟随 Codex", "codex_on", "codex")
+        act = QAction("Codex 面板", cx_menu)
+        act.triggered.connect(lambda: self.open_panel(force_show=True, tab=4))
+        cx_menu.addAction(act)
+        act = QAction("刷新 Codex", cx_menu)
+        act.triggered.connect(self.codex.refresh_quota)
+        cx_menu.addAction(act)
 
         sy_menu = menu.addMenu("多设备同步")
-        hub_on = QAction("在这台电脑开同步中心", sy_menu)
+        hub_on = QAction("开启同步中心", sy_menu)
         hub_on.setCheckable(True)
         hub_on.setChecked(bool(self.sync and self.sync.running))
         hub_on.toggled.connect(self.set_sync_hub)
         sy_menu.addAction(hub_on)
-        act = QAction("显示同步地址和密钥…", sy_menu)
+        act = QAction("地址与密钥…", sy_menu)
         act.triggered.connect(self.show_sync_info)
         act.setEnabled(bool(self.sync and self.sync.running))
         sy_menu.addAction(act)
-        act = QAction("换一个新密钥", sy_menu)
+        act = QAction("重置密钥", sy_menu)
         act.triggered.connect(self.rotate_sync_secret)
         act.setEnabled(bool(self.sync and self.sync.running))
         sy_menu.addAction(act)
-        act = QAction("看各台电脑的用量", sy_menu)
+        act = QAction("设备用量", sy_menu)
         act.triggered.connect(lambda: self.open_panel(force_show=True, tab=7))
         sy_menu.addAction(act)
         if self.sync is not None and self.sync.error:
             self._info(sy_menu, self.sync.error)
-        self._info(sy_menu, f"只接受局域网 / Tailscale，端口 {sync_hub.DEFAULT_PORT}")
-
-        cx_menu = menu.addMenu("Codex")
-        self._check(cx_menu, "同时跟随 Codex（读取本机记录）", "codex_on", "codex")
-        act = QAction("Codex 额度和用量", cx_menu)
-        act.triggered.connect(lambda: self.open_panel(force_show=True, tab=4))
-        cx_menu.addAction(act)
-        act = QAction("马上扫描 Codex 状态", cx_menu)
-        act.triggered.connect(self.codex.refresh_quota)
-        cx_menu.addAction(act)
-        self._info(cx_menu, "Codex 提问和审批：点会话回原窗口处理")
+        self._info(sy_menu, f"仅限局域网 / Tailscale，端口 {sync_hub.DEFAULT_PORT}")
 
         focus_menu = menu.addMenu("专注模式")
         fgroup = QActionGroup(focus_menu)
@@ -1820,9 +1839,6 @@ class Pet(QWidget):
         menu.addAction(boot)
 
         menu.addSeparator()
-        act = QAction("回到右下角", menu)
-        act.triggered.connect(self.reset_position)
-        menu.addAction(act)
         act = QAction("重启桌宠", menu)
         act.triggered.connect(self.restart_app)
         menu.addAction(act)
@@ -2026,12 +2042,16 @@ class Pet(QWidget):
         try:
             if enabled:
                 os.makedirs(os.path.dirname(path), exist_ok=True)
-                pyw = sys.executable.replace("python.exe", "pythonw.exe")
-                entry = os.path.join(APP_DIR, "main.py")
+                if getattr(sys, "frozen", False):
+                    cmd = f'"""{sys.executable}"""'
+                else:
+                    pyw = sys.executable.replace("python.exe", "pythonw.exe")
+                    entry = os.path.join(APP_DIR, "main.py")
+                    cmd = f'"""{pyw}"" ""{entry}"""'
                 script = (
                     'Set sh = CreateObject("WScript.Shell")\r\n'
                     f'sh.CurrentDirectory = "{APP_DIR}"\r\n'
-                    f'sh.Run """{pyw}"" ""{entry}""", 0, False\r\n'
+                    f'sh.Run {cmd}, 0, False\r\n'
                 )
                 with open(path, "w", encoding="utf-8") as fh:
                     fh.write(script)

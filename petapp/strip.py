@@ -18,13 +18,13 @@ from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
 from . import winutil
-from .common import BAD, GOOD, INK, MUTED, PINK, ROSE, WARN, fmt_hm
+from .common import BAD, GOOD, WARN, fmt_hm, palette
 from .providers import win_value_text
 
 LEVEL_RGB = {"good": GOOD, "warn": WARN, "bad": BAD, "none": (200, 186, 194)}
-GREY = (176, 164, 172)
-BG = (255, 247, 250)
 COLLAPSED_H = 26
+AUTO_HIDE_H = 6
+AUTO_HIDE_W = 140
 PAD = 10
 GAP = 14
 ROW_H = 42
@@ -36,10 +36,10 @@ def age_text(age):
     if age < 90:
         return "刚刚更新"
     if age < 3600:
-        return f"{int(age // 60)} 分钟前的数据"
+        return f"{int(age // 60)} 分钟前"
     if age < 86400:
-        return f"{int(age // 3600)} 小时前的数据"
-    return f"{int(age // 86400)} 天前的数据"
+        return f"{int(age // 3600)} 小时前"
+    return f"{int(age // 86400)} 天前"
 
 
 def cell_model(state, now=None, countdown=True):
@@ -68,12 +68,13 @@ def cell_model(state, now=None, countdown=True):
 
 
 class StripPrefs:
-    """顶部额度条的设置：开没开、显示哪些、顺序、倒计时、屏幕、位置。存在 QSettings 里。"""
+    """顶部额度条的设置：开关、显示项、顺序、倒计时、贴边自动收起、显示器、位置。"""
 
     def __init__(self, settings):
         self.s = settings
         self.enabled = _bool(settings.value("strip", True))
         self.countdown = _bool(settings.value("strip_countdown", True))
+        self.auto_hide = _bool(settings.value("strip_auto_hide", False))
         self.screen = str(settings.value("strip_screen", "") or "")
         try:
             raw = json.loads(settings.value("strip_layout", "") or "{}")
@@ -107,6 +108,7 @@ class StripPrefs:
     def save(self):
         self.s.setValue("strip", self.enabled)
         self.s.setValue("strip_countdown", self.countdown)
+        self.s.setValue("strip_auto_hide", self.auto_hide)
         self.s.setValue("strip_screen", self.screen)
         self.s.setValue("strip_layout", json.dumps({"order": self.order, "hidden": sorted(self.hidden),
                                                     "offset": self.offset}))
@@ -249,7 +251,17 @@ class QuotaStrip(QWidget):
         rows = max([len(c["rows"]) for c in self.cells] + [1])
         return 30 + rows * ROW_H + 22
 
+    def _is_slim_hidden(self):
+        return self.prefs.auto_hide and not self.expanded
+
     def _relayout(self):
+        if self._is_slim_hidden():
+            w, h = AUTO_HIDE_W, AUTO_HIDE_H
+            if (w, h) != (self.width(), self.height()):
+                self.resize(int(w), int(h))
+            self._rects = []
+            self.place()
+            return
         widths = [self._cell_width(c) for c in self.cells]
         w = PAD * 2 + sum(widths) + GAP * max(0, len(widths) - 1)
         h = self._expanded_height() if self.expanded else COLLAPSED_H
@@ -351,45 +363,50 @@ class QuotaStrip(QWidget):
         menu = QMenu(self)
         provs = self.providers()
         ids = self.prefs.arrange(list(provs))
-        show = menu.addMenu("显示哪些")
+        show = menu.addMenu("显示项")
         for pid in ids:
             act = QAction(provs[pid].name, show)
             act.setCheckable(True)
             act.setChecked(pid not in self.prefs.hidden)
             act.triggered.connect(lambda on, p=pid: self._toggle_provider(p, on))
             show.addAction(act)
-        order = menu.addMenu("顺序")
+        order = menu.addMenu("排序")
         for i, pid in enumerate(ids):
             sub = order.addMenu(provs[pid].name)
-            up = QAction("往前挪", sub)
+            up = QAction("左移", sub)
             up.setEnabled(i > 0)
             up.triggered.connect(lambda _=False, p=pid: self._move(p, -1))
             sub.addAction(up)
-            down = QAction("往后挪", sub)
+            down = QAction("右移", sub)
             down.setEnabled(i < len(ids) - 1)
             down.triggered.connect(lambda _=False, p=pid: self._move(p, 1))
             sub.addAction(down)
-        act = QAction("显示重置倒计时", menu)
+        act = QAction("重置倒计时", menu)
         act.setCheckable(True)
         act.setChecked(self.prefs.countdown)
         act.triggered.connect(self._toggle_countdown)
         menu.addAction(act)
+        act = QAction("贴边自动收起", menu)
+        act.setCheckable(True)
+        act.setChecked(self.prefs.auto_hide)
+        act.triggered.connect(self._toggle_auto_hide)
+        menu.addAction(act)
         screens = QApplication.screens()
         if len(screens) > 1:
-            where = menu.addMenu("放在哪块屏幕")
+            where = menu.addMenu("切换显示器")
             cur = self.target_screen()
             for i, sc in enumerate(screens):
                 geo = sc.geometry()
-                act = QAction(f"屏幕 {i + 1}（{geo.width()}×{geo.height()}）", where)
+                act = QAction(f"显示器 {i + 1}（{geo.width()}×{geo.height()}）", where)
                 act.setCheckable(True)
                 act.setChecked(sc is cur)
                 act.triggered.connect(lambda _=False, n=sc.name(): self._use_screen(n))
                 where.addAction(act)
-        act = QAction("回到顶部正中间", menu)
+        act = QAction("居中置顶", menu)
         act.triggered.connect(self._reset_position)
         menu.addAction(act)
         menu.addSeparator()
-        act = QAction("关掉顶部额度条", menu)
+        act = QAction("隐藏额度条", menu)
         act.triggered.connect(lambda: (self.set_enabled(False), self.closed.emit()))
         menu.addAction(act)
         return menu
@@ -400,17 +417,24 @@ class QuotaStrip(QWidget):
         else:
             self.prefs.hidden.add(pid)
         self.prefs.save()
-        self.refresh()
+        self.refresh(force=True)
         self.apply_visibility()
 
     def _move(self, pid, step):
         self.prefs.move(self.provider_ids(), pid, step)
-        self.refresh()
+        self.refresh(force=True)
 
     def _toggle_countdown(self, on):
         self.prefs.countdown = bool(on)
         self.prefs.save()
-        self.refresh()
+        self.refresh(force=True)
+
+    def _toggle_auto_hide(self, on):
+        self.prefs.auto_hide = bool(on)
+        if on:
+            self.prefs.offset = [self.prefs.offset[0], 0]
+        self.prefs.save()
+        self.refresh(force=True)
 
     def _use_screen(self, name):
         self.prefs.screen = name
@@ -448,17 +472,34 @@ class QuotaStrip(QWidget):
 
     # ---------------- 画 ----------------
 
+    def _worst_level_rgb(self):
+        rank = {"bad": 0, "warn": 1, "good": 2, "none": 3}
+        best = "none"
+        for c in self.cells:
+            lv = c.get("level") or "none"
+            if rank.get(lv, 3) < rank.get(best, 3):
+                best = lv
+        return LEVEL_RGB.get(best, LEVEL_RGB["none"])
+
     def paintEvent(self, event):
+        pal = palette()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
+        if self._is_slim_hidden():
+            r = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(*self._worst_level_rgb(), 220))
+            p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+            p.end()
+            return
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setPen(QPen(QColor(*PINK), 1))
-        p.setBrush(QColor(*BG, 238))
+        p.setPen(QPen(QColor(*pal["border"]), 1))
+        p.setBrush(QColor(*pal["bg"], 240))
         radius = 9 if self.expanded else COLLAPSED_H / 2
         p.drawRoundedRect(r, radius, radius)
         for i, (rect, cell) in enumerate(self._rects):
             if i:
-                p.setPen(QPen(QColor(*PINK, 140), 1))
+                p.setPen(QPen(QColor(*pal["sep"]), 1))
                 p.drawLine(int(rect.left()), 6, int(rect.left()), int(self.height() - 6))
             inner = rect.adjusted(GAP / 2, 0, -GAP / 2, 0)
             if self.expanded:
@@ -468,11 +509,12 @@ class QuotaStrip(QWidget):
         p.end()
 
     def _paint_collapsed(self, p, r, cell):
+        pal = palette()
         h = self.height()
         x = r.left()
         grey = cell["grey"]
         p.setFont(self._bold)
-        p.setPen(QColor(*(GREY if grey else ROSE)))
+        p.setPen(QColor(*(pal["grey"] if grey else pal["accent"])))
         name = f"{cell['icon']} {cell['name']}"
         fb = QFontMetrics(self._bold)
         p.drawText(QRectF(x, 0, fb.horizontalAdvance(name) + 2, h), Qt.AlignVCenter | Qt.AlignLeft, name)
@@ -480,10 +522,10 @@ class QuotaStrip(QWidget):
         p.setFont(self._font)
         fm = QFontMetrics(self._font)
         if grey:
-            p.setPen(QColor(*GREY))
+            p.setPen(QColor(*pal["grey"]))
             p.drawText(QRectF(x, 0, r.right() - x + 2, h), Qt.AlignVCenter | Qt.AlignLeft, cell["reason"])
             return
-        p.setPen(QColor(*INK))
+        p.setPen(QColor(*pal["ink"]))
         p.drawText(QRectF(x, 0, fm.horizontalAdvance(cell["value"]) + 2, h), Qt.AlignVCenter | Qt.AlignLeft,
                    cell["value"])
         x += fm.horizontalAdvance(cell["value"]) + 6
@@ -491,19 +533,20 @@ class QuotaStrip(QWidget):
         x += 34
         if cell["countdown"]:
             p.setFont(self._small)
-            p.setPen(QColor(*MUTED))
+            p.setPen(QColor(*pal["muted"]))
             p.drawText(QRectF(x + 6, 0, r.right() - x, h), Qt.AlignVCenter | Qt.AlignLeft, cell["countdown"])
 
     def _paint_expanded(self, p, r, cell):
+        pal = palette()
         grey = cell["grey"]
         p.setFont(self._bold)
-        p.setPen(QColor(*(GREY if grey else ROSE)))
+        p.setPen(QColor(*(pal["grey"] if grey else pal["accent"])))
         p.drawText(QRectF(r.left(), 6, r.width(), 18), Qt.AlignLeft | Qt.AlignVCenter,
                    f"{cell['icon']} {cell['name']}")
         y = 30
         if grey:
             p.setFont(self._font)
-            p.setPen(QColor(*GREY))
+            p.setPen(QColor(*pal["grey"]))
             p.drawText(QRectF(r.left(), y, r.width(), 18), Qt.AlignLeft | Qt.AlignVCenter, cell["reason"])
             if cell["age"]:
                 p.setFont(self._small)
@@ -512,9 +555,9 @@ class QuotaStrip(QWidget):
             return
         for row in cell["rows"]:
             p.setFont(self._font)
-            p.setPen(QColor(*MUTED))
+            p.setPen(QColor(*pal["muted"]))
             p.drawText(QRectF(r.left(), y, r.width(), 16), Qt.AlignLeft | Qt.AlignVCenter, row["label"])
-            p.setPen(QColor(*INK))
+            p.setPen(QColor(*pal["ink"]))
             p.drawText(QRectF(r.left(), y, r.width(), 16), Qt.AlignRight | Qt.AlignVCenter, row["value"])
             self._bar(p, QRectF(r.left(), y + 19, r.width(), 4), row["frac"], row["level"])
             sub = row["reset"] if self.prefs.countdown else ""
@@ -522,18 +565,18 @@ class QuotaStrip(QWidget):
                 sub = (sub + "  " if sub else "") + row["detail"]
             if sub:
                 p.setFont(self._small)
-                p.setPen(QColor(*MUTED))
+                p.setPen(QColor(*pal["muted"]))
                 p.drawText(QRectF(r.left(), y + 25, r.width(), 14), Qt.AlignLeft | Qt.AlignVCenter, sub)
             y += ROW_H
         if cell["age"]:
             p.setFont(self._small)
-            p.setPen(QColor(*MUTED))
+            p.setPen(QColor(*pal["muted"]))
             p.drawText(QRectF(r.left(), self.height() - 18, r.width(), 14), Qt.AlignLeft | Qt.AlignVCenter,
                        cell["age"])
 
     def _bar(self, p, rect, frac, level):
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(*PINK, 90))
+        p.setBrush(QColor(*palette()["bar_bg"]))
         p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
         if frac is None:
             return
