@@ -1826,14 +1826,19 @@ class Pet(QWidget):
 
     def restart_app(self):
         """先起一只新的（它会等这只退干净），再退出。改了代码或者显示卡住的时候用。"""
+        env = os.environ.copy()
         if getattr(sys, "frozen", False):
             cmd = [sys.executable]
         else:
-            cmd = [sys.executable, os.path.join(APP_DIR, "main.py")]
+            src_dir = os.path.join(APP_DIR, "src")
+            if os.path.isdir(src_dir):
+                prev = env.get("PYTHONPATH", "")
+                env["PYTHONPATH"] = src_dir + (os.pathsep + prev if prev else "")
+            cmd = [sys.executable, "-m", "petapp"]
         cmd += ["--after", str(os.getpid())]
         flags = 0x00000008 | 0x00000200 if sys.platform.startswith("win") else 0   # 脱离这只，独立运行
         try:
-            subprocess.Popen(cmd, cwd=APP_DIR, creationflags=flags, close_fds=True)
+            subprocess.Popen(cmd, cwd=APP_DIR, env=env, creationflags=flags, close_fds=True)
         except Exception as err:
             self.say(f"重启失败：{err}", 5000)
             return
@@ -2324,15 +2329,18 @@ class Pet(QWidget):
         try:
             if enabled:
                 os.makedirs(os.path.dirname(path), exist_ok=True)
+                extra_env = ""
                 if getattr(sys, "frozen", False):
                     cmd = f'"""{sys.executable}"""'
                 else:
                     pyw = sys.executable.replace("python.exe", "pythonw.exe")
-                    entry = os.path.join(APP_DIR, "main.py")
-                    cmd = f'"""{pyw}"" ""{entry}"""'
+                    src_dir = os.path.join(APP_DIR, "src")
+                    extra_env = f'sh.Environment("PROCESS")("PYTHONPATH") = "{src_dir}"\r\n'
+                    cmd = f'"""{pyw}"" -m petapp"'
                 script = (
                     'Set sh = CreateObject("WScript.Shell")\r\n'
                     f'sh.CurrentDirectory = "{APP_DIR}"\r\n'
+                    f"{extra_env}"
                     f'sh.Run {cmd}, 0, False\r\n'
                 )
                 with open(path, "w", encoding="utf-8") as fh:

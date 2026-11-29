@@ -91,10 +91,11 @@ def run_statusline(argv):
 
 
 def _call_module_main(module_name, prog, args):
+    import importlib
     saved = sys.argv
     sys.argv = [prog] + list(args)
     try:
-        mod = __import__(module_name)
+        mod = importlib.import_module(module_name)
         ret = mod.main()
         return int(ret) if isinstance(ret, int) else 0
     finally:
@@ -109,19 +110,19 @@ def dispatch(argv=None):
 
     cmd, rest = args[0].lower(), args[1:]
     if cmd == "install-hooks":
-        return _call_module_main("install_hooks", "install_hooks.py", rest)
+        return _call_module_main("petapp.install_hooks", "install_hooks.py", rest)
     if cmd == "remove-hooks":
-        return _call_module_main("install_hooks", "install_hooks.py", ["--remove"] + rest)
+        return _call_module_main("petapp.install_hooks", "install_hooks.py", ["--remove"] + rest)
     if cmd == "statusline":
         return run_statusline(rest)
     if cmd == "pet":
-        return _call_module_main("pet", "pet.py", rest)
+        return _call_module_main("petapp.pet_cli", "pet_cli.py", rest)
     if cmd == "check":
-        return _call_module_main("check", "check.py", rest)
+        return _call_module_main("petapp.check", "check.py", rest)
     if cmd == "agent":
-        return _call_module_main("agent", "agent.py", rest)
+        return _call_module_main("petapp.agent", "agent.py", rest)
     if cmd == "run":
-        return _call_module_main("main", "main.py", rest)
+        return _call_module_main("petapp.main", "main.py", rest)
 
     print(f"未知命令：{cmd}\n", file=sys.stderr)
     print(USAGE.strip(), file=sys.stderr)

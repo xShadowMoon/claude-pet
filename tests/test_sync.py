@@ -9,8 +9,7 @@ import urllib.error
 import urllib.request
 from unittest import mock
 
-import agent
-from petapp import common, sync_hub
+from petapp import agent, common, sync_hub
 from petapp.usage import cost_for_tokens
 
 
