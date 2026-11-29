@@ -112,10 +112,12 @@ class BuildReleaseTests(unittest.TestCase):
             build_release.stage_extras(bundle)
             self.assertFalse(os.path.exists(os.path.join(bundle, "assets", "idle.gif")))
             self.assertTrue(os.path.isfile(os.path.join(bundle, "assets", "README.md")))
+            self.assertTrue(os.path.isfile(os.path.join(bundle, "assets", "default", "06_idle.gif")))
+            self.assertTrue(os.path.isfile(os.path.join(bundle, "docs", "ASSET-PROMPTS.md")))
             self.assertTrue(os.path.isfile(os.path.join(bundle, "使用说明-便携版.txt")))
             self.assertTrue(os.path.isfile(os.path.join(bundle, "run.bat")))
 
-            zip_path = os.path.join(tmp, "dist", "claude-pet-v4.2.0-win-x64.zip")
+            zip_path = os.path.join(tmp, "dist", "claude-pet-v0.4.3-win-x64.zip")
             out_zip, sha_path, digest = build_release.build_zip(bundle, zip_path)
             self.assertTrue(os.path.isfile(out_zip))
             self.assertTrue(os.path.isfile(sha_path))
@@ -126,8 +128,97 @@ class BuildReleaseTests(unittest.TestCase):
             self.assertIn("claude-pet/claude-pet.exe", names)
             self.assertIn("claude-pet/claude-pet-cli.exe", names)
             self.assertIn("claude-pet/assets/README.md", names)
+            self.assertIn("claude-pet/assets/default/06_idle.gif", names)
+            self.assertIn("claude-pet/docs/ASSET-PROMPTS.md", names)
             self.assertIn("claude-pet/使用说明-便携版.txt", names)
-            self.assertFalse(any(n.lower().endswith(".gif") for n in names))
+            # 顶层自定义 GIF 绝不被误打进发布包，只有内置 assets/default/*.gif
+            top_gifs = [n for n in names if n.startswith("claude-pet/assets/") and n.count("/") == 2 and n.endswith(".gif")]
+            self.assertEqual(top_gifs, [])
+
+
+class SpriteSlicerTests(unittest.TestCase):
+    def _make_green_sheet(self, cols, rows, cell=24):
+        from petapp import sprite_slicer as S
+        w, h = cols * cell, rows * cell
+        img = S.RgbaImage(w, h)
+        # 填充纯绿幕背景
+        for p in range(w * h):
+            i = p * 4
+            img.data[i:i + 4] = bytes((0, 255, 0, 255))
+        # 每格中间画一个小方块角色
+        for r in range(rows):
+            for c in range(cols):
+                for y in range(r * cell + 5, (r + 1) * cell - 5):
+                    for x in range(c * cell + 6, (c + 1) * cell - 6):
+                        i = (y * w + x) * 4
+                        img.data[i:i + 4] = bytes((120 + c * 20, 140, 220, 255))
+        return img
+
+    def test_chroma_removal_and_pure_python_gif89a(self):
+        from petapp import sprite_slicer as S
+
+        sheet = self._make_green_sheet(3, 3, cell=24)
+        cells = S.slice_grid(sheet, 3, 3)
+        self.assertEqual(len(cells), 9)
+        for cell in cells:
+            self.assertEqual((cell.width, cell.height), (12, 14))
+            # 四角与边缘都不应残留绿幕
+            self.assertEqual(cell.data[3], 255)
+
+        frames = [S.normalize_sprite(cells[0], pixel_grid=32, out_size=64, offset_grid=(0, dy))
+                  for dy in (0, -1)]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "pure.gif")
+            # 强制走纯 Python GIF89a 路径验证零 Pillow 也能写出合法 GIF89a
+            real_import = __import__
+            def block_pil(name, *args, **kwargs):
+                if name == "PIL" or name.startswith("PIL."):
+                    raise ImportError("no PIL")
+                return real_import(name, *args, **kwargs)
+            with mock.patch("builtins.__import__", side_effect=block_pil):
+                S.save_animated_gif(frames, 120, out)
+            with open(out, "rb") as fh:
+                raw = fh.read()
+            self.assertTrue(raw.startswith(b"GIF89a"))
+            self.assertIn(b"NETSCAPE2.0", raw)
+            self.assertTrue(raw.endswith(b"\x3b"))
+
+    @staticmethod
+    def _write_bmp24(img, path):
+        import struct
+        w, h = img.width, img.height
+        row_pad = (4 - (w * 3) % 4) % 4
+        stride = w * 3 + row_pad
+        pixel_bytes = bytearray()
+        d = img.data
+        for y in range(h - 1, -1, -1):
+            for x in range(w):
+                i = (y * w + x) * 4
+                pixel_bytes.extend((d[i + 2], d[i + 1], d[i]))
+            pixel_bytes.extend(b"\x00" * row_pad)
+        file_size = 14 + 40 + len(pixel_bytes)
+        header = struct.pack("<2sIHHI", b"BM", file_size, 0, 0, 54)
+        dib = struct.pack("<IIIHHIIIIII", 40, w, h, 1, 24, 0, len(pixel_bytes), 2835, 2835, 0, 0)
+        with open(path, "wb") as fh:
+            fh.write(header + dib + pixel_bytes)
+
+    def test_slice_sheet_to_assets_walk_layout(self):
+        from petapp import sprite_slicer as S
+
+        sheet = self._make_green_sheet(4, 1, cell=24)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "walk.bmp")
+            self._write_bmp24(sheet, src)
+            out_dir = os.path.join(tmp, "out")
+            written = S.slice_sheet_to_assets(src, out_dir, layout="auto", pixel_grid=32, out_size=64)
+            self.assertEqual(written, ["08_walk_right.gif", "09_walk_left.gif"])
+            for name in written:
+                p = os.path.join(out_dir, name)
+                self.assertTrue(os.path.isfile(p))
+                with open(p, "rb") as fh:
+                    raw = fh.read()
+                self.assertTrue(raw.startswith(b"GIF89a"))
+                self.assertGreater(len(raw), 100)
 
 
 class ThemeAndUiTests(unittest.TestCase):

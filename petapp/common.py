@@ -13,10 +13,13 @@ if getattr(sys, "frozen", False):
     APP_DIR = _EXE_DIR
     DATA_DIR = os.path.join(_EXE_DIR, "data")
     ASSET_DIR = os.path.join(_EXE_DIR, "assets") if os.path.isdir(os.path.join(_EXE_DIR, "assets")) else os.path.join(_MEI_DIR, "assets")
+    _def_exe = os.path.join(_EXE_DIR, "assets", "default")
+    DEFAULT_ASSET_DIR = _def_exe if os.path.isdir(_def_exe) else os.path.join(_MEI_DIR, "assets", "default")
 else:
     APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     DATA_DIR = os.path.join(APP_DIR, "data")
     ASSET_DIR = os.path.join(APP_DIR, "assets")
+    DEFAULT_ASSET_DIR = os.path.join(ASSET_DIR, "default")
 
 
 def claude_home():

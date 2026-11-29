@@ -1,8 +1,14 @@
 # Claude + Codex 二合一桌宠
 
-项目导航：[核心模块说明](petapp/README.md) · [测试方法](tests/README.md) · [素材准备](assets/README.md) · [素材来源](CREDITS.md)
+项目导航：[核心模块说明](petapp/README.md) · [AI 像素角色提示词](docs/ASSET-PROMPTS.md) · [测试方法](tests/README.md) · [素材说明](assets/README.md) · [素材来源](CREDITS.md)
 
-**4.2 版：Antigravity / Gemini 额度、浅色/深色主题、贴边自动收起、便携版 ZIP。**
+**0.4.3 版：内置原创像素风默认角色、AI 精灵表一键换皮、像素锐利模式。**
+
+- **开箱即用内置像素角色**：`assets/default/` 内置作者原创 16-bit 像素风 Q 版角色（含 9 套透明像素动画：眨眼待机、4 帧侧身走路、眩晕、得意、开心、打盹、惊讶、思考），下载便携版 ZIP 双击 `claude-pet.exe` 即可直接看到桌宠！
+- **通用像素风 AI 提示词 + 一键切图换皮**：新增 [`docs/ASSET-PROMPTS.md`](docs/ASSET-PROMPTS.md) 统一 Codex mini 像素画风提示词；右键 → **外观与位置 → 角色素材 → 从 AI 精灵表导入…**（或 `pet.bat slice 精灵表.png`）自动抠除纯色底、智能谷底切帧并热重载换皮，放 1 张 GIF 也能正常跑，随时一键恢复默认角色。
+- **像素锐利渲染模式**：默认使用邻近插值（`Qt.FastTransformation`）缩放，任意比例下像素颗粒边缘清晰不发糊。
+
+**0.4.2 版：Antigravity / Gemini 额度、浅色/深色主题、贴边自动收起、便携版 ZIP。**
 
 - **Antigravity / Gemini 额度**：支持本机 Antigravity CLI（`agy`）/ 桌面端免登录读取，也支持独立 Google OAuth 登录查询，展示 Gemini Pro / Flash / Claude 等各模型池剩余额度与重置倒计时。
 - **全局代理与通用提醒**：在「来源」页统一配置 HTTP/SOCKS 代理；所有额度来源支持低额、见底、回满自动气泡提醒，429 自动退避与重置后自动补刷；自定义接口内置 OpenRouter / NewAPI / 硅基流动 / Kimi 预设并支持 POST。
@@ -10,7 +16,7 @@
   - 浅粉 / 深色夜间双主题一键切换（面板右上角 ☾/☀ 或右键 → 外观与位置 → 主题）。
   - 顶部额度条支持「贴边自动收起」（不悬停时缩为 6px 状态色细条）与更精简的右键菜单。
   - 「来源」页配置卡片支持折叠/展开，面板右下角可拖拽调大小并记住位置与尺寸。
-- **Windows 免安装便携版**：GitHub Releases 提供 `claude-pet-*-win-x64.zip`，内置运行环境，解压放好素材即可双击 `claude-pet.exe` 直接启动，无需安装 Python。
+- **Windows 免安装便携版**：GitHub Releases 提供 `claude-pet-*-win-x64.zip`，内置运行环境与默认像素角色，解压即可双击 `claude-pet.exe` 直接启动，无需安装 Python。
 
 **4.1 版：屏幕顶部额度条、DeepSeek 余额、自定义接口。**
 
@@ -83,15 +89,14 @@
 
 ## 一、先跑起来
 
-> **仓库与 Release 压缩包里均不带角色素材。** 原作的素材有版权，不能重新发布。先往 `assets` 文件夹里放九个 GIF，文件名和用途见 [`assets/README.md`](assets/README.md)。
+> **开箱即用**：已内置原创 16-bit 像素风默认角色（`assets/default/`）。想换成你自己的像素风角色？见 [`docs/ASSET-PROMPTS.md`](docs/ASSET-PROMPTS.md) 复制通用 AI 提示词生成精灵表，右键即可一键导入换皮。
 
 ### 方式一：下载便携版 ZIP（推荐，无需安装 Python）
 
 1. 前往本仓库 **Releases** 页面，下载最新的 `claude-pet-*-win-x64.zip` 并解压到任意文件夹。
-2. 把 9 个动作 GIF 放入解压后的 `assets\` 文件夹。
-3. 直接双击 `claude-pet.exe`（或 `run.bat`），她就出现在屏幕右下角了。
+2. 直接双击 `claude-pet.exe`（或 `run.bat`），她就出现在屏幕右下角了。
 
-> 便携版已内置运行环境，`install-hooks.bat`、`remove-hooks.bat`、`check.bat`、`pet.bat`、`agent.bat`、`run-debug.bat` 会自动调用同目录的 `claude-pet-cli.exe`，全程无需安装 Python。
+> 便携版已内置运行环境与默认像素角色，`install-hooks.bat`、`remove-hooks.bat`、`check.bat`、`pet.bat`、`agent.bat`、`run-debug.bat` 会自动调用同目录的 `claude-pet-cli.exe`，全程无需安装 Python。
 > 想自己本地打包便携版：安装依赖后执行 `pip install pyinstaller && python build_release.py`；或推送 `v*` 标签由 GitHub Actions 自动构建并发布 Release。
 
 ### 方式二：从源码运行
