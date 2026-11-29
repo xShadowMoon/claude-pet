@@ -7,6 +7,7 @@
 """
 
 import os
+import re
 import time
 from urllib.parse import urlparse
 
@@ -35,13 +36,65 @@ STALE_S = {"running": 1200, "agent": 1200}
 STALE_DEFAULT = 600
 
 # 隐私模式下用的笼统说法
-GENERIC = {"running": "在跑命令", "working": "在干活", "reading": "在翻代码", "web": "在查资料",
-           "agent": "叫了个帮手", "thinking": "在想…", "waiting": "等你确认"}
+GENERIC = {"running": "⚙ 跑命令", "working": "✏ 写代码", "reading": "📖 看代码", "web": "🌐 查资料",
+           "agent": "🤝 派帮手", "thinking": "💭 思考中", "waiting": "❓ 等你确认"}
+
+_CD_PREFIX_RE = re.compile(r"^\s*(?:cd(?:\s+/d)?\s+(?:\"[^\"]+\"|'[^']+'|\S+)\s*(?:&&|;)\s*)+", re.IGNORECASE)
+_ENV_PREFIX_RE = re.compile(r"^\s*(?:(?:export\s+|set\s+)?[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"]*\"|'[^']*'|\S+)\s*(?:&&|;)?\s+)+")
+_SHELL_WRAP_RE = re.compile(r"^\s*(?:powershell(?:\.exe)?|pwsh(?:\.exe)?|cmd(?:\.exe)?)\s+(?:-NoProfile\s+)?(?:-Command|-c|/c)\s+", re.IGNORECASE)
+_CODE_FENCE_RE = re.compile(r"```[\s\S]*?```", re.MULTILINE)
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_MD_LEAD_RE = re.compile(r"^\s*(?:#{1,6}\s+|[-*•>]\s+|\d+\.\s+)+")
+_MD_DECOR_RE = re.compile(r"[`*_~]+")
 
 
 def clip(text, n):
     text = " ".join(str(text or "").split())
     return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def clean_command(cmd):
+    """去掉 cd / 环境变量 / shell 外壳前缀，直接露出真正要执行的命令。"""
+    text = " ".join(str(cmd or "").split())
+    text = _SHELL_WRAP_RE.sub("", text).strip().strip("\"'")
+    text = _CD_PREFIX_RE.sub("", text)
+    text = _ENV_PREFIX_RE.sub("", text)
+    # 去掉可执行文件的长路径前缀，如 C:\Python312\python.exe -> python
+    parts = text.split(" ", 1)
+    if parts and ("/" in parts[0] or "\\" in parts[0]):
+        exe = parts[0].strip("\"'").replace("\\", "/").rsplit("/", 1)[-1]
+        if exe.lower().endswith(".exe"):
+            exe = exe[:-4]
+        text = exe + (" " + parts[1] if len(parts) > 1 else "")
+    return text.strip()
+
+
+def summarize_reply(msg, max_len=46):
+    """把 AI 回复提炼成气泡里一眼看懂的一句短摘要，去掉代码块和 Markdown 杂讯。"""
+    raw = str(msg or "").replace("\r", "").strip()
+    if not raw:
+        return ""
+    cleaned = _CODE_FENCE_RE.sub(" ", raw)
+    lines = []
+    for line in cleaned.split("\n"):
+        s = line.strip()
+        if not s or s.startswith("```") or set(s) <= set("-=_*#` "):
+            continue
+        s = _MD_LINK_RE.sub(r"\1", s)
+        s = _MD_LEAD_RE.sub("", s)
+        s = _MD_DECOR_RE.sub("", s)
+        s = " ".join(s.split())
+        if s:
+            lines.append(s)
+        if len(lines) >= 2:
+            break
+    if not lines:
+        return ""
+    first = lines[0]
+    if len(first) <= 10 and len(lines) > 1:
+        sep = "" if first.endswith(("：", ":")) else "："
+        first = f"{first}{sep}{lines[1]}"
+    return clip(first, max_len)
 
 
 def short_path(path):
@@ -85,45 +138,45 @@ def fmt_elapsed(seconds):
 
 
 def describe_tool(name, inp):
-    """把一次工具调用说成一句人话。返回 (动作, 一句话, 细节)。"""
+    """把一次工具调用说成一句一眼能懂的短话。返回 (动作, 一句话, 细节)。"""
     inp = inp if isinstance(inp, dict) else {}
     if name in SHELL_TOOLS:
         cmd = inp.get("command") or ""
         desc = inp.get("description") or ""
-        return "running", f"跑命令：{clip(desc or cmd, 26)}", str(cmd)
+        shown = desc or clean_command(cmd)
+        return "running", f"⚙ 跑命令：{clip(shown, 24)}", str(cmd)
     if name in EDIT_TOOLS:
         path = inp.get("file_path") or inp.get("notebook_path") or ""
-        verb = "写" if name == "Write" else "改"
-        return "working", f"{verb} {clip(short_path(path), 28)}", str(path)
+        verb = "新建" if name == "Write" else "改"
+        return "working", f"✏ {verb} {clip(short_path(path), 24)}", str(path)
     if name in READ_TOOLS:
         if name == "Read":
             path = inp.get("file_path") or ""
-            return "reading", f"看 {clip(short_path(path), 28)}", str(path)
+            return "reading", f"📖 看 {clip(short_path(path), 24)}", str(path)
         target = inp.get("pattern") or inp.get("path") or ""
-        return "reading", f"搜 {clip(target, 26)}", str(target)
+        return "reading", f"🔍 搜 {clip(target, 22)}", str(target)
     if name == "WebSearch":
-        return "web", f"搜网页：{clip(inp.get('query'), 22)}", str(inp.get("query") or "")
+        return "web", f"🌐 搜网页：{clip(inp.get('query'), 20)}", str(inp.get("query") or "")
     if name == "WebFetch":
         url = str(inp.get("url") or "")
-        return "web", f"看网页：{clip(urlparse(url).netloc or url, 24)}", url
+        return "web", f"🌐 看网页：{clip(urlparse(url).netloc or url, 22)}", url
     if name in AGENT_TOOLS:
         what = inp.get("description") or inp.get("subagent_type") or ""
-        return "agent", f"派帮手：{clip(what, 22)}", str(inp.get("prompt") or "")
+        return "agent", f"🤝 派帮手：{clip(what, 20)}", str(inp.get("prompt") or "")
     if name in PLAN_TOOLS:
-        return "working", "排一下任务清单", ""
+        return "working", "📋 排任务清单", ""
     if name == "AskUserQuestion":
         qs = inp.get("questions") or []
         q = qs[0].get("question") if qs and isinstance(qs[0], dict) else ""
-        return "waiting", f"有事问你：{clip(q, 22)}", str(q or "")
+        return "waiting", f"❓ 问你：{clip(q, 22)}", str(q or "")
     if name == "ExitPlanMode":
-        return "waiting", "计划写好了，等你批准", str(inp.get("plan") or "")
+        return "waiting", "📋 计划写好了，等你批准", str(inp.get("plan") or "")
     if name == "Skill":
-        return "working", f"用技能 {clip(inp.get('skill') or inp.get('name'), 20)}", ""
+        return "working", f"✨ 用技能：{clip(inp.get('skill') or inp.get('name'), 18)}", ""
     if name.startswith("mcp__"):
         parts = name.split("__")
-        server = parts[1] if len(parts) > 2 else ""
-        return "working", f"用 {clip(server, 14)} 的 {clip(parts[-1], 16)}", ""
-    return "working", f"用 {clip(name, 22)}", ""
+        return "working", f"🔌 调用 {clip(parts[-1], 20)}", ""
+    return "working", f"⚙ 用 {clip(name, 20)}", ""
 
 
 class Session:
@@ -463,7 +516,7 @@ class SessionTracker:
         s.unseen = True
         msg = str(p.get("last_assistant_message") or "").strip()
         if msg:
-            s.last_message = clip(msg.replace("\r", "").split("\n")[0], 160)
+            s.last_message = summarize_reply(msg, 120) or clip(msg.replace("\r", "").split("\n")[0], 120)
         bg = p.get("background_tasks") or []
         s.activity = f"做完了，后台还有 {len(bg)} 个任务" if bg else "做完了"
         return {"event": "done", "session": s, "message": msg, "seconds": secs}

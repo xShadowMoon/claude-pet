@@ -63,6 +63,32 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(wins[1]["resets_at"], 1796428800.0)
         self.assertIsNotNone(wins[0]["resets_at"])
 
+    def test_parse_quota_summary_drops_raw_english_description(self):
+        payload = {
+            "summary": {
+                "groups": [
+                    {
+                        "displayName": "Gemini Models",
+                        "buckets": [
+                            {
+                                "window": "5-hour",
+                                "remainingFraction": 0.4,
+                                "description": "You have used some of your 5-hour limit, it will fully refresh in 2 hours.",
+                            },
+                            {
+                                "window": "weekly",
+                                "remainingFraction": 0.0,
+                                "description": "You have hit your weekly limit.",
+                            },
+                        ],
+                    }
+                ]
+            }
+        }
+        wins = ag.parse_quota_summary(payload)
+        self.assertEqual(wins[0]["detail"], "")
+        self.assertEqual(wins[1]["detail"], "已达上限")
+
     def test_collapse_model_pools_takes_tightest_bottleneck(self):
         avail = {
             "models": {

@@ -198,7 +198,7 @@ def parse_quota_summary(payload):
                 "used": round((1.0 - frac) * 100.0, 2),
                 "resets_at": _parse_reset(b.get("resetTime")),
                 "unit": "%",
-                "detail": str(b.get("description") or "").strip(),
+                "detail": "已达上限" if frac <= 0.0001 else "",
             }
             (sess if kind == "session" else week).append(win)
         out.extend(sess)
