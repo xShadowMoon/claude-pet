@@ -2080,6 +2080,25 @@ class SettingsPage(QWidget):
 
         # ---- 1. 外观与角色 ----
         look = CollapsibleBox("外观与角色", expanded=True)
+        skin_row = QHBoxLayout()
+        skin_row.setSpacing(6)
+        skin_row.addWidget(make_label("皮肤", "sub"))
+        self.skin_cb = QComboBox()
+        self.skin_cb.currentIndexChanged.connect(self._on_skin)
+        skin_row.addWidget(self.skin_cb, 1)
+        self.del_skin_btn = self._btn("删除", lambda: self._call("delete_skin", self.skin_cb.currentData()))
+        skin_row.addWidget(self.del_skin_btn)
+        look.body_lay.addLayout(skin_row)
+
+        art_row = QHBoxLayout()
+        art_row.setSpacing(6)
+        art_row.addWidget(self._btn("导入 AI 精灵表…", lambda: self._call("import_sprite_sheet")))
+        art_row.addWidget(self._btn("导入 GIF 文件夹…", lambda: self._call("import_skin_folder")))
+        art_row.addWidget(self._btn("素材目录", lambda: self._call("open_assets_dir")))
+        art_row.addWidget(self._btn("重载", lambda: self._call("reload_assets")))
+        art_row.addStretch(1)
+        look.body_lay.addLayout(art_row)
+
         row_theme = QHBoxLayout()
         row_theme.setSpacing(6)
         row_theme.addWidget(make_label("主题", "sub"))
@@ -2096,25 +2115,12 @@ class SettingsPage(QWidget):
         row_theme.addWidget(self.scale_cb)
         look.body_lay.addLayout(row_theme)
 
-        self.chk_sharp = self._chk("像素锐利模式（邻近缩放，像素画不发糊）",
-                                   lambda on: self._call("set_pixel_sharp", on))
-        look.body_lay.addWidget(self.chk_sharp)
-
-        art_row = QHBoxLayout()
-        art_row.setSpacing(6)
-        art_row.addWidget(self._btn("导入 AI 精灵表…", lambda: self._call("import_sprite_sheet")))
-        art_row.addWidget(self._btn("素材目录", lambda: self._call("open_assets_dir")))
-        art_row.addWidget(self._btn("重载", lambda: self._call("reload_assets")))
-        self.restore_art_btn = self._btn("恢复默认", lambda: self._call("restore_default_assets"))
-        art_row.addWidget(self.restore_art_btn)
-        art_row.addStretch(1)
-        look.body_lay.addLayout(art_row)
-
         pos_row = QHBoxLayout()
         pos_row.setSpacing(6)
+        self.chk_sharp = self._chk("像素锐利模式（像素画不发糊）",
+                                   lambda on: self._call("set_pixel_sharp", on))
+        pos_row.addWidget(self.chk_sharp, 1)
         pos_row.addWidget(self._btn("回到右下角", lambda: self._call("reset_position")))
-        self.art_hint = make_label("", "tiny", wrap=True)
-        pos_row.addWidget(self.art_hint, 1)
         look.body_lay.addLayout(pos_row)
         lay.addWidget(look)
 
@@ -2275,6 +2281,11 @@ class SettingsPage(QWidget):
     def _set_theme(self, mode):
         self._call("set_theme_mode", mode)
 
+    def _on_skin(self, _idx):
+        sid = self.skin_cb.currentData()
+        if sid:
+            self._call("set_skin", str(sid))
+
     def _on_scale(self, _idx):
         val = self.scale_cb.currentData()
         if val is not None:
@@ -2338,9 +2349,20 @@ class SettingsPage(QWidget):
         self._sync_chk(self.chk_sharp, getattr(pet, "pixel_sharp", True))
 
         anim = getattr(pet, "anim", None)
-        has_custom = bool(anim and anim.has_custom_assets())
-        self.restore_art_btn.setEnabled(has_custom)
-        self.art_hint.setText("当前：自定义角色" if has_custom else "当前：内置像素角色")
+        skins = anim.available_skins() if (anim and hasattr(anim, "available_skins")) else [
+            {"id": "default", "label": "内置默认（原创像素）", "count": 9}
+        ]
+        cur_skin = anim.active_skin_id() if (anim and hasattr(anim, "active_skin_id")) else "default"
+        sig = [(s["id"], f"{s['label']}（{s['count']}）") for s in skins]
+        existing = [(self.skin_cb.itemData(i), self.skin_cb.itemText(i)) for i in range(self.skin_cb.count())]
+        if sig != existing:
+            self.skin_cb.blockSignals(True)
+            self.skin_cb.clear()
+            for sid, label in sig:
+                self.skin_cb.addItem(label, sid)
+            self.skin_cb.blockSignals(False)
+        self._sync_combo(self.skin_cb, cur_skin)
+        self.del_skin_btn.setEnabled(str(cur_skin).startswith("skins/"))
 
         self._sync_chk(self.chk_on_top, getattr(pet, "on_top", True))
         self._sync_chk(self.chk_bubble, getattr(pet, "bubble_on", True))

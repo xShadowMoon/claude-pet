@@ -166,6 +166,7 @@ class Pet(QWidget):
         self.idle_cleanup_min = int(st.value("idle_cleanup", 30))
         self.codex_on = st.value("codex", True, type=bool)
         self.pixel_sharp = st.value("pixel_sharp", True, type=bool)
+        self.skin = str(st.value("skin", "default") or "default")
         self.theme = set_theme(st.value("theme", "light"))
         set_proxy(st.value("proxy_url", ""))
         self._paint_sig = None
@@ -178,7 +179,7 @@ class Pet(QWidget):
         self._updater.failed.connect(self._on_update_failed)
 
         # ---- 动画 ----
-        self.anim = Animator(ASSET_DIR, DEFAULT_ASSET_DIR, pixel_sharp=self.pixel_sharp)
+        self.anim = Animator(ASSET_DIR, DEFAULT_ASSET_DIR, pixel_sharp=self.pixel_sharp, skin=self.skin)
         self.anim.set_scale(self.scale)
         self.anim.preload_all(sorted({s["gif"] for s in STATES.values()}))
 
@@ -1729,6 +1730,25 @@ class Pet(QWidget):
             group.addAction(act)
             act_menu.addAction(act)
 
+        skin_menu = menu.addMenu("切换皮肤")
+        sgroup = QActionGroup(skin_menu)
+        sgroup.setExclusive(True)
+        cur_skin = self.anim.active_skin_id()
+        for sk in self.anim.available_skins():
+            act = QAction(f"{sk['label']}（{sk['count']}）", skin_menu)
+            act.setCheckable(True)
+            act.setChecked(sk["id"] == cur_skin)
+            act.triggered.connect(lambda _=False, sid=sk["id"]: self.set_skin(sid))
+            sgroup.addAction(act)
+            skin_menu.addAction(act)
+        skin_menu.addSeparator()
+        act = QAction("导入 AI 精灵表为新皮肤…", skin_menu)
+        act.triggered.connect(self.import_sprite_sheet)
+        skin_menu.addAction(act)
+        act = QAction("导入 GIF 文件夹为新皮肤…", skin_menu)
+        act.triggered.connect(self.import_skin_folder)
+        skin_menu.addAction(act)
+
         focus_menu = menu.addMenu("专注模式")
         fgroup = QActionGroup(focus_menu)
         fgroup.setExclusive(True)
@@ -1896,6 +1916,20 @@ class Pet(QWidget):
         except Exception as err:
             self.say(f"打不开素材目录：{err}", 4000)
 
+    def set_skin(self, skin_id, quiet=False):
+        self.skin = str(skin_id or "default")
+        self.settings.setValue("skin", self.skin)
+        self.anim.set_skin(self.skin, sorted({s["gif"] for s in STATES.values()}))
+        self.anim.play(STATES[self.state]["gif"])
+        self._refresh_frame()
+        self._sync_geometry()
+        self._paint_sig = None
+        self.update()
+        self._refresh_tray_icon()
+        if not quiet:
+            label = next((s["label"] for s in self.anim.available_skins() if s["id"] == self.anim.active_skin_id()), self.skin)
+            self.say(f"已切换皮肤：{label}", 3000)
+
     def reload_assets(self, quiet=False):
         self.anim.reload(sorted({s["gif"] for s in STATES.values()}))
         self.anim.play(STATES[self.state]["gif"])
@@ -1905,10 +1939,11 @@ class Pet(QWidget):
         self.update()
         self._refresh_tray_icon()
         if not quiet:
-            src = "自定义角色" if self.anim.has_custom_assets() else "内置默认像素角色"
-            self.say(f"素材已重载（当前：{src}）", 3000)
+            label = next((s["label"] for s in self.anim.available_skins() if s["id"] == self.anim.active_skin_id()), "默认")
+            self.say(f"素材已重载（当前：{label}）", 3000)
 
     def import_sprite_sheet(self):
+        from .animator import SKINS_SUBDIR, sanitize_skin_name
         path, _ = QFileDialog.getOpenFileName(
             self,
             "选择 AI 生成的像素精灵表（3×3 九宫格或 1×4 走路条）",
@@ -1917,37 +1952,101 @@ class Pet(QWidget):
         )
         if not path:
             return
+        cur = self.anim.active_skin_id()
+        default_name = cur[len(SKINS_SUBDIR) + 1:] if cur.startswith(f"{SKINS_SUBDIR}/") else os.path.splitext(os.path.basename(path))[0]
+        raw_name, ok = QInputDialog.getText(
+            self, "保存为皮肤",
+            "输入皮肤名字（填已有皮肤名可追加/覆盖走路动作）：",
+            text=default_name or "我的像素皮肤",
+        )
+        if not ok:
+            return
+        name = sanitize_skin_name(raw_name)
+        if not name:
+            self.say("皮肤名不能为空", 3000)
+            return
+        target_dir = os.path.join(ASSET_DIR, SKINS_SUBDIR, name)
+        skin_id = f"{SKINS_SUBDIR}/{name}"
         try:
             from . import sprite_slicer
             self.anim.release()
-            written = sprite_slicer.slice_sheet_to_assets(path, ASSET_DIR, layout="auto")
-            self.reload_assets(quiet=True)
-            self.play_once("cheer", f"换皮成功！导入了 {len(written)} 个动作", hold_ms=3500)
+            written = sprite_slicer.slice_sheet_to_assets(path, target_dir, layout="auto")
+            self.set_skin(skin_id, quiet=True)
+            self.play_once("cheer", f"皮肤「{name}」已保存并启用（{len(written)} 个动作）", hold_ms=3500)
         except Exception as err:
             self.reload_assets(quiet=True)
             self.say(f"导入失败：{err}", 5000)
 
-    def restore_default_assets(self):
-        if not self.anim.has_custom_assets():
+    def import_skin_folder(self):
+        import shutil
+        from .animator import ASSET_EXTS, SKINS_SUBDIR, sanitize_skin_name
+        src_dir = QFileDialog.getExistingDirectory(self, "选择装有角色 GIF 的文件夹", ASSET_DIR)
+        if not src_dir:
             return
-        from .animator import ASSET_EXTS
-        backup = os.path.join(ASSET_DIR, f"_custom_backup_{time.strftime('%Y%m%d_%H%M%S')}")
-        moved = 0
+        files = sorted(
+            f for f in os.listdir(src_dir)
+            if os.path.isfile(os.path.join(src_dir, f)) and f.lower().endswith(ASSET_EXTS)
+        )
+        if not files:
+            self.say("这个文件夹里没有找到 GIF / PNG / WebP 素材", 4000)
+            return
+        raw_name, ok = QInputDialog.getText(
+            self, "保存为新皮肤",
+            f"找到 {len(files)} 个素材文件，给这套皮肤起个名字：",
+            text=os.path.basename(os.path.normpath(src_dir)) or "我的皮肤",
+        )
+        if not ok:
+            return
+        name = sanitize_skin_name(raw_name)
+        if not name:
+            self.say("皮肤名不能为空", 3000)
+            return
+        target_dir = os.path.join(ASSET_DIR, SKINS_SUBDIR, name)
+        skin_id = f"{SKINS_SUBDIR}/{name}"
         try:
             self.anim.release()
-            os.makedirs(backup, exist_ok=True)
-            for fname in os.listdir(ASSET_DIR):
-                full = os.path.join(ASSET_DIR, fname)
-                if os.path.isfile(full) and fname.lower().endswith(ASSET_EXTS):
-                    os.replace(full, os.path.join(backup, fname))
-                    moved += 1
-            if moved == 0:
-                os.rmdir(backup)
-            self.reload_assets(quiet=True)
-            self.say("已恢复内置默认角色（旧素材已备份在 assets 目录）", 4500)
+            os.makedirs(target_dir, exist_ok=True)
+            for fname in files:
+                src_f = os.path.join(src_dir, fname)
+                dst_f = os.path.join(target_dir, fname)
+                if os.path.normcase(os.path.abspath(src_f)) != os.path.normcase(os.path.abspath(dst_f)):
+                    shutil.copy2(src_f, dst_f)
+            self.set_skin(skin_id, quiet=True)
+            self.play_once("cheer", f"已保存并切换皮肤「{name}」（{len(files)} 个素材）", hold_ms=3500)
         except Exception as err:
             self.reload_assets(quiet=True)
-            self.say(f"恢复失败：{err}", 5000)
+            self.say(f"导入失败：{err}", 5000)
+
+    def delete_skin(self, skin_id=None):
+        import shutil
+        from PySide6.QtWidgets import QMessageBox
+        from .animator import SKINS_SUBDIR, sanitize_skin_name
+        sid = str(skin_id or self.anim.active_skin_id())
+        if not sid.startswith(f"{SKINS_SUBDIR}/"):
+            self.say("内置默认皮肤不可删除", 3000)
+            return
+        name = sanitize_skin_name(sid[len(SKINS_SUBDIR) + 1:])
+        target_dir = os.path.join(ASSET_DIR, SKINS_SUBDIR, name)
+        if not name or not os.path.isdir(target_dir):
+            return
+        ans = QMessageBox.question(
+            None, "删除皮肤",
+            f"确定要删除已保存的皮肤「{name}」吗？（不会影响内置默认角色）",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if ans != QMessageBox.Yes:
+            return
+        try:
+            self.anim.release()
+            shutil.rmtree(target_dir)
+            self.set_skin("default", quiet=True)
+            self.say(f"已删除皮肤「{name}」，切回内置默认角色", 3500)
+        except Exception as err:
+            self.reload_assets(quiet=True)
+            self.say(f"删除失败：{err}", 5000)
+
+    def restore_default_assets(self):
+        self.set_skin("default")
 
     def open_settings(self):
         self.open_panel(force_show=True, tab="settings")
