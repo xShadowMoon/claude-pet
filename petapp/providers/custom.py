@@ -9,6 +9,59 @@ import re
 from . import PollingProvider, ProviderError, http_json, register
 
 MODES = {"balance": "余额", "used": "已用百分比", "remaining": "剩余百分比"}
+METHODS = ("GET", "POST")
+
+PRESETS = (
+    ("custom", "自定义空白模板", {}),
+    ("openrouter", "OpenRouter 余额", {
+        "name": "OpenRouter",
+        "method": "GET",
+        "url": "https://openrouter.ai/api/v1/credits",
+        "headers": "Authorization: Bearer sk-or-...",
+        "body": "",
+        "path": "data.total_credits",
+        "unit": "USD",
+        "mode": "balance",
+        "reset_path": "",
+        "full": 50.0,
+    }),
+    ("newapi", "NewAPI / OneAPI 余额", {
+        "name": "中转站",
+        "method": "GET",
+        "url": "https://你的中转站域名/api/user/self",
+        "headers": "Authorization: Bearer 你的访问令牌",
+        "body": "",
+        "path": "data.quota",
+        "unit": "",
+        "mode": "balance",
+        "reset_path": "",
+        "full": 0.0,
+    }),
+    ("siliconflow", "硅基流动余额", {
+        "name": "硅基流动",
+        "method": "GET",
+        "url": "https://api.siliconflow.cn/v1/user/info",
+        "headers": "Authorization: Bearer sk-...",
+        "body": "",
+        "path": "data.totalBalance",
+        "unit": "CNY",
+        "mode": "balance",
+        "reset_path": "",
+        "full": 100.0,
+    }),
+    ("kimi", "Moonshot / Kimi 余额", {
+        "name": "Kimi",
+        "method": "GET",
+        "url": "https://api.moonshot.cn/v1/users/me/balance",
+        "headers": "Authorization: Bearer sk-...",
+        "body": "",
+        "path": "data.available_balance",
+        "unit": "CNY",
+        "mode": "balance",
+        "reset_path": "",
+        "full": 100.0,
+    }),
+)
 
 
 def json_path(data, path):
@@ -49,13 +102,59 @@ def parse_headers(text):
     return out
 
 
+def format_headers(headers):
+    return "\n".join(f"{k}: {v}" for k, v in (headers or {}).items())
+
+
+def fetch_custom_window(url, headers, path, mode="balance", unit="", reset_path="",
+                        full=0.0, method="GET", body="", opener=None):
+    """执行一次自定义接口拉取并返回标准窗口 dict。供 CustomProvider 和界面测试复用。"""
+    url = str(url or "").strip()
+    if not url:
+        raise ProviderError("nokey", "还没填接口网址")
+    if not url.lower().startswith(("https://", "http://")):
+        raise ProviderError("parse", "网址要以 https:// 开头")
+    verb = str(method or "GET").upper()
+    if verb not in METHODS:
+        verb = "GET"
+    payload = None
+    if verb == "POST":
+        raw_body = str(body or "").strip()
+        payload = raw_body if raw_body else "{}"
+    data = http_json(url, headers, opener=opener, method=verb, data=payload)
+    val = to_number(json_path(data, path))
+    mode = mode if mode in MODES else "balance"
+    win = {"key": "value", "label": {"balance": "余额", "used": "已用", "remaining": "剩余"}[mode],
+           "unit": unit}
+    if mode == "used":
+        win["used"] = max(0.0, min(100.0, val))
+        win["unit"] = "%"
+    elif mode == "remaining":
+        win["used"] = max(0.0, min(100.0, 100.0 - val))
+        win["unit"] = "%"
+    else:
+        full_val = float(full or 0)
+        win["balance"] = val
+        win["frac"] = max(0.0, min(1.0, val / full_val)) if full_val > 0 else (1.0 if val > 0 else 0.0)
+    if reset_path:
+        try:
+            from ..common import parse_iso
+            raw = json_path(data, reset_path)
+            win["resets_at"] = float(raw) if isinstance(raw, (int, float)) else parse_iso(str(raw))
+            if win["resets_at"] and win["resets_at"] > 1e11:
+                win["resets_at"] /= 1000.0
+        except ProviderError:
+            pass
+    return win
+
+
 class CustomProvider(PollingProvider):
     kind = "custom"
     icon = "▣"
     panel = "providers"
 
     def __init__(self, pid, name, secrets, path="", unit="", mode="balance", reset_path="",
-                 full=0.0, opener=None):
+                 full=0.0, method="GET", opener=None):
         super().__init__(pid, name)
         self.secrets = secrets
         self.path = path
@@ -63,45 +162,31 @@ class CustomProvider(PollingProvider):
         self.mode = mode if mode in MODES else "balance"
         self.reset_path = reset_path
         self.full = float(full or 0)
+        self.method = str(method or "GET").upper()
         self.opener = opener
 
     def endpoint(self):
         conf = self.secrets.get_json("custom_" + self.pid, {}) if self.secrets is not None else {}
-        return (conf or {}).get("url") or "", (conf or {}).get("headers") or {}
+        conf = conf or {}
+        return conf.get("url") or "", conf.get("headers") or {}, conf.get("body") or ""
 
     def fetch(self):
-        url, headers = self.endpoint()
-        if not url:
-            raise ProviderError("nokey", "还没填接口网址")
-        if not url.lower().startswith(("https://", "http://")):
-            raise ProviderError("parse", "网址要以 https:// 开头")
-        data = http_json(url, headers, opener=self.opener)
-        val = to_number(json_path(data, self.path))
-        win = {"key": "value", "label": {"balance": "余额", "used": "已用", "remaining": "剩余"}[self.mode],
-               "unit": self.unit}
-        if self.mode == "used":
-            win["used"] = max(0.0, min(100.0, val))
-            win["unit"] = "%"
-        elif self.mode == "remaining":
-            win["used"] = max(0.0, min(100.0, 100.0 - val))
-            win["unit"] = "%"
-        else:
-            win["balance"] = val
-            win["frac"] = max(0.0, min(1.0, val / self.full)) if self.full > 0 else (1.0 if val > 0 else 0.0)
-        if self.reset_path:
-            try:
-                from ..common import parse_iso
-                raw = json_path(data, self.reset_path)
-                win["resets_at"] = float(raw) if isinstance(raw, (int, float)) else parse_iso(str(raw))
-                if win["resets_at"] and win["resets_at"] > 1e11:
-                    win["resets_at"] /= 1000.0
-            except ProviderError:
-                pass
+        url, headers, body = self.endpoint()
+        win = fetch_custom_window(
+            url, headers, self.path, mode=self.mode, unit=self.unit,
+            reset_path=self.reset_path, full=self.full, method=self.method,
+            body=body, opener=self.opener,
+        )
         return [win]
 
 
 @register("custom")
 def make(ctx, conf):
-    return CustomProvider(conf["id"], conf.get("name") or "自定义", ctx.secrets, conf.get("path", ""),
-                          conf.get("unit", ""), conf.get("mode", "balance"), conf.get("reset_path", ""),
-                          conf.get("full", 0))
+    p = CustomProvider(
+        conf["id"], conf.get("name") or "自定义", ctx.secrets, conf.get("path", ""),
+        conf.get("unit", ""), conf.get("mode", "balance"), conf.get("reset_path", ""),
+        conf.get("full", 0), conf.get("method", "GET"),
+    )
+    if ctx.settings is not None:
+        p.apply_alert_settings(ctx.settings)
+    return p
