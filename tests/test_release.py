@@ -281,9 +281,10 @@ class UpdaterTests(unittest.TestCase):
             def __exit__(self, *a): return False
             def read(self): return payload
 
-        fake_opener = mock.MagicMock()
-        fake_opener.open.return_value = FakeResp()
-        with mock.patch.object(updater, "make_url_opener", return_value=fake_opener):
+        def fake_open(_req, timeout=10):
+            return FakeResp()
+
+        with mock.patch.object(updater, "make_url_opener", return_value=fake_open):
             info = updater.check_latest_release(current="0.4.4")
 
         self.assertTrue(info["has_update"])
@@ -316,9 +317,7 @@ class UpdaterTests(unittest.TestCase):
                 url = req.full_url if hasattr(req, "full_url") else str(req)
                 return FakeStream(sha_bytes if url.endswith(".sha256") else zip_bytes)
 
-            fake_opener = mock.MagicMock()
-            fake_opener.open.side_effect = fake_open
-            with mock.patch.object(updater, "make_url_opener", return_value=fake_opener):
+            with mock.patch.object(updater, "make_url_opener", return_value=fake_open):
                 stage_root, _ = updater.download_and_stage_zip(
                     "https://example.test/pkg.zip",
                     updates_dir=tmp,
@@ -328,10 +327,11 @@ class UpdaterTests(unittest.TestCase):
 
             # 篡改 SHA256 必须报错
             bad_sha = ("0" * 64 + "  pkg.zip\n").encode("utf-8")
-            fake_opener.open.side_effect = lambda req, timeout=15: FakeStream(
-                bad_sha if req.full_url.endswith(".sha256") else zip_bytes
-            )
-            with mock.patch.object(updater, "make_url_opener", return_value=fake_opener):
+
+            def fake_bad_open(req, timeout=15):
+                return FakeStream(bad_sha if req.full_url.endswith(".sha256") else zip_bytes)
+
+            with mock.patch.object(updater, "make_url_opener", return_value=fake_bad_open):
                 with self.assertRaises(ValueError):
                     updater.download_and_stage_zip(
                         "https://example.test/pkg.zip",
