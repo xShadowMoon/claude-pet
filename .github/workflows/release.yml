@@ -63,7 +63,9 @@ jobs:
           $out = '{"model":{"display_name":"Claude"},"rate_limits":{"five_hour":{"used_percentage":12}}}' | .\dist\claude-pet\claude-pet-cli.exe statusline
           if ($LASTEXITCODE -ne 0 -or -not ($out -match '5h 12%')) { throw "statusline smoke test failed: $out" }
           if (-not (Test-Path .\dist\claude-pet\claude-pet.exe)) { throw "Missing claude-pet.exe" }
-          if (Get-ChildItem .\dist\claude-pet\assets -Filter *.gif) { throw "GIF assets must not be bundled" }
+          if (-not (Test-Path .\dist\claude-pet\assets\default\06_idle.gif)) { throw "Missing built-in default pixel pet assets" }
+          if (-not (Test-Path .\dist\claude-pet\docs\ASSET-PROMPTS.md)) { throw "Missing AI prompt guide" }
+          if (Get-ChildItem .\dist\claude-pet\assets -File -Filter *.gif) { throw "Custom top-level GIFs must not be bundled" }
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -82,12 +84,12 @@ jobs:
           prerelease: ${{ inputs.prerelease || false }}
           generate_release_notes: true
           body: |
-            ## Windows 免安装便携版（无需安装 Python）
+            ## Windows 免安装便携版（开箱即用，无需安装 Python）
 
             1. 下载下方 `claude-pet-*.zip` 并解压到任意文件夹。
-            2. 因角色素材有版权，发布包内不含 GIF：请按 `assets/README.md` 说明把 9 个动作 GIF 放进 `assets/` 文件夹。
-            3. 双击 `claude-pet.exe`（或 `run.bat`）直接启动桌宠。
-            4. 如需联动 Claude Code：双击 `install-hooks.bat`。
+            2. **已内置原创 16-bit 像素风默认桌宠**：直接双击 `claude-pet.exe`（或 `run.bat`）即可启动！
+            3. 如需联动 Claude Code：双击 `install-hooks.bat`。
+            4. **想换成自己的像素风角色**：查看压缩包内 `docs/ASSET-PROMPTS.md` 复制通用 AI 提示词生成精灵表，右键桌宠 → **外观与位置 → 角色素材 → 从 AI 精灵表导入…** 即可自动抠底切图一键换皮！
           files: |
             dist/claude-pet-*.zip
             dist/claude-pet-*.zip.sha256

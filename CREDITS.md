@@ -1,27 +1,15 @@
-# 素材来源
+# 素材来源与版权说明
 
-本文件集中记录角色素材的原始来源、衍生处理方式和使用边界。
+本文件记录内置默认角色素材与参考项目的来源及使用边界。
 
-这个桌宠只用于个人学习和自己玩，不卖钱，不做商业用途。
+## 内置默认角色（`assets/default/`）
 
-## 左右移动的两个动作
+`assets/default/01_dizzy.gif` ~ `09_walk_left.gif` 为仓库作者本人的**原创角色**（银发水手服像素风 Q 版角色）生成的 16-bit 像素精灵素材，随源码仓库与便携版 Release 压缩包默认分发，供所有用户开箱即用。
 
-`assets/08_walk_right.gif` 和 `assets/09_walk_left.gif` 来自下面这个项目的精灵图（第 1 行和第 2 行），我把它们切出来放大到和其他动作一样的尺寸，转成了透明 GIF。
+## 自定义角色替换
 
-- 项目：小蕾米 Codex 桌宠资源包
-- 作者：HanaAyane / 小蕾米
-- 仓库：https://github.com/HanaAyane/remielle-codex-pet
-- 使用说明：https://github.com/HanaAyane/remielle-codex-pet/blob/main/ASSET-USAGE.md
-- 版权声明：https://github.com/HanaAyane/remielle-codex-pet/blob/main/NOTICE.md
+用户可以在 `assets/` 根目录放入自己的 GIF，或参考 [`docs/ASSET-PROMPTS.md`](docs/ASSET-PROMPTS.md) 使用通用像素风提示词生成个人专属角色，并通过桌宠内置的「从 AI 精灵表导入」功能自动切图换皮。请勿将受第三方版权保护的素材重新打包公开发布。
 
-按该项目的说明，这两个动作是在原始素材基础上经过 AI 辅助重绘和人工逐帧整理得到的衍生素材。我这边只做了切图、放大和格式转换。
+## 历史参考与致谢
 
-## 其他动作
-
-`assets` 里剩下七个 GIF 是使用者自己提供的素材。
-
-## 原始角色
-
-角色本身和最初的动画素材来自米哈游《绝区零》的官方活动页面，相关知识产权归米哈游及其他权利人所有。这个项目是非官方的个人同人产物，和米哈游、HoYoverse 没有任何隶属、合作或授权关系。
-
-不要把这个文件夹里的素材拿去卖，也不要重新打包成自己的原创素材发布。
+- 项目动作槽位设计及早期学习参考了 [小蕾米 Codex 桌宠资源包](https://github.com/HanaAyane/remielle-codex-pet)（HanaAyane / 小蕾米），本仓库不包含任何该项目的版权素材文件。
