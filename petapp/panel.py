@@ -32,10 +32,10 @@ TABS = ("额度", "会话", "统计")
 
 QSS = """
 QWidget { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"; font-size: 13px; color: rgb(72, 56, 66); }
-#card { background: rgba(255, 253, 254, 252); border: 1px solid rgb(236, 170, 196); border-radius: 16px; }
+#card { background: rgb(255, 253, 254); border: 1px solid rgb(236, 170, 196); border-radius: 16px; }
 QLabel { background: transparent; }
-QLabel[role="title"] { font-size: 15px; font-weight: 700; }
-QLabel[role="chip"] { color: rgb(214, 92, 140); background: rgb(252, 228, 238); border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 700; }
+QLabel[role="title"] { font-size: 14px; font-weight: 700; }
+QLabel[role="chip"] { color: rgb(214, 92, 140); background: rgb(252, 228, 238); border-radius: 8px; padding: 1px 7px; font-size: 11px; font-weight: 700; }
 QLabel[role="h"] { font-size: 13px; font-weight: 700; }
 QLabel[role="big"] { font-size: 28px; font-weight: 800; }
 QLabel[role="mid"] { font-size: 20px; font-weight: 700; }
@@ -46,16 +46,22 @@ QLabel[role="good"] { color: rgb(52, 150, 98); font-size: 12px; }
 QFrame#box { background: rgb(255, 247, 250); border: 1px solid rgb(246, 216, 229); border-radius: 12px; }
 QFrame#row { background: rgb(255, 247, 250); border: 1px solid rgb(246, 216, 229); border-radius: 12px; }
 QFrame#row:hover { border: 1px solid rgb(236, 170, 196); background: rgb(255, 242, 247); }
-QPushButton#tab { border: none; padding: 5px 12px; border-radius: 12px; color: rgb(150, 128, 140); background: transparent; font-size: 13px; }
+QPushButton#tab { border: none; padding: 5px 12px; border-radius: 10px; color: rgb(150, 128, 140); background: transparent; font-size: 13px; }
 QPushButton#tab:checked { background: rgb(252, 228, 238); color: rgb(214, 92, 140); font-weight: 700; }
 QPushButton#tab:hover:!checked { background: rgb(253, 240, 245); }
-QPushButton#providerTab { border: 1px solid rgb(242, 213, 227); border-radius: 12px; padding: 9px 20px; font-size: 16px; font-weight: 700; background: rgb(255, 249, 252); color: rgb(150, 128, 140); }
+QPushButton#iconTab { border: none; padding: 4px 7px; border-radius: 9px; color: rgb(150, 128, 140); background: transparent; font-size: 14px; min-width: 24px; }
+QPushButton#iconTab:checked { background: rgb(252, 228, 238); color: rgb(214, 92, 140); }
+QPushButton#iconTab:hover:!checked { background: rgb(253, 240, 245); color: rgb(214, 92, 140); }
+QPushButton#providerTab { border: 1px solid rgb(242, 213, 227); border-radius: 12px; padding: 7px 16px; font-size: 15px; font-weight: 700; background: rgb(255, 249, 252); color: rgb(150, 128, 140); }
 QPushButton#providerTab:checked { background: rgb(252, 228, 238); border-color: rgb(236, 170, 196); color: rgb(214, 92, 140); }
 QPushButton#providerTab[provider="codex"]:checked { background: rgb(239, 235, 255); border-color: rgb(189, 180, 234); color: rgb(126, 108, 192); }
-QPushButton#icon { border: none; border-radius: 10px; padding: 2px 8px; color: rgb(150, 128, 140); background: transparent; font-size: 15px; }
+QPushButton#icon { border: none; border-radius: 9px; padding: 3px 6px; color: rgb(150, 128, 140); background: transparent; font-size: 14px; min-width: 22px; }
 QPushButton#icon:hover { background: rgb(252, 228, 238); color: rgb(214, 92, 140); }
 QPushButton#collapseBtn { border: none; background: transparent; text-align: left; font-size: 13px; font-weight: 700; color: rgb(72, 56, 66); padding: 2px 0; }
 QPushButton#collapseBtn:hover { color: rgb(214, 92, 140); }
+QPushButton#smallBtn { border: 1px solid rgb(242, 213, 227); border-radius: 8px; padding: 3px 9px; background: rgb(255, 249, 252); color: rgb(72, 56, 66); font-size: 12px; }
+QPushButton#smallBtn:hover { background: rgb(252, 228, 238); border-color: rgb(236, 170, 196); color: rgb(214, 92, 140); }
+QPushButton#smallBtn:disabled { color: rgb(190, 175, 184); border-color: rgb(245, 228, 235); }
 QLineEdit, QPlainTextEdit, QComboBox, QDoubleSpinBox { background: white; border: 1px solid rgb(242, 213, 227); border-radius: 8px; padding: 3px 6px; }
 QLineEdit:focus, QPlainTextEdit:focus { border-color: rgb(236, 170, 196); }
 QPushButton#soft { border: 1px solid rgb(242, 213, 227); border-radius: 10px; padding: 4px 12px; background: rgb(255, 249, 252); color: rgb(214, 92, 140); }
@@ -72,10 +78,10 @@ QToolTip { color: rgb(72, 56, 66); background: rgb(255, 253, 254); border: 1px s
 
 QSS_DARK = """
 QWidget { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"; font-size: 13px; color: rgb(236, 238, 246); }
-#card { background: rgba(26, 27, 34, 250); border: 1px solid rgb(78, 82, 102); border-radius: 16px; }
+#card { background: rgb(24, 26, 33); border: 1px solid rgb(74, 78, 98); border-radius: 16px; }
 QLabel { background: transparent; }
-QLabel[role="title"] { font-size: 15px; font-weight: 700; }
-QLabel[role="chip"] { color: rgb(240, 132, 174); background: rgb(56, 40, 54); border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 700; }
+QLabel[role="title"] { font-size: 14px; font-weight: 700; }
+QLabel[role="chip"] { color: rgb(240, 132, 174); background: rgb(56, 40, 54); border-radius: 8px; padding: 1px 7px; font-size: 11px; font-weight: 700; }
 QLabel[role="h"] { font-size: 13px; font-weight: 700; }
 QLabel[role="big"] { font-size: 28px; font-weight: 800; }
 QLabel[role="mid"] { font-size: 20px; font-weight: 700; }
@@ -83,20 +89,26 @@ QLabel[role="sub"] { color: rgb(158, 164, 184); font-size: 12px; }
 QLabel[role="tiny"] { color: rgb(134, 140, 160); font-size: 11px; }
 QLabel[role="warn"] { color: rgb(242, 116, 124); font-size: 12px; }
 QLabel[role="good"] { color: rgb(88, 206, 144); font-size: 12px; }
-QFrame#box { background: rgb(36, 38, 47); border: 1px solid rgb(62, 66, 84); border-radius: 12px; }
-QFrame#row { background: rgb(36, 38, 47); border: 1px solid rgb(62, 66, 84); border-radius: 12px; }
-QFrame#row:hover { border: 1px solid rgb(120, 126, 156); background: rgb(44, 46, 58); }
-QPushButton#tab { border: none; padding: 5px 12px; border-radius: 12px; color: rgb(158, 164, 184); background: transparent; font-size: 13px; }
+QFrame#box { background: rgb(33, 35, 44); border: 1px solid rgb(58, 62, 80); border-radius: 12px; }
+QFrame#row { background: rgb(33, 35, 44); border: 1px solid rgb(58, 62, 80); border-radius: 12px; }
+QFrame#row:hover { border: 1px solid rgb(120, 126, 156); background: rgb(42, 44, 56); }
+QPushButton#tab { border: none; padding: 5px 12px; border-radius: 10px; color: rgb(158, 164, 184); background: transparent; font-size: 13px; }
 QPushButton#tab:checked { background: rgb(56, 40, 54); color: rgb(240, 132, 174); font-weight: 700; }
 QPushButton#tab:hover:!checked { background: rgb(44, 46, 58); }
-QPushButton#providerTab { border: 1px solid rgb(62, 66, 84); border-radius: 12px; padding: 9px 20px; font-size: 16px; font-weight: 700; background: rgb(34, 36, 45); color: rgb(158, 164, 184); }
+QPushButton#iconTab { border: none; padding: 4px 7px; border-radius: 9px; color: rgb(158, 164, 184); background: transparent; font-size: 14px; min-width: 24px; }
+QPushButton#iconTab:checked { background: rgb(56, 40, 54); color: rgb(240, 132, 174); }
+QPushButton#iconTab:hover:!checked { background: rgb(44, 46, 58); color: rgb(240, 132, 174); }
+QPushButton#providerTab { border: 1px solid rgb(58, 62, 80); border-radius: 12px; padding: 7px 16px; font-size: 15px; font-weight: 700; background: rgb(33, 35, 44); color: rgb(158, 164, 184); }
 QPushButton#providerTab:checked { background: rgb(56, 40, 54); border-color: rgb(180, 96, 132); color: rgb(240, 132, 174); }
 QPushButton#providerTab[provider="codex"]:checked { background: rgb(44, 42, 68); border-color: rgb(126, 116, 192); color: rgb(174, 166, 240); }
-QPushButton#icon { border: none; border-radius: 10px; padding: 2px 8px; color: rgb(158, 164, 184); background: transparent; font-size: 15px; }
+QPushButton#icon { border: none; border-radius: 9px; padding: 3px 6px; color: rgb(158, 164, 184); background: transparent; font-size: 14px; min-width: 22px; }
 QPushButton#icon:hover { background: rgb(50, 53, 66); color: rgb(240, 132, 174); }
 QPushButton#collapseBtn { border: none; background: transparent; text-align: left; font-size: 13px; font-weight: 700; color: rgb(236, 238, 246); padding: 2px 0; }
 QPushButton#collapseBtn:hover { color: rgb(240, 132, 174); }
-QLineEdit, QPlainTextEdit, QComboBox, QDoubleSpinBox { background: rgb(26, 27, 34); color: rgb(236, 238, 246); border: 1px solid rgb(72, 76, 96); border-radius: 8px; padding: 3px 6px; }
+QPushButton#smallBtn { border: 1px solid rgb(72, 76, 96); border-radius: 8px; padding: 3px 9px; background: rgb(40, 42, 54); color: rgb(228, 232, 244); font-size: 12px; }
+QPushButton#smallBtn:hover { background: rgb(56, 40, 54); border-color: rgb(180, 96, 132); color: rgb(240, 132, 174); }
+QPushButton#smallBtn:disabled { color: rgb(104, 108, 126); border-color: rgb(52, 55, 68); background: rgb(30, 32, 40); }
+QLineEdit, QPlainTextEdit, QComboBox, QDoubleSpinBox { background: rgb(24, 26, 33); color: rgb(236, 238, 246); border: 1px solid rgb(72, 76, 96); border-radius: 8px; padding: 3px 6px; }
 QLineEdit:focus, QPlainTextEdit:focus { border-color: rgb(240, 132, 174); }
 QComboBox QAbstractItemView { background: rgb(32, 34, 42); color: rgb(236, 238, 246); selection-background-color: rgb(56, 40, 54); }
 QCheckBox { color: rgb(220, 224, 236); }
@@ -1304,88 +1316,250 @@ class CodexStatsPage(QWidget):
             self.sessions_lay.addWidget(make_label(f'{title}\n{fmt_tokens(tokens)} tokens · {count} 次响应','sub',wrap=True))
 
 
+class RingGauge(QWidget):
+    """紧凑圆形环形进度表：中心直出百分比，图文直觉强于长文字。"""
+
+    def __init__(self, size=48):
+        super().__init__()
+        self.setFixedSize(size, size)
+        self._frac = 0.0
+        self._rgb = GOOD
+        self._label = "0%"
+
+    def set(self, frac, rgb, label=None):
+        self._frac = max(0.0, min(1.0, float(frac or 0.0)))
+        self._rgb = rgb
+        self._label = f"{self._frac * 100:.0f}%" if label is None else str(label)
+        self.update()
+
+    def paintEvent(self, _e):
+        from PySide6.QtGui import QPen
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        w, h = self.width(), self.height()
+        r = QRectF(5, 5, w - 10, h - 10)
+        pal = palette()
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(*pal["bar_bg"]), 5.0, Qt.SolidLine, Qt.RoundCap))
+        p.drawEllipse(r)
+        if self._frac > 0.005:
+            p.setPen(QPen(QColor(*self._rgb), 5.0, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(r, 90 * 16, int(-round(360 * 16 * self._frac)))
+        f = QFont()
+        f.setFamilies(FONT_FAMILIES)
+        f.setPixelSize(11)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor(*pal["ink"]))
+        p.drawText(QRectF(0, 0, w, h), Qt.AlignCenter, self._label)
+
+
+class MiniSparkline(QWidget):
+    """迷你实时趋势折线（用于 CPU / 网速）。"""
+
+    def __init__(self, rgb=ROSE, height=22, max_points=24):
+        super().__init__()
+        self.setFixedHeight(height)
+        self._rgb = rgb
+        self._max_points = max_points
+        self._pts = []
+
+    def push(self, val, rgb=None):
+        self._pts.append(max(0.0, float(val or 0.0)))
+        if len(self._pts) > self._max_points:
+            self._pts = self._pts[-self._max_points:]
+        if rgb is not None:
+            self._rgb = rgb
+        self.update()
+
+    def paintEvent(self, _e):
+        from PySide6.QtGui import QPen
+        if len(self._pts) < 2:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        peak = max(1.0, max(self._pts))
+        step = w / max(1, self._max_points - 1)
+        offset = (self._max_points - len(self._pts)) * step
+        line = QPainterPath()
+        fill = QPainterPath()
+        for i, v in enumerate(self._pts):
+            x = offset + i * step
+            y = h - 2.0 - (v / peak) * (h - 5.0)
+            if i == 0:
+                line.moveTo(x, y)
+                fill.moveTo(x, h)
+                fill.lineTo(x, y)
+            else:
+                line.lineTo(x, y)
+                fill.lineTo(x, y)
+        fill.lineTo(offset + (len(self._pts) - 1) * step, h)
+        fill.closeSubpath()
+        p.fillPath(fill, QColor(self._rgb[0], self._rgb[1], self._rgb[2], 36))
+        p.setPen(QPen(QColor(*self._rgb), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPath(line)
+
+
 class SystemPage(QWidget):
-    ROWS = (("cpu", "CPU"), ("mem", "内存"), ("gpu", "显卡"), ("vram", "显存"), ("disk", "系统盘"), ("battery", "电池"))
+    """2 列图文可视化硬件仪表盘（环形表 + 实时折线 + 精简数字）。"""
+
+    ROWS = (
+        ("cpu", "⚡", "CPU"),
+        ("mem", "▤", "内存"),
+        ("gpu", "◈", "显卡"),
+        ("vram", "▦", "显存"),
+        ("disk", "⛁", "系统盘"),
+        ("battery", "⚡", "电池"),
+    )
 
     def __init__(self, info):
         super().__init__()
         self.info = info
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(10)
+        lay.setSpacing(8)
         self.wait = make_label("正在读取……", "sub")
         lay.addWidget(self.wait)
-        self.rows = {}
-        for key, title in self.ROWS:
+
+        self.grid = QGridLayout()
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setHorizontalSpacing(8)
+        self.grid.setVerticalSpacing(8)
+        self.tiles = {}
+        for key, icon, title in self.ROWS:
             box, b = make_box()
-            top = QHBoxLayout()
-            top.addWidget(make_label(title, "h"))
-            top.addStretch(1)
-            val = make_label("", "sub")
-            top.addWidget(val)
-            b.addLayout(top)
-            bar = Bar(8)
-            b.addWidget(bar)
+            b.setContentsMargins(10, 8, 10, 8)
+            head = QHBoxLayout()
+            head.setSpacing(4)
+            head.addWidget(make_label(f"{icon} {title}", "h"))
+            head.addStretch(1)
+            badge = make_label("", "tiny")
+            head.addWidget(badge)
+            b.addLayout(head)
+
+            body = QHBoxLayout()
+            body.setSpacing(8)
+            ring = RingGauge(46)
+            body.addWidget(ring)
+            right = QVBoxLayout()
+            right.setSpacing(2)
+            val = make_label("", "sub", wrap=True)
             note = make_label("", "tiny", wrap=True)
             note.hide()
-            b.addWidget(note)
+            right.addWidget(val)
+            right.addWidget(note)
+            spark = MiniSparkline(GOOD, height=20) if key == "cpu" else None
+            if spark is not None:
+                right.addWidget(spark)
+            right.addStretch(1)
+            body.addLayout(right, 1)
+            b.addLayout(body)
             box.hide()
-            self.rows[key] = (box, val, bar, note)
-            lay.addWidget(box)
-        self.net_box, b = make_box()
-        b.addWidget(make_label("网络", "h"))
+            self.tiles[key] = (box, ring, val, note, badge, spark)
+        lay.addLayout(self.grid)
+
+        # 网络卡片（全宽 + 实时吞吐折线 + 开机时长角标）
+        self.net_box, nb = make_box()
+        nb.setContentsMargins(12, 8, 12, 8)
+        nh = QHBoxLayout()
+        nh.setSpacing(6)
+        nh.addWidget(make_label("⇅ 网络", "h"))
         self.net = make_label("", "sub")
-        b.addWidget(self.net)
+        nh.addWidget(self.net)
+        nh.addStretch(1)
+        self.misc = make_label("", "tiny")
+        nh.addWidget(self.misc)
+        nb.addLayout(nh)
+        self.net_spark = MiniSparkline(WEEK, height=24)
+        nb.addWidget(self.net_spark)
         self.net_box.hide()
         lay.addWidget(self.net_box)
-        self.misc = make_label("", "tiny", wrap=True)
-        lay.addWidget(self.misc)
         lay.addStretch(1)
 
-    def _set(self, key, pct, text, note="", rgb=None):
-        box, val, bar, lab = self.rows[key]
+    @staticmethod
+    def _short_gpu(name):
+        s = str(name or "").strip()
+        for prefix in ("NVIDIA GeForce ", "AMD Radeon ", "Intel(R) "):
+            if s.startswith(prefix):
+                s = s[len(prefix):]
+        return s
+
+    @staticmethod
+    def _short_gb(b):
+        return f"{b / (1024 ** 3):.1f}G"
+
+    def _set(self, key, pct, text, note="", badge="", rgb=None):
+        box, ring, val, lab, bdg, spark = self.tiles[key]
         if pct is None:
             box.hide()
-            return
-        box.show()
+            return False
+        color = rgb or load_rgb(pct)
+        ring.set(pct / 100.0, color)
         val.setText(text)
-        bar.set(pct / 100.0, rgb or load_rgb(pct))
+        bdg.setText(badge)
         lab.setText(note)
         lab.setVisible(bool(note))
+        if spark is not None:
+            spark.push(pct, color)
+        box.show()
+        return True
 
     def refresh(self):
         d = self.info.data or {}
         self.wait.setVisible(not d)
         if not d:
             return
+        shown = []
         cpu = d.get("cpu")
-        self._set("cpu", cpu, f"{cpu:.0f}%" if cpu is not None else "")
+        if self._set("cpu", cpu, "实时负载" if cpu is not None else ""):
+            shown.append("cpu")
         mem = d.get("mem")
-        self._set("mem", mem[2] if mem else None, f"{fmt_bytes(mem[0])} / {fmt_bytes(mem[1])}" if mem else "")
+        if self._set("mem", mem[2] if mem else None,
+                     f"{self._short_gb(mem[0])}\n/ {self._short_gb(mem[1])}" if mem else ""):
+            shown.append("mem")
         gpu = d.get("gpu")
         if gpu:
-            self._set("gpu", gpu["util"], f"{gpu['util']:.0f}% · {gpu['temp']:.0f}°C", gpu["name"])
-            self._set("vram", 100.0 * gpu["mem_used"] / max(1.0, gpu["mem_total"]),
-                      f"{gpu['mem_used'] / 1024:.1f} / {gpu['mem_total'] / 1024:.1f} GB")
+            if self._set("gpu", gpu["util"], self._short_gpu(gpu["name"]),
+                         badge=f"{gpu['temp']:.0f}°C"):
+                shown.append("gpu")
+            vram_pct = 100.0 * gpu["mem_used"] / max(1.0, gpu["mem_total"])
+            if self._set("vram", vram_pct,
+                         f"{gpu['mem_used'] / 1024:.1f}G\n/ {gpu['mem_total'] / 1024:.1f}G"):
+                shown.append("vram")
         else:
             self._set("gpu", None, "")
             self._set("vram", None, "")
         disk = d.get("disk")
-        self._set("disk", disk[2] if disk else None,
-                  f"{disk[3]} 用了 {fmt_bytes(disk[0])} / {fmt_bytes(disk[1])}" if disk else "")
+        if self._set("disk", disk[2] if disk else None,
+                     f"{self._short_gb(disk[0])}\n/ {self._short_gb(disk[1])}" if disk else "",
+                     badge=(disk[3] if disk else "")):
+            shown.append("disk")
         bat = d.get("battery")
         if bat:
             pct, plugged, secs = bat
-            note = f"大约还能用 {fmt_span(secs)}" if (not plugged and secs and 0 < secs < 10 ** 7) else ""
-            self._set("battery", pct, f"{pct:.0f}%" + ("，在充电" if plugged else ""), note, remain_rgb(pct))
+            note = fmt_span(secs) if (not plugged and secs and 0 < secs < 10 ** 7) else ("充电中" if plugged else "")
+            if self._set("battery", pct, note or "电量", rgb=remain_rgb(pct)):
+                shown.append("battery")
         else:
             self._set("battery", None, "")
+
+        # 按可见项紧凑排成 2 列，奇数项末格自动占满两列保持左右对称
+        while self.grid.count():
+            self.grid.takeAt(0)
+        for idx, key in enumerate(shown):
+            span = 2 if (idx == len(shown) - 1 and len(shown) % 2 == 1) else 1
+            self.grid.addWidget(self.tiles[key][0], idx // 2, idx % 2, 1, span)
+
         net = d.get("net")
-        self.net_box.setVisible(net is not None)
-        if net:
-            self.net.setText(f"↑ {fmt_bytes(net[0])}/s      ↓ {fmt_bytes(net[1])}/s")
         boot = d.get("boot")
-        self.misc.setText(f"这次开机 {fmt_span(time.time() - boot)} 了" if boot else "")
+        self.net_box.setVisible(net is not None or boot is not None)
+        if net:
+            self.net.setText(f"↑ {fmt_bytes(net[0])}/s   ↓ {fmt_bytes(net[1])}/s")
+            self.net_spark.push(float(net[0]) + float(net[1]), WEEK)
+        else:
+            self.net.setText("")
+        self.misc.setText(f"⏱ {fmt_span(time.time() - boot)}" if boot else "")
 
 
 # ---------------------------------------------------------------------------
@@ -2078,36 +2252,38 @@ class SettingsPage(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
 
-        # ---- 1. 外观与角色 ----
-        look = CollapsibleBox("外观与角色", expanded=True)
+        # ---- 1. 外观与皮肤 ----
+        look = CollapsibleBox("🎨 外观与皮肤", expanded=True)
         skin_row = QHBoxLayout()
         skin_row.setSpacing(6)
         skin_row.addWidget(make_label("皮肤", "sub"))
         self.skin_cb = QComboBox()
         self.skin_cb.currentIndexChanged.connect(self._on_skin)
         skin_row.addWidget(self.skin_cb, 1)
-        self.del_skin_btn = self._btn("删除", lambda: self._call("delete_skin", self.skin_cb.currentData()))
+        self.del_skin_btn = self._btn("🗑", lambda: self._call("delete_skin", self.skin_cb.currentData()))
+        self.del_skin_btn.setToolTip("删除当前自定义皮肤")
         skin_row.addWidget(self.del_skin_btn)
         look.body_lay.addLayout(skin_row)
 
         art_row = QHBoxLayout()
         art_row.setSpacing(6)
-        art_row.addWidget(self._btn("导入 AI 精灵表…", lambda: self._call("import_sprite_sheet")))
-        art_row.addWidget(self._btn("导入 GIF 文件夹…", lambda: self._call("import_skin_folder")))
-        art_row.addWidget(self._btn("素材目录", lambda: self._call("open_assets_dir")))
-        art_row.addWidget(self._btn("重载", lambda: self._call("reload_assets")))
+        art_row.addWidget(self._btn("✨ AI 精灵表", lambda: self._call("import_sprite_sheet")))
+        art_row.addWidget(self._btn("📁 GIF 文件夹", lambda: self._call("import_skin_folder")))
+        art_row.addWidget(self._btn("📂 目录", lambda: self._call("open_assets_dir")))
+        reload_btn = self._btn("↻", lambda: self._call("reload_assets"))
+        reload_btn.setToolTip("重新加载素材")
+        art_row.addWidget(reload_btn)
         art_row.addStretch(1)
         look.body_lay.addLayout(art_row)
 
         row_theme = QHBoxLayout()
         row_theme.setSpacing(6)
-        row_theme.addWidget(make_label("主题", "sub"))
-        self.theme_light = self._btn("浅粉", lambda: self._set_theme("light"))
-        self.theme_dark = self._btn("暗夜", lambda: self._set_theme("dark"))
+        self.theme_light = self._btn("☀ 浅粉", lambda: self._set_theme("light"))
+        self.theme_dark = self._btn("☾ 暗夜", lambda: self._set_theme("dark"))
         row_theme.addWidget(self.theme_light)
         row_theme.addWidget(self.theme_dark)
         row_theme.addStretch(1)
-        row_theme.addWidget(make_label("大小", "sub"))
+        row_theme.addWidget(make_label("缩放", "sub"))
         self.scale_cb = QComboBox()
         for s in (0.35, 0.5, 0.7, 0.9, 1.15):
             self.scale_cb.addItem(f"{int(s * 100)}%", s)
@@ -2117,27 +2293,27 @@ class SettingsPage(QWidget):
 
         pos_row = QHBoxLayout()
         pos_row.setSpacing(6)
-        self.chk_sharp = self._chk("像素锐利模式（像素画不发糊）",
-                                   lambda on: self._call("set_pixel_sharp", on))
+        self.chk_sharp = self._chk("像素锐利", lambda on: self._call("set_pixel_sharp", on))
+        self.chk_sharp.setToolTip("邻近插值缩放，像素画不发糊")
         pos_row.addWidget(self.chk_sharp, 1)
-        pos_row.addWidget(self._btn("回到右下角", lambda: self._call("reset_position")))
+        pos_row.addWidget(self._btn("↘ 归位", lambda: self._call("reset_position")))
         look.body_lay.addLayout(pos_row)
         lay.addWidget(look)
 
         # ---- 2. 显示与顶部额度条 ----
-        disp = CollapsibleBox("显示与额度条", expanded=True)
+        disp = CollapsibleBox("🖥 显示与额度条", expanded=True)
         dg = QGridLayout()
         dg.setContentsMargins(0, 0, 0, 0)
         dg.setHorizontalSpacing(10)
         dg.setVerticalSpacing(4)
         self.chk_on_top = self._toggle_chk("总在最前", "on_top", "on_top")
-        self.chk_bubble = self._toggle_chk("显示气泡", "bubble_on", "bubble")
+        self.chk_bubble = self._toggle_chk("气泡", "bubble_on", "bubble")
         self.chk_hud = self._toggle_chk("悬停血条", "hud_on", "hud")
         self.chk_walk_art = self._toggle_chk("跑步动画", "use_walk_art", "walk_art")
         self.chk_privacy = self._toggle_chk("隐私模式", "privacy", "privacy")
         self.chk_strip = self._chk("顶部额度条", lambda on: self._call("set_strip_on", on))
-        self.chk_strip_hide = self._chk("贴边自动收起", self._on_strip_auto_hide)
-        self.chk_strip_cd = self._chk("显示重置倒计时", self._on_strip_countdown)
+        self.chk_strip_hide = self._chk("贴边收起", self._on_strip_auto_hide)
+        self.chk_strip_cd = self._chk("重置倒计时", self._on_strip_countdown)
         for idx, cb in enumerate((
             self.chk_on_top, self.chk_bubble,
             self.chk_hud, self.chk_walk_art,
@@ -2149,7 +2325,7 @@ class SettingsPage(QWidget):
         lay.addWidget(disp)
 
         # ---- 3. 行为与提醒 ----
-        beh = CollapsibleBox("行为与提醒", expanded=True)
+        beh = CollapsibleBox("⚡ 行为与提醒", expanded=True)
         bg = QGridLayout()
         bg.setContentsMargins(0, 0, 0, 0)
         bg.setHorizontalSpacing(10)
@@ -2173,7 +2349,7 @@ class SettingsPage(QWidget):
 
         focus_row = QHBoxLayout()
         focus_row.setSpacing(6)
-        focus_row.addWidget(make_label("专注计时", "sub"))
+        focus_row.addWidget(make_label("⏱ 专注", "sub"))
         self.focus_cb = QComboBox()
         self.focus_cb.addItem("关闭", 0)
         for m in (15, 25, 45, 60):
@@ -2186,17 +2362,17 @@ class SettingsPage(QWidget):
         lay.addWidget(beh)
 
         # ---- 4. Claude / Codex / 多设备同步 ----
-        link = CollapsibleBox("Claude / Codex / 同步", expanded=False)
+        link = CollapsibleBox("🔌 联动与同步", expanded=False)
         lg = QGridLayout()
         lg.setContentsMargins(0, 0, 0, 0)
         lg.setHorizontalSpacing(10)
         lg.setVerticalSpacing(4)
         self.chk_codex = self._toggle_chk("跟随 Codex", "codex_on", "codex")
         self.chk_approvals = self._toggle_chk("桌宠审批", "approvals_on", "approvals")
-        self.chk_autowake = self._chk("会话自动唤醒", lambda on: self._call("set_autowake", on))
-        self.chk_fetch = self._toggle_chk("拉取官方额度", "fetch_quota_on", "fetch_quota")
+        self.chk_autowake = self._chk("自动唤醒", lambda on: self._call("set_autowake", on))
+        self.chk_fetch = self._toggle_chk("官方额度", "fetch_quota_on", "fetch_quota")
         self.chk_cli_fb = self._toggle_chk("CLI 兜底", "cli_fallback_on", "cli_fallback")
-        self.chk_sync = self._chk("多设备同步中心", lambda on: self._call("set_sync_hub", on))
+        self.chk_sync = self._chk("同步中心", lambda on: self._call("set_sync_hub", on))
         for idx, cb in enumerate((
             self.chk_codex, self.chk_approvals,
             self.chk_autowake, self.chk_fetch,
@@ -2209,13 +2385,13 @@ class SettingsPage(QWidget):
         t_row.setSpacing(6)
         t_row.addWidget(make_label("审批超时", "sub"))
         self.wait_cb = QComboBox()
-        for sec, label in ((60, "1 分钟"), (120, "2 分钟"), (300, "5 分钟"), (0, "不自动取消")):
+        for sec, label in ((60, "1 分钟"), (120, "2 分钟"), (300, "5 分钟"), (0, "不取消")):
             self.wait_cb.addItem(label, sec)
         self.wait_cb.currentIndexChanged.connect(self._on_wait)
         t_row.addWidget(self.wait_cb)
-        t_row.addWidget(make_label("闲置收起", "sub"))
+        t_row.addWidget(make_label("闲置", "sub"))
         self.clean_cb = QComboBox()
-        for mins, label in ((15, "15 分钟"), (30, "30 分钟"), (60, "1 小时"), (0, "不自动收起")):
+        for mins, label in ((15, "15 分"), (30, "30 分"), (60, "1 小时"), (0, "不收起")):
             self.clean_cb.addItem(label, mins)
         self.clean_cb.currentIndexChanged.connect(self._on_clean)
         t_row.addWidget(self.clean_cb)
@@ -2223,37 +2399,37 @@ class SettingsPage(QWidget):
 
         sync_row = QHBoxLayout()
         sync_row.setSpacing(6)
-        self.sync_info_btn = self._btn("同步地址与密钥", lambda: self._call("show_sync_info"))
-        self.sync_rot_btn = self._btn("重置密钥", lambda: self._call("rotate_sync_secret"))
+        self.sync_info_btn = self._btn("🔑 地址密钥", lambda: self._call("show_sync_info"))
+        self.sync_rot_btn = self._btn("↻ 重置密钥", lambda: self._call("rotate_sync_secret"))
         sync_row.addWidget(self.sync_info_btn)
         sync_row.addWidget(self.sync_rot_btn)
-        sync_row.addWidget(self._btn("添加外部记录目录…", lambda: self._call("add_extra_root")))
+        sync_row.addWidget(self._btn("📂 外部目录", lambda: self._call("add_extra_root")))
         sync_row.addStretch(1)
         link.body_lay.addLayout(sync_row)
         lay.addWidget(link)
 
         # ---- 5. 系统与快速更新 ----
-        sys_box = CollapsibleBox("系统与更新", expanded=True)
-        self.chk_boot = self._chk("开机自启（Windows）", lambda on: self._call("set_autostart", on))
-        sys_box.body_lay.addWidget(self.chk_boot)
-
+        sys_box = CollapsibleBox("⚙ 系统与更新", expanded=True)
+        top_sys = QHBoxLayout()
+        top_sys.setSpacing(6)
+        self.chk_boot = self._chk("开机自启", lambda on: self._call("set_autostart", on))
+        top_sys.addWidget(self.chk_boot)
+        top_sys.addStretch(1)
         mode_text = "便携版" if getattr(sys, "frozen", False) else "源码版"
-        upd_row = QHBoxLayout()
-        upd_row.setSpacing(6)
-        upd_row.addWidget(make_label(f"当前版本：v{APP_VERSION}（{mode_text}）", "sub"))
-        upd_row.addStretch(1)
-        self.update_btn = self._btn("检查并更新", lambda: self._call("check_updates"))
-        upd_row.addWidget(self.update_btn)
-        sys_box.body_lay.addLayout(upd_row)
-        self.update_status = make_label("支持一键下载便携版更新，保留 data 与自定义素材", "tiny", wrap=True)
-        sys_box.body_lay.addWidget(self.update_status)
+        top_sys.addWidget(make_label(f"v{APP_VERSION} · {mode_text}", "chip"))
+        sys_box.body_lay.addLayout(top_sys)
 
         act_row = QHBoxLayout()
         act_row.setSpacing(6)
-        act_row.addWidget(self._btn("打开数据目录", lambda: self._call("open_data_dir")))
-        act_row.addWidget(self._btn("重启桌宠", lambda: self._call("restart_app")))
+        self.update_btn = self._btn("⬆ 检查更新", lambda: self._call("check_updates"))
+        act_row.addWidget(self.update_btn)
+        act_row.addWidget(self._btn("📂 数据目录", lambda: self._call("open_data_dir")))
+        act_row.addWidget(self._btn("↻ 重启", lambda: self._call("restart_app")))
         act_row.addStretch(1)
         sys_box.body_lay.addLayout(act_row)
+
+        self.update_status = make_label("一键更新自动保留数据与皮肤", "tiny", wrap=True)
+        sys_box.body_lay.addWidget(self.update_status)
         lay.addWidget(sys_box)
         lay.addStretch(1)
 
@@ -2441,34 +2617,30 @@ class UsagePanel(QWidget):
         lay.setSpacing(8)
 
         top = QHBoxLayout()
-        top.setSpacing(4)
-        top.addWidget(make_label("Claude + Codex", "title"))
+        top.setSpacing(2)
+        self.brand = make_label("✦ Pet", "title")
+        top.addWidget(self.brand)
         self.plan = make_label("", "chip")
         self.plan.hide()
         top.addWidget(self.plan)
         top.addStretch(1)
-        self.system_button=QPushButton('电脑')
-        self.system_button.setObjectName('tab')
-        self.system_button.setCheckable(True)
-        self.system_button.clicked.connect(self.show_system)
+
+        def _nav_icon(glyph, tip, slot):
+            b = QPushButton(glyph)
+            b.setObjectName("iconTab")
+            b.setCheckable(True)
+            b.setToolTip(tip)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False: slot())
+            return b
+
+        self.system_button = _nav_icon("🖥", "电脑状态", self.show_system)
         top.addWidget(self.system_button)
-        self.devices_button=QPushButton('设备')
-        self.devices_button.setObjectName('tab')
-        self.devices_button.setCheckable(True)
-        self.devices_button.setToolTip('多设备同步用量')
-        self.devices_button.clicked.connect(self.show_devices)
+        self.devices_button = _nav_icon("⇄", "多设备同步", self.show_devices)
         top.addWidget(self.devices_button)
-        self.more_button=QPushButton('其它')
-        self.more_button.setObjectName('tab')
-        self.more_button.setCheckable(True)
-        self.more_button.setToolTip('Gemini / DeepSeek / 自定义 / 代理')
-        self.more_button.clicked.connect(lambda: self.show_providers())
+        self.more_button = _nav_icon("◈", "其它来源（Gemini / DeepSeek / 自定义）", lambda: self.show_providers())
         top.addWidget(self.more_button)
-        self.settings_button = QPushButton('⚙')
-        self.settings_button.setObjectName('tab')
-        self.settings_button.setCheckable(True)
-        self.settings_button.setToolTip('设置与更新')
-        self.settings_button.clicked.connect(self.show_settings)
+        self.settings_button = _nav_icon("⚙", "设置与更新", self.show_settings)
         top.addWidget(self.settings_button)
         self.theme_button = self._icon_button("☀" if get_theme() == "dark" else "☾", "切换浅粉 / 暗夜主题", self._toggle_theme)
         top.addWidget(self.theme_button)
@@ -2476,33 +2648,40 @@ class UsagePanel(QWidget):
         top.addWidget(self._icon_button("×", "关闭（Esc）", self.hide))
         lay.addLayout(top)
 
-        providers=QHBoxLayout()
+        providers = QHBoxLayout()
         providers.setSpacing(8)
-        self.providers=QButtonGroup(self)
-        for i,(provider,text) in enumerate((('claude','Claude'),('codex','Codex'))):
-            b=QPushButton(text)
+        self.providers = QButtonGroup(self)
+        for i, (provider, text) in enumerate((('claude', '✳ Claude'), ('codex', '◎ Codex'))):
+            b = QPushButton(text)
             b.setObjectName('providerTab')
-            b.setProperty('provider',provider)
+            b.setProperty('provider', provider)
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
-            self.providers.addButton(b,i)
-            providers.addWidget(b,1)
-        self.providers.idClicked.connect(lambda i:self.select_provider(('claude','codex')[i]))
+            self.providers.addButton(b, i)
+            providers.addWidget(b, 1)
+        self.providers.idClicked.connect(lambda i: self.select_provider(('claude', 'codex')[i]))
         lay.addLayout(providers)
 
-        tabs = QHBoxLayout()
-        tabs.setSpacing(2)
+        self.tabs_bar = QWidget()
+        self.tabs_bar.setAutoFillBackground(False)
+        tabs = QHBoxLayout(self.tabs_bar)
+        tabs.setContentsMargins(0, 0, 0, 0)
+        tabs.setSpacing(4)
         self.tabs = QButtonGroup(self)
-        for i, text in enumerate(TABS):
+        for i, text in enumerate(("📊 额度", "💬 会话", "📈 统计")):
             btn = QPushButton(text)
             btn.setObjectName("tab")
             btn.setCheckable(True)
             btn.setChecked(i == 0)
             btn.setCursor(Qt.PointingHandCursor)
             self.tabs.addButton(btn, i)
-            tabs.addWidget(btn)
+            tabs.addWidget(btn, 1)
         self.tabs.idClicked.connect(self._switch)
-        lay.addLayout(tabs)
+        lay.addWidget(self.tabs_bar)
+
+        self.extra_header = make_label("", "h")
+        self.extra_header.hide()
+        lay.addWidget(self.extra_header)
 
         self.stack = QStackedWidget()
         self.page_keys=[('claude','quota'),('claude','sessions'),('claude','stats'),
@@ -2626,8 +2805,11 @@ class UsagePanel(QWidget):
         self.sections[provider]=section
         self.pet.settings.setValue('panel_provider',provider)
         self.pet.settings.setValue('panel_section_'+provider,section)
+        self.providers.setExclusive(True)
         self.providers.button(0 if provider=='claude' else 1).setChecked(True)
         self.tabs.button(('quota','sessions','stats').index(section)).setChecked(True)
+        self.tabs_bar.show()
+        self.extra_header.hide()
         self.system_button.setChecked(False)
         self.devices_button.setChecked(False)
         self.more_button.setChecked(False)
@@ -2636,12 +2818,26 @@ class UsagePanel(QWidget):
         self.info.set_active(False)
         self.refresh()
 
+    _EXTRA_TITLES = {
+        "system": "🖥 电脑状态",
+        "devices": "⇄ 多设备同步",
+        "providers": "◈ 其它额度来源",
+        "settings": "⚙ 设置与更新",
+    }
+
     def _show_extra(self, key):
         self.section=key
+        self.providers.setExclusive(False)
+        for b in self.providers.buttons():
+            b.setChecked(False)
+        self.providers.setExclusive(True)
         self.tabs.setExclusive(False)
         for b in self.tabs.buttons():
             b.setChecked(False)
         self.tabs.setExclusive(True)
+        self.tabs_bar.hide()
+        self.extra_header.setText(self._EXTRA_TITLES.get(key, ""))
+        self.extra_header.show()
         self.stack.setCurrentIndex(self.page_keys.index((key,key)))
         self.system_button.setChecked(key=='system')
         self.devices_button.setChecked(key=='devices')
@@ -2686,6 +2882,11 @@ class UsagePanel(QWidget):
     def refresh(self):
         if not self.isVisible():
             return
+        codex_on = bool(getattr(self.pet, "codex_on", True))
+        self.providers.button(1).setVisible(codex_on)
+        if not codex_on and self.provider == 'codex' and self.section in ('quota', 'sessions', 'stats'):
+            self.navigate('claude', self.section)
+            return
         q = (self.pet.codex.quota if self.provider == 'codex' else self.hub.quota) or {}
         plan = str(q.get("plan") or "").strip()
         self.plan.setText(plan.capitalize())
@@ -2695,13 +2896,13 @@ class UsagePanel(QWidget):
 
     def _status_text(self):
         if self.section=='system':
-            return '电脑状态 · 共用'
+            return '实时硬件监控'
         if self.section=='devices':
-            return '多设备用量 · 本机 + 局域网/Tailscale 上报'
+            return '局域网 / Tailscale 同步'
         if self.section=='providers':
-            return '其它来源 · 密钥仅存本机'
+            return '密钥仅存本机'
         if self.section=='settings':
-            return f'设置 · v{APP_VERSION} · 所有改动立即生效'
+            return f'v{APP_VERSION} · 改动即时生效'
         if self.provider == 'codex':
             local=self.pet.codex.local or {}
             return self.pet.codex.error or (self.pet.codex.quota_status() +
