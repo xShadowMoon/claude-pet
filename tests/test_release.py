@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """便携版打包脚本、CLI 分发器、frozen hooks 适配与主题/折叠组件测试。"""
 
+import importlib.util
 import io
 import json
 import os
@@ -11,10 +12,18 @@ import unittest
 import zipfile
 from unittest import mock
 
-import build_release
-import cli_entry
-import install_hooks
-from petapp import common
+from petapp import cli_entry, common, install_hooks
+
+
+def _load_build_release():
+    path = os.path.join(common.APP_DIR, "packaging", "build_release.py")
+    spec = importlib.util.spec_from_file_location("build_release", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+build_release = _load_build_release()
 
 
 class CliEntryTests(unittest.TestCase):
@@ -117,6 +126,13 @@ class BuildReleaseTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(bundle, "docs", "ASSET-PROMPTS.md")))
             self.assertTrue(os.path.isfile(os.path.join(bundle, "使用说明-便携版.txt")))
             self.assertTrue(os.path.isfile(os.path.join(bundle, "run.bat")))
+            self.assertTrue(os.path.isfile(os.path.join(bundle, "README.md")))
+            self.assertTrue(os.path.isfile(os.path.join(bundle, "README.zh-CN.md")))
+            # Verify src/ layout root resolution
+            self.assertTrue(os.path.isfile(os.path.join(common.APP_DIR, "pyproject.toml")))
+            self.assertTrue(os.path.isdir(os.path.join(common.APP_DIR, "src", "petapp")))
+            self.assertTrue(os.path.isdir(os.path.join(common.APP_DIR, "scripts")))
+            self.assertTrue(os.path.isdir(os.path.join(common.APP_DIR, "packaging")))
 
             zip_path = os.path.join(tmp, "dist", "claude-pet-v0.4.3-win-x64.zip")
             out_zip, sha_path, digest = build_release.build_zip(bundle, zip_path)

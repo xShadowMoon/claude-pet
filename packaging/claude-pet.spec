@@ -22,11 +22,13 @@ COMMON_HIDDEN = [
 ]
 
 CLI_HIDDEN = COMMON_HIDDEN + [
-    "main",
-    "install_hooks",
-    "check",
-    "pet",
-    "agent",
+    "petapp.main",
+    "petapp.cli_entry",
+    "petapp.install_hooks",
+    "petapp.check",
+    "petapp.pet_cli",
+    "petapp.agent",
+    "petapp.statusline",
 ]
 
 # 仅使用 PySide6.QtCore / QtGui / QtWidgets，排除用不到的重型模块减小体积
@@ -92,8 +94,8 @@ EXCLUDES = [
 TZ_DATAS = collect_data_files("tzdata")
 
 a_gui = Analysis(
-    ["main.py"],
-    pathex=["."],
+    ["../src/petapp/main.py"],
+    pathex=["../src"],
     binaries=[],
     datas=TZ_DATAS,
     hiddenimports=COMMON_HIDDEN,
@@ -106,8 +108,8 @@ a_gui = Analysis(
 )
 
 a_cli = Analysis(
-    ["cli_entry.py"],
-    pathex=["."],
+    ["../src/petapp/cli_entry.py"],
+    pathex=["../src"],
     binaries=[],
     datas=TZ_DATAS,
     hiddenimports=CLI_HIDDEN,

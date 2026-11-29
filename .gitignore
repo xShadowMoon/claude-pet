@@ -13,8 +13,9 @@ assets/*
 !assets/default/
 !assets/default/*.gif
 
-# 打包产物
+# Packaging & editable install artifacts
 build/
 dist/
+*.egg-info/
 *.spec
-!claude-pet.spec
+!packaging/claude-pet.spec
