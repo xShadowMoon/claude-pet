@@ -5,4 +5,6 @@ if exist "%~dp0claude-pet.exe" (
     start "" "%~dp0claude-pet.exe" %*
     exit /b 0
 )
-start "" pythonw main.py %*
+cd /d "%~dp0.."
+set "PYTHONPATH=%CD%\src;%PYTHONPATH%"
+start "" pythonw -m petapp %*

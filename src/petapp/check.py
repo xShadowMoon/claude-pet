@@ -13,11 +13,23 @@ import sys
 import urllib.error
 import urllib.request
 
-APP_DIR = (
-    os.path.dirname(os.path.abspath(sys.executable))
-    if getattr(sys, "frozen", False)
-    else os.path.dirname(os.path.abspath(__file__))
-)
+def _resolve_app_dir():
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    pkg_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.dirname(pkg_parent) if os.path.basename(pkg_parent) == "src" else pkg_parent
+
+
+def _notify_script():
+    fname = "claude-pet-notify.cmd" if sys.platform.startswith("win") else "claude-pet-notify.sh"
+    direct = os.path.join(APP_DIR, fname)
+    if os.path.exists(direct):
+        return direct
+    in_scripts = os.path.join(APP_DIR, "scripts", fname)
+    return in_scripts if os.path.exists(in_scripts) else direct
+
+
+APP_DIR = _resolve_app_dir()
 MARKER = "claude-pet-notify"
 
 # Windows 控制台有时不是 UTF-8，先掰正，免得中文报错
@@ -140,10 +152,7 @@ def check_hooks(port):
         note("没装审批 hook", "想在桌宠上点“允许”的话，重新跑一次 install-hooks.bat")
 
     # 路径对不对
-    script = os.path.join(
-        APP_DIR,
-        "claude-pet-notify.cmd" if sys.platform.startswith("win") else "claude-pet-notify.sh",
-    )
+    script = _notify_script()
     report(os.path.exists(script), "通知脚本", detail=script,
            fix="别删这个文件")
     if count and script.replace("\\", "\\\\") not in text and script not in text:
@@ -153,7 +162,7 @@ def check_hooks(port):
     # 端口对不对
     if count and f"{port}" not in text:
         note(f"hook 里的端口和桌宠现在用的端口（{port}）对不上",
-             f"重新跑 python install_hooks.py --port {port}")
+             f"重新跑 python -m petapp.install_hooks --port {port}")
 
 
 def http_get(url, timeout=3):
@@ -188,10 +197,7 @@ def check_running(port):
 def check_curl_path(port):
     """走一遍 Claude Code 真正会走的那条路。"""
     section("5. 通知脚本能不能打通")
-    script = os.path.join(
-        APP_DIR,
-        "claude-pet-notify.cmd" if sys.platform.startswith("win") else "claude-pet-notify.sh",
-    )
+    script = _notify_script()
     if not os.path.exists(script):
         report(False, "通知脚本", fix="重新解压压缩包")
         return

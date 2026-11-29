@@ -6,4 +6,6 @@ if exist "%~dp0claude-pet-cli.exe" (
     "%~dp0claude-pet-cli.exe" pet %*
     exit /b %errorlevel%
 )
-python pet.py %*
+cd /d "%~dp0.."
+set "PYTHONPATH=%CD%\src;%PYTHONPATH%"
+python -m petapp.pet_cli %*

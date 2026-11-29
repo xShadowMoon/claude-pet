@@ -15,12 +15,12 @@ import subprocess
 import sys
 import zipfile
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST_DIR = os.path.join(ROOT, "dist")
 BUNDLE_DIR = os.path.join(DIST_DIR, "claude-pet")
 
-# 随便携版一起分发的启动脚本、hooks 脚本和文档（不含任何有版权的 GIF 角色素材）
-EXTRA_FILES = [
+# Launcher and hook scripts staged from scripts/ into the portable root
+SCRIPT_FILES = [
     "run.bat",
     "run-debug.bat",
     "install-hooks.bat",
@@ -30,7 +30,12 @@ EXTRA_FILES = [
     "agent.bat",
     "claude-pet-notify.cmd",
     "claude-pet-ask.cmd",
+]
+
+# Top-level documentation staged from repo root
+DOC_FILES = [
     "README.md",
+    "README.zh-CN.md",
     "CREDITS.md",
 ]
 
@@ -46,9 +51,9 @@ Claude + Codex + Antigravity 桌宠（Windows 免安装便携版）
 2. 联动 Claude Code（可选）：双击 install-hooks.bat，自动写入 hooks 与状态栏。
 
 自定义你的专属像素风角色（可选）：
-- 查看 docs\\ASSET-PROMPTS.md，复制通用像素风 AI 提示词生成你的 3x3 精灵表（可附参考图）。
-- 右键桌宠 -> 外观与位置 -> 角色素材 -> 从 AI 精灵表导入…，自动抠底切帧即时换皮！
-- 也可以直接往 assets\\ 放入自己的 GIF（放 1 张也能跑），随时可点「恢复默认角色」。
+- 打开 ⚙ 设置 → 🎨 外观与皮肤，在 3x3 动作图里点任意图片即可直接替换！
+- 查看 docs\\ASSET-PROMPTS.md，复制通用像素风 AI 提示词生成 3x3 精灵表，在设置页一键导入换皮。
+- 右键桌宠 → 检查更新，可一键自动更新并保留 data\\ 与自定义皮肤。
 
 常用工具：
 - run-debug.bat     带控制台窗口启动，方便查看日志报错
@@ -64,9 +69,15 @@ Claude + Codex + Antigravity 桌宠（Windows 免安装便携版）
 
 
 def stage_extras(bundle_dir, root=ROOT):
-    """把脚本、文档、内置原创像素默认角色（assets/default/）与便携版使用说明复制到打包目录。"""
+    """把启动脚本、文档、内置原创像素默认角色（assets/default/）与便携版使用说明复制到打包目录。"""
     os.makedirs(bundle_dir, exist_ok=True)
-    for rel in EXTRA_FILES:
+    for rel in SCRIPT_FILES:
+        src = os.path.join(root, "scripts", rel)
+        if not os.path.isfile(src):
+            src = os.path.join(root, rel)
+        if os.path.isfile(src):
+            shutil.copy2(src, os.path.join(bundle_dir, rel))
+    for rel in DOC_FILES:
         src = os.path.join(root, rel)
         if os.path.isfile(src):
             shutil.copy2(src, os.path.join(bundle_dir, rel))
@@ -136,7 +147,7 @@ def main():
     args = parser.parse_args()
 
     if not args.skip_pyinstaller:
-        spec = os.path.join(ROOT, "claude-pet.spec")
+        spec = os.path.join(ROOT, "packaging", "claude-pet.spec")
         cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", spec]
         print("Running:", " ".join(cmd))
         subprocess.run(cmd, cwd=ROOT, check=True)
