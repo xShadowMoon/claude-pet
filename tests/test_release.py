@@ -350,5 +350,54 @@ class UpdaterTests(unittest.TestCase):
             self.assertNotIn('robocopy "%SRC%\\assets" "%DST%\\assets"', cmd)
 
 
+class BehaviorAndMessageTests(unittest.TestCase):
+    def test_state_gifs_and_clean_messages(self):
+        from petapp import sessions, states
+
+        # 查资料 / 告别不得误用打盹睡觉动画
+        self.assertEqual(states.STATES["web"]["gif"], "07_shy.gif")
+        self.assertEqual(states.STATES["bye"]["gif"], "03_happy.gif")
+
+        # 清理命令前缀，直接突出真正运行的命令
+        cleaned = sessions.clean_command(r'cd /d "C:\Users\me\repo" && C:\Python312\python.exe -m pytest tests/')
+        self.assertEqual(cleaned, "python -m pytest tests/")
+
+        kind, msg, _ = sessions.describe_tool("Bash", {"command": r'cd /repo && pytest -q'})
+        self.assertEqual(kind, "running")
+        self.assertIn("pytest -q", msg)
+        self.assertNotIn("cd /repo", msg)
+
+        # 回复摘要去掉代码块与 Markdown 符号
+        reply = "```python\nprint(1)\n```\n## 修复完成\n已把 **DeepSeek** 币种排序逻辑修好，见 [deepseek.py](file:///a.py)。"
+        summary = sessions.summarize_reply(reply, 46)
+        self.assertNotIn("```", summary)
+        self.assertNotIn("**", summary)
+        self.assertIn("修复完成", summary)
+        self.assertIn("DeepSeek", summary)
+
+    def test_skin_clone_rename_and_replace_slot(self):
+        from petapp import animator
+        from petapp.common import DEFAULT_ASSET_DIR
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sid = animator.clone_skin(tmp, DEFAULT_ASSET_DIR, "测试皮肤")
+            self.assertEqual(sid, "skins/测试皮肤")
+            self.assertTrue(os.path.isfile(os.path.join(tmp, "skins", "测试皮肤", "06_idle.gif")))
+
+            sid2 = animator.rename_skin(tmp, sid, "新名字")
+            self.assertEqual(sid2, "skins/新名字")
+            self.assertTrue(os.path.isdir(os.path.join(tmp, "skins", "新名字")))
+
+            # 用 BMP 静态图替换单个动作槽位，自动转为标准 GIF
+            from petapp.sprite_slicer import RgbaImage
+            img = RgbaImage(16, 16, bytes([240, 120, 160, 255] * 256))
+            bmp_path = os.path.join(tmp, "custom.bmp")
+            SpriteSlicerTests._write_bmp24(img, bmp_path)
+            dst = animator.replace_skin_slot(os.path.join(tmp, "skins", "新名字"), "05_surprised.gif", bmp_path)
+            self.assertTrue(os.path.isfile(dst))
+            with open(dst, "rb") as fh:
+                self.assertEqual(fh.read(6), b"GIF89a")
+
+
 if __name__ == "__main__":
     unittest.main()

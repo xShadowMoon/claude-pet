@@ -387,6 +387,170 @@ class StripWidgetTests(unittest.TestCase):
         page.deleteLater()
         APP.processEvents()
 
+    def test_bubble_duration_and_hover_pause(self):
+        from PySide6.QtCore import QPoint
+        from petapp.bubble import Bubble, reading_duration_ms
+
+        self.assertGreaterEqual(reading_duration_ms("短"), 5000)
+        self.assertGreater(reading_duration_ms("这是一段比较长的回复总结用来确认阅读时长会自动拉长"), reading_duration_ms("短"))
+        self.assertLessEqual(reading_duration_ms("x" * 500), 14000)
+
+        b = Bubble()
+        b.say("正在运行测试，请稍候查看完整说明", duration_ms=4000)
+        self.assertTrue(b.isVisible())
+        self.assertGreaterEqual(b._last_duration_ms, 6000)
+
+        # 模拟鼠标悬停在气泡内：超时时暂不隐藏
+        inside = b.frameGeometry().center()
+        b._is_hovered = lambda cursor_pos=None: b.isVisible() and b.frameGeometry().contains(inside)
+        b._on_timeout()
+        self.assertTrue(b.isVisible())
+
+        # 移开鼠标：超时正常收起
+        outside = QPoint(b.frameGeometry().right() + 200, b.frameGeometry().bottom() + 200)
+        b._is_hovered = lambda cursor_pos=None: b.isVisible() and b.frameGeometry().contains(outside)
+        b._on_timeout()
+        self.assertFalse(b.isVisible())
+        b.deleteLater()
+        APP.processEvents()
+
+    def test_usage_panel_dynamic_provider_bar_and_focus(self):
+        from PySide6.QtCore import QObject, Signal
+        from petapp.panel import UsagePanel
+        from petapp.secret_store import MemoryStore, SecretStore
+
+        class DummyHub(QObject):
+            quota_changed = Signal()
+            local_changed = Signal()
+            remote_changed = Signal()
+            quota = None
+            local = {}
+            quota_error = ""
+            def window(self, k): return None
+            def windows(self): return []
+            def stale_note(self): return ""
+            def error_short(self): return ""
+            def source_text(self): return ""
+            def refresh_quota(self, force=False): pass
+
+        class DummyCodex(QObject):
+            quota_changed = Signal()
+            status_changed = Signal()
+            stats_changed = Signal()
+            quota = None
+            local = {}
+            error = ""
+            enabled = False
+            def window(self, k): return None
+            def quota_status(self): return ""
+            def refresh_quota(self, force=False): pass
+
+        class DummyTracker:
+            sessions = {}
+            def ordered(self): return []
+
+        class DummyPet:
+            codex_on = False
+            ambient = type("A", (), {"cpu_percent": 10.0})()
+            sync = None
+            sync_store = None
+            widgets = {}
+            stats = {}
+            scale = 0.7
+            pixel_sharp = True
+
+            def __init__(self):
+                self.settings = FakeSettings()
+                self.secrets = SecretStore(primary=False, fallback=MemoryStore())
+                self.codex = DummyCodex()
+                self.tracker = DummyTracker()
+                p_ag = Fixed("antigravity", "Gemini (AG)", [{"key": "g5", "label": "Gemini 5 小时", "used": 25}])
+                p_ag.icon = "✦"
+                p_ag.kind = "antigravity"
+                p_ag.account_email = ""
+                p_ag.account_plan = ""
+                p_ag.last_source = "本机"
+                p_ds = Fixed("deepseek", "DeepSeek", [{"key": "cny", "label": "余额", "balance": 11.4, "unit": "CNY"}])
+                p_ds.icon = "◆"
+                p_ds.kind = "deepseek"
+                self.providers = {"antigravity": p_ag, "deepseek": p_ds}
+                self._confs = [{"id": "antigravity", "kind": "antigravity"}, {"id": "deepseek", "kind": "deepseek"}]
+
+            def provider_configs(self): return list(self._confs)
+            def save_provider_configs(self, c): self._confs = list(c)
+
+        pet = DummyPet()
+        hub = DummyHub()
+        panel = UsagePanel(hub, pet)
+        panel.show()
+        APP.processEvents()
+
+        # Codex 关闭时不显示 Codex；Gemini 与 DeepSeek 各占独立小图标，外加 ＋ 管理
+        self.assertEqual(list(panel.provider_buttons.keys()), ["claude", "antigravity", "deepseek", "__manage__"])
+        self.assertNotIn("codex", panel.provider_buttons)
+
+        # 点 Gemini 图标 -> 只看 Gemini 卡片和设置
+        panel.provider_buttons["antigravity"].click()
+        APP.processEvents()
+        pp = panel.pages[panel.page_keys.index(("providers", "providers"))]
+        self.assertEqual(pp._focus, "antigravity")
+        self.assertFalse(pp.ag_box.isHidden())
+        self.assertTrue(pp.ds_box.isHidden())
+        self.assertTrue(pp.net_box.isHidden())
+
+        # 点 DeepSeek 图标 -> 只看 DeepSeek 卡片和设置
+        panel.provider_buttons["deepseek"].click()
+        APP.processEvents()
+        self.assertEqual(pp._focus, "deepseek")
+        self.assertFalse(pp.ds_box.isHidden())
+        self.assertTrue(pp.ag_box.isHidden())
+
+        # 点 ＋ 管理图标 -> 显示全部配置抽屉
+        panel.provider_buttons["__manage__"].click()
+        APP.processEvents()
+        self.assertEqual(pp._focus, "")
+        self.assertFalse(pp.ag_box.isHidden())
+        self.assertFalse(pp.ds_box.isHidden())
+        self.assertFalse(pp.net_box.isHidden())
+
+        # 开启 Codex 后来源栏立刻出现 Codex
+        pet.codex_on = True
+        panel.bind_providers()
+        self.assertIn("codex", panel.provider_buttons)
+
+        panel.close()
+        panel.deleteLater()
+        APP.processEvents()
+
+    def test_settings_page_visual_skin_slots(self):
+        import tempfile
+        from petapp.animator import Animator, SKIN_SLOTS
+        from petapp.common import DEFAULT_ASSET_DIR
+        from petapp.panel import SettingsPage
+
+        with tempfile.TemporaryDirectory() as tmp:
+            anim = Animator(tmp, fallback_dir=DEFAULT_ASSET_DIR, pixel_sharp=True, skin="default")
+            called = []
+
+            class FakePet:
+                scale = 0.7
+                pixel_sharp = True
+                def __init__(self):
+                    self.anim = anim
+                    self.strip = None
+                def replace_skin_slot_interactive(self, fname, label):
+                    called.append((fname, label))
+
+            page = SettingsPage(FakePet())
+            page.refresh()
+            self.assertEqual(len(page.skin_slot_btns), len(SKIN_SLOTS))
+            self.assertFalse(page.skin_slot_btns["06_idle.gif"].icon().isNull())
+            page.skin_slot_btns["06_idle.gif"].click()
+            self.assertEqual(called, [("06_idle.gif", "待机")])
+            anim.release()
+            page.deleteLater()
+            APP.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

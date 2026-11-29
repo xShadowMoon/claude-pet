@@ -164,6 +164,34 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(cny["level"], "good")
         self.assertEqual(usd["level"], "bad")                   # 3.5 < 提醒线 10
 
+    def test_deepseek_prefers_nonzero_currency_and_hides_zero(self):
+        sec = self.secrets()
+        sec.set(deepseek.SECRET_NAME, "sk-test")
+        # USD 为 0、CNY 有 11.40：只展示人民币，且不为 0 余额美元发低额提醒
+        payload = {"is_available": True, "balance_infos": [
+            {"currency": "USD", "total_balance": "0.00", "granted_balance": "0.00", "topped_up_balance": "0.00"},
+            {"currency": "CNY", "total_balance": "11.40", "granted_balance": "0.00", "topped_up_balance": "11.40"},
+        ]}
+        p = deepseek.DeepSeekProvider(sec, low=10, opener=opener_for(payload))
+        alerts = []
+        p.alert.connect(alerts.append)
+        p.poll_once()
+        wins = p.state()["windows"]
+        self.assertEqual(len(wins), 1)
+        self.assertEqual(wins[0]["unit"], "CNY")
+        self.assertEqual(wins[0]["label"], "余额")
+        self.assertEqual(wins[0]["detail"], "")
+        self.assertEqual(P.win_value_text(wins[0]), "¥11.40")
+        self.assertEqual(alerts, [])
+
+        # 全是 0 时仍保留展示，且人民币排在最前
+        all_zero = {"is_available": False, "balance_infos": [
+            {"currency": "USD", "total_balance": "0.00", "granted_balance": "0.00", "topped_up_balance": "0.00"},
+            {"currency": "CNY", "total_balance": "0.00", "granted_balance": "0.00", "topped_up_balance": "0.00"},
+        ]}
+        wins_z = deepseek.parse_balance(all_zero)
+        self.assertEqual([w["unit"] for w in wins_z], ["CNY", "USD"])
+
     def test_deepseek_low_balance_alert_once(self):
         sec = self.secrets()
         sec.set(deepseek.SECRET_NAME, "k")

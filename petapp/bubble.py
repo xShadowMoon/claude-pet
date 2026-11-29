@@ -6,7 +6,7 @@
 """
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 PAD_X = 14
@@ -16,6 +16,16 @@ RADIUS = 12
 MAX_W = 300
 MIN_W = 46
 SUB_GAP = 6
+MIN_READ_MS = 5000
+MAX_READ_MS = 14000
+HOVER_HOLD_MS = 1500
+
+
+def reading_duration_ms(text, sub="", base_ms=0):
+    """按文字长度计算舒适阅读时长（5s ~ 14s），短消息不闪退、长消息看得完。"""
+    n = len((text or "").strip()) + len((sub or "").strip())
+    auto = max(MIN_READ_MS, min(MAX_READ_MS, 4800 + n * 135))
+    return max(int(base_ms or 0), auto)
 
 
 class Bubble(QWidget):
@@ -42,19 +52,31 @@ class Bubble(QWidget):
         self._sub_font.setPixelSize(12)
         self._line_h = 18
         self._sub_h = 16
+        self._last_duration_ms = 0
 
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
-        self._hide_timer.timeout.connect(self.hide)
+        self._hide_timer.timeout.connect(self._on_timeout)
+
+    def _is_hovered(self, cursor_pos=None):
+        pos = cursor_pos if cursor_pos is not None else QCursor.pos()
+        return self.isVisible() and self.frameGeometry().contains(pos)
+
+    def _on_timeout(self):
+        # 保持鼠标穿透不挡点击，同时指针停在气泡上时暂不消失，方便慢慢读完
+        if self._is_hovered():
+            self._hide_timer.start(HOVER_HOLD_MS)
+            return
+        self.hide()
 
     # ------------------------------------------------------------------
-    def say(self, text, duration_ms=4000, sub=None):
+    def say(self, text, duration_ms=5200, sub=None):
         text = (text or "").strip()
         if not text:
             self.dismiss()
             return
-        if len(text) > 160:
-            text = text[:157] + "…"
+        if len(text) > 120:
+            text = text[:117] + "…"
         self.text = text
         self.sub = (sub or "").strip()
         self._layout_text()
@@ -62,8 +84,11 @@ class Bubble(QWidget):
         self.show()
         self.raise_()
         if duration_ms > 0:
-            self._hide_timer.start(duration_ms)
+            dur = reading_duration_ms(self.text, self.sub, base_ms=duration_ms)
+            self._last_duration_ms = dur
+            self._hide_timer.start(dur)
         else:
+            self._last_duration_ms = 0
             self._hide_timer.stop()
 
     def set_sub(self, sub, extend_ms=0):
@@ -73,8 +98,10 @@ class Bubble(QWidget):
         self.sub = (sub or "").strip()
         self._layout_text()
         self.update()
-        if extend_ms > 0 and self._hide_timer.isActive():
-            self._hide_timer.start(self._hide_timer.remainingTime() + extend_ms)
+        if self._hide_timer.isActive():
+            rem = max(0, self._hide_timer.remainingTime())
+            extra = max(int(extend_ms or 0), 2500)
+            self._hide_timer.start(min(MAX_READ_MS, rem + extra))
         return True
 
     def dismiss(self):

@@ -45,14 +45,14 @@ STATES = {
         "bubble": "翻代码中",
     },
     "web": {
-        "gif": "04_smile.gif",
+        "gif": "07_shy.gif",
         "label": "查资料",
-        "bubble": "上网查一下",
+        "bubble": "🌐 查一下资料",
     },
     "agent": {
         "gif": "07_shy.gif",
         "label": "带小弟",
-        "bubble": "叫了个帮手",
+        "bubble": "🤝 叫了个帮手",
     },
     "waiting": {
         "gif": "05_surprised.gif",
@@ -99,7 +99,7 @@ STATES = {
         "hold_ms": 3000,
     },
     "bye": {
-        "gif": "04_smile.gif",
+        "gif": "03_happy.gif",
         "label": "告别",
         "bubble": "下次见",
         "hold_ms": 3000,

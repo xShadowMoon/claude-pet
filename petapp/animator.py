@@ -14,6 +14,7 @@
 
 import os
 import re
+import shutil
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QMovie, QPixmap
@@ -23,6 +24,19 @@ SKIN_DEFAULT = "default"
 SKIN_ROOT = "root"
 SKINS_SUBDIR = "skins"
 _BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+
+# 9 个核心动作槽位（用于设置页可视化 3×3 网格直接点图替换）
+SKIN_SLOTS = (
+    ("06_idle.gif",       "待机",       "平时站着待机"),
+    ("03_happy.gif",      "干活 / 开心", "写代码·跑命令·打招呼"),
+    ("07_shy.gif",        "思考 / 查资料", "思考·看代码·查网页"),
+    ("05_surprised.gif",  "等确认 / 提醒", "等你点允许·提醒弹窗"),
+    ("02_smug.gif",       "完成 / 摸头", "任务完成·被摸头"),
+    ("01_dizzy.gif",      "报错 / 晕倒", "报错·被拎着·摔倒"),
+    ("04_smile.gif",      "打盹 / 休息", "睡觉·休息中"),
+    ("08_walk_right.gif", "向右走",     "向右移动"),
+    ("09_walk_left.gif",  "向左走",     "向左移动"),
+)
 
 
 def _list_asset_files(folder):
@@ -42,12 +56,87 @@ def sanitize_skin_name(name):
     return cleaned[:48]
 
 
+def unique_skin_name(asset_dir, base="我的皮肤"):
+    """生成一个不与现有皮肤重名的安全目录名。"""
+    stem = sanitize_skin_name(base) or "我的皮肤"
+    skins_root = os.path.join(asset_dir, SKINS_SUBDIR)
+    if not os.path.exists(os.path.join(skins_root, stem)):
+        return stem
+    idx = 2
+    while os.path.exists(os.path.join(skins_root, f"{stem}{idx}")):
+        idx += 1
+    return f"{stem}{idx}"
+
+
+def clone_skin(asset_dir, src_dir, new_name):
+    """把现有皮肤目录复制为新皮肤 assets/skins/<new_name>/，返回 skin_id。"""
+    name = sanitize_skin_name(new_name)
+    if not name:
+        raise ValueError("皮肤名不能为空")
+    dst_dir = os.path.join(asset_dir, SKINS_SUBDIR, name)
+    os.makedirs(dst_dir, exist_ok=True)
+    for fname in _list_asset_files(src_dir):
+        src_f = os.path.join(src_dir, fname)
+        dst_f = os.path.join(dst_dir, fname)
+        if os.path.normcase(os.path.abspath(src_f)) != os.path.normcase(os.path.abspath(dst_f)):
+            shutil.copy2(src_f, dst_f)
+    return f"{SKINS_SUBDIR}/{name}"
+
+
+def rename_skin(asset_dir, skin_id, new_name):
+    """重命名自定义皮肤 assets/skins/<old>/ -> assets/skins/<new>/，返回新的 skin_id。"""
+    sid = str(skin_id or "")
+    if not sid.startswith(f"{SKINS_SUBDIR}/"):
+        raise ValueError("内置默认皮肤请先另存或直接改图，再改名")
+    old_name = sanitize_skin_name(sid[len(SKINS_SUBDIR) + 1:])
+    target_name = sanitize_skin_name(new_name)
+    if not target_name:
+        raise ValueError("皮肤名不能为空")
+    if target_name == old_name:
+        return sid
+    skins_root = os.path.join(asset_dir, SKINS_SUBDIR)
+    old_dir = os.path.join(skins_root, old_name)
+    new_dir = os.path.join(skins_root, target_name)
+    if not os.path.isdir(old_dir):
+        raise FileNotFoundError("找不到要改名的皮肤目录")
+    if os.path.exists(new_dir):
+        raise FileExistsError(f"已存在同名皮肤「{target_name}」")
+    os.rename(old_dir, new_dir)
+    return f"{SKINS_SUBDIR}/{target_name}"
+
+
+def replace_skin_slot(target_dir, slot_filename, src_path):
+    """把任意 GIF/PNG/WebP/JPG/BMP 图片写入指定动作槽位（统一输出为标准 slot_filename）。"""
+    valid_slots = {s[0] for s in SKIN_SLOTS}
+    if slot_filename not in valid_slots:
+        raise ValueError(f"未知动作槽位：{slot_filename}")
+    if not src_path or not os.path.isfile(src_path):
+        raise FileNotFoundError("找不到所选图片")
+    os.makedirs(target_dir, exist_ok=True)
+    dst = os.path.join(target_dir, slot_filename)
+    if os.path.normcase(os.path.abspath(src_path)) == os.path.normcase(os.path.abspath(dst)):
+        return dst
+    if src_path.lower().endswith(".gif"):
+        shutil.copy2(src_path, dst)
+        return dst
+    from . import sprite_slicer
+    img = sprite_slicer.load_rgba(src_path)
+    # 若原图尺寸过大，按比例缩放到 240px 内，既清晰又秒出 GIF
+    max_side = max(img.width, img.height)
+    if max_side > 240:
+        scale = 240.0 / max_side
+        img = img.resize_nearest(max(1, int(round(img.width * scale))),
+                                 max(1, int(round(img.height * scale))))
+    sprite_slicer.save_animated_gif([img], 250, dst)
+    return dst
+
+
 def list_skins(asset_dir, default_dir=None):
     """枚举当前全部可用皮肤：内置默认 + 根目录兼容皮肤（若有）+ assets/skins/*。"""
     default_dir = default_dir or os.path.join(asset_dir, "default")
     skins = [{
         "id": SKIN_DEFAULT,
-        "label": "内置默认（原创像素）",
+        "label": "内置默认",
         "dir": default_dir,
         "builtin": True,
         "count": len(_list_asset_files(default_dir)),

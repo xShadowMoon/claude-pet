@@ -54,12 +54,7 @@ class AntigravityProvider(PollingProvider):
             self.account_email = snap["email"]
         if snap.get("plan"):
             self.account_plan = snap["plan"]
-        wins = [dict(w) for w in (snap.get("windows") or [])]
-        if wins and self.last_source:
-            first = wins[0]
-            if not first.get("detail"):
-                first["detail"] = self.last_source
-        return wins
+        return [dict(w) for w in (snap.get("windows") or [])]
 
     @staticmethod
     def _wrap_err(err):

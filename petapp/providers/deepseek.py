@@ -12,14 +12,17 @@ SECRET_NAME = "deepseek_api_key"
 DEFAULT_LOW = 10.0
 
 
+CURRENCY_CN = {"CNY": "人民币", "USD": "美元"}
+
+
 def parse_balance(data):
-    """接口返回 -> 窗口列表，每种货币一个：余额、赠送、充值。"""
+    """接口返回 -> 窗口列表。优先展示有余额的币种；有非零币种时隐藏 0 余额币种。"""
     if not isinstance(data, dict):
         raise ProviderError("parse", "接口返回的东西看不懂")
     infos = data.get("balance_infos")
     if not isinstance(infos, list):
         raise ProviderError("parse", "接口返回里没有余额")
-    wins = []
+    raw = []
     for info in infos:
         if not isinstance(info, dict):
             continue
@@ -30,12 +33,28 @@ def parse_balance(data):
             topped = float(info.get("topped_up_balance") or 0)
         except (TypeError, ValueError):
             continue
-        wins.append({"key": "balance_" + cur.lower(), "label": f"余额（{cur}）", "balance": total,
-                     "unit": cur, "granted": granted, "topped_up": topped,
-                     "available": bool(data.get("is_available", True))})
-    if not wins:
+        raw.append({
+            "key": "balance_" + cur.lower(),
+            "balance": total,
+            "unit": cur,
+            "granted": granted,
+            "topped_up": topped,
+            "available": bool(data.get("is_available", True)),
+        })
+    if not raw:
         raise ProviderError("parse", "接口返回里没有余额")
-    return wins
+
+    positive = [w for w in raw if w["balance"] > 0]
+    chosen = positive if positive else raw
+    # 余额高的排前面；同余额优先人民币
+    chosen.sort(key=lambda w: (-w["balance"], 0 if w["unit"] == "CNY" else 1, w["unit"]))
+    multi = len(chosen) > 1
+    for w in chosen:
+        if multi:
+            w["label"] = f"{CURRENCY_CN.get(w['unit'], w['unit'])}余额"
+        else:
+            w["label"] = "余额"
+    return chosen
 
 
 class DeepSeekProvider(PollingProvider):
@@ -54,14 +73,18 @@ class DeepSeekProvider(PollingProvider):
     def fetch(self):
         key = self.secrets.get(SECRET_NAME) if self.secrets is not None else None
         if not key:
-            raise ProviderError("nokey", "在面板的“其它额度”里粘贴 DeepSeek 的 API 密钥")
+            raise ProviderError("nokey", "请先粘贴 DeepSeek API 密钥")
         data = http_json(BALANCE_URL, {"Authorization": "Bearer " + key}, opener=self.opener)
         wins = parse_balance(data)
         for w in wins:
             w["frac"] = self._frac(w["balance"])
-            parts = [f"赠送 {w['granted']:.2f}", f"充值 {w['topped_up']:.2f}"]
+            parts = []
+            if w["granted"] > 0:
+                parts.append(f"赠送 {w['granted']:.2f}")
+                if w["topped_up"] > 0:
+                    parts.append(f"充值 {w['topped_up']:.2f}")
             if not w["available"]:
-                parts.append("余额不足，接口暂时不能用")
+                parts.append("余额不足")
             w["detail"] = " · ".join(parts)
         return wins
 
