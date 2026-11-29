@@ -64,8 +64,8 @@ def check_latest_release(repo=GITHUB_REPO, current=APP_VERSION, include_prerelea
             "User-Agent": _UA,
         },
     )
-    opener = make_url_opener()
-    with opener.open(req, timeout=timeout) as resp:
+    open_url = make_url_opener()
+    with open_url(req, timeout=timeout) as resp:
         releases = json.loads(resp.read().decode("utf-8", "ignore"))
 
     candidates = []
@@ -113,7 +113,8 @@ def check_latest_release(repo=GITHUB_REPO, current=APP_VERSION, include_prerelea
 
 def _download_bytes(url, timeout=15):
     req = urllib.request.Request(url, headers={"User-Agent": _UA})
-    with make_url_opener().open(req, timeout=timeout) as resp:
+    open_url = make_url_opener()
+    with open_url(req, timeout=timeout) as resp:
         return resp.read()
 
 
@@ -129,7 +130,8 @@ def download_and_stage_zip(zip_url, updates_dir=None, sha256_url="", progress_cb
 
     req = urllib.request.Request(zip_url, headers={"User-Agent": _UA})
     h = hashlib.sha256()
-    with make_url_opener().open(req, timeout=timeout) as resp:
+    open_url = make_url_opener()
+    with open_url(req, timeout=timeout) as resp:
         total = int(resp.headers.get("Content-Length") or 0)
         done = 0
         with open(zip_path, "wb") as fh:
