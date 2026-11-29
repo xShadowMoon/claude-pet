@@ -85,14 +85,25 @@ def check_python():
 def check_assets():
     section("2. 素材")
     folder = os.path.join(APP_DIR, "assets")
+    default_folder = os.path.join(folder, "default")
     exts = (".gif", ".png", ".webp")
-    gifs = (
-        sorted(f for f in os.listdir(folder) if f.lower().endswith(exts))
+    custom = (
+        sorted(f for f in os.listdir(folder)
+               if os.path.isfile(os.path.join(folder, f)) and f.lower().endswith(exts))
         if os.path.isdir(folder) else []
     )
-    report(len(gifs) >= 9, f"素材：{len(gifs)} 个动作文件",
-           detail="、".join(gifs),
-           fix="按 assets/README.md 说明把 9 个动作 GIF 放进 assets 文件夹")
+    builtin = (
+        sorted(f for f in os.listdir(default_folder)
+               if os.path.isfile(os.path.join(default_folder, f)) and f.lower().endswith(exts))
+        if os.path.isdir(default_folder) else []
+    )
+    if custom:
+        report(True, f"素材：使用自定义角色（{len(custom)} 个动作文件，缺失动作自动回退待机图）",
+               detail="、".join(custom))
+    else:
+        report(len(builtin) >= 9, f"素材：使用内置默认像素角色（{len(builtin)} 个动作文件）",
+               detail="、".join(builtin),
+               fix="重新解压压缩包，或参考 docs/ASSET-PROMPTS.md 用 AI 生成一套像素素材")
 
 
 def read_port():

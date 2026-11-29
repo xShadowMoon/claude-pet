@@ -38,19 +38,23 @@ QUICKSTART_TEXT = """\
 Claude + Codex + Antigravity 桌宠（Windows 免安装便携版）
 ========================================================
 
-本便携版已内置 Python、PySide6、psutil 与 tzdata，无需安装 Python。
+本便携版已内置 Python、PySide6、psutil、tzdata 以及一套原创 16-bit 像素风默认角色，
+无需安装 Python，无需另外找素材，解压即可直接运行！
 
-快速上手（3 步）：
-1. 放素材：因角色素材版权原因，压缩包内不含 GIF。
-   请按 assets\\README.md 说明，将 9 个动作 GIF 放入 assets\\ 文件夹。
-2. 启动桌宠：直接双击 claude-pet.exe（或双击 run.bat）。
-3. 联动 Claude Code（可选）：双击 install-hooks.bat，自动写入 hooks 与状态栏。
+快速上手（2 步）：
+1. 启动桌宠：直接双击 claude-pet.exe（或双击 run.bat），即可看到桌宠。
+2. 联动 Claude Code（可选）：双击 install-hooks.bat，自动写入 hooks 与状态栏。
+
+自定义你的专属像素风角色（可选）：
+- 查看 docs\\ASSET-PROMPTS.md，复制通用像素风 AI 提示词生成你的 3x3 精灵表（可附参考图）。
+- 右键桌宠 -> 外观与位置 -> 角色素材 -> 从 AI 精灵表导入…，自动抠底切帧即时换皮！
+- 也可以直接往 assets\\ 放入自己的 GIF（放 1 张也能跑），随时可点「恢复默认角色」。
 
 常用工具：
 - run-debug.bat     带控制台窗口启动，方便查看日志报错
 - check.bat         一键自检运行环境、素材、hooks 与端口连通性
 - remove-hooks.bat  仅卸载本桌宠写入的 Claude Code hooks
-- pet.bat           命令行遥控桌宠（如：pet.bat focus / pet.bat panel）
+- pet.bat           命令行遥控桌宠（如：pet.bat focus / pet.bat slice 精灵表.png）
 - agent.bat         在另一台电脑上运行，向主电脑同步用量数据
 
 提示：
@@ -60,22 +64,40 @@ Claude + Codex + Antigravity 桌宠（Windows 免安装便携版）
 
 
 def stage_extras(bundle_dir, root=ROOT):
-    """把脚本、文档、assets/README.md 与便携版使用说明复制到打包目录。"""
+    """把脚本、文档、内置原创像素默认角色（assets/default/）与便携版使用说明复制到打包目录。"""
     os.makedirs(bundle_dir, exist_ok=True)
     for rel in EXTRA_FILES:
         src = os.path.join(root, rel)
         if os.path.isfile(src):
             shutil.copy2(src, os.path.join(bundle_dir, rel))
 
-    # 只复制 assets/README.md，绝不把本地可能存在的有版权 GIF 打进发布包
+    # 复制 AI 像素风提示词指南
+    prompts_src = os.path.join(root, "docs", "ASSET-PROMPTS.md")
+    if os.path.isfile(prompts_src):
+        docs_dst = os.path.join(bundle_dir, "docs")
+        os.makedirs(docs_dst, exist_ok=True)
+        shutil.copy2(prompts_src, os.path.join(docs_dst, "ASSET-PROMPTS.md"))
+
+    # 顶层 assets/ 只放 README.md（不把本机临时测试的第三方外部 GIF 打进去），
+    # 仅打包内置原创默认角色 assets/default/*.gif
     assets_dst = os.path.join(bundle_dir, "assets")
     os.makedirs(assets_dst, exist_ok=True)
     for existing in os.listdir(assets_dst):
-        if existing.lower().endswith((".gif", ".png", ".webp")):
-            os.remove(os.path.join(assets_dst, existing))
+        full = os.path.join(assets_dst, existing)
+        if os.path.isfile(full) and existing.lower().endswith((".gif", ".png", ".webp")):
+            os.remove(full)
     assets_readme = os.path.join(root, "assets", "README.md")
     if os.path.isfile(assets_readme):
         shutil.copy2(assets_readme, os.path.join(assets_dst, "README.md"))
+
+    default_src = os.path.join(root, "assets", "default")
+    if os.path.isdir(default_src):
+        default_dst = os.path.join(assets_dst, "default")
+        os.makedirs(default_dst, exist_ok=True)
+        for fname in sorted(os.listdir(default_src)):
+            src_f = os.path.join(default_src, fname)
+            if os.path.isfile(src_f) and fname.lower().endswith(".gif"):
+                shutil.copy2(src_f, os.path.join(default_dst, fname))
 
     guide_path = os.path.join(bundle_dir, "使用说明-便携版.txt")
     with open(guide_path, "w", encoding="utf-8", newline="\r\n") as fh:
