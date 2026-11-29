@@ -16,12 +16,13 @@ import sys
 import time
 from collections import OrderedDict
 
-from PySide6.QtCore import QPoint, QRectF, QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QPoint, QRectF, QSettings, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
     QColor,
     QCursor,
+    QDesktopServices,
     QGuiApplication,
     QIcon,
     QPainter,
@@ -36,8 +37,8 @@ from .ambient import Ambient
 from .animator import Animator
 from .approval import ApprovalCard
 from .bubble import Bubble
-from .common import (APP_DIR, ASSET_DIR, data_path, fmt_clock, fmt_money, fmt_span, fmt_tokens,
-                     get_theme, set_proxy, set_theme)
+from .common import (APP_DIR, ASSET_DIR, DEFAULT_ASSET_DIR, data_path, fmt_clock, fmt_money, fmt_span,
+                     fmt_tokens, get_theme, set_proxy, set_theme)
 from .codex import CodexMonitor
 from .hud import QuotaHud
 from .server import BRIDGE, PENDING, STATUS, EventServer
@@ -164,12 +165,13 @@ class Pet(QWidget):
         self.sound_on = st.value("sound", False, type=bool)
         self.idle_cleanup_min = int(st.value("idle_cleanup", 30))
         self.codex_on = st.value("codex", True, type=bool)
+        self.pixel_sharp = st.value("pixel_sharp", True, type=bool)
         self.theme = set_theme(st.value("theme", "light"))
         set_proxy(st.value("proxy_url", ""))
         self._paint_sig = None
 
         # ---- 动画 ----
-        self.anim = Animator(ASSET_DIR)
+        self.anim = Animator(ASSET_DIR, DEFAULT_ASSET_DIR, pixel_sharp=self.pixel_sharp)
         self.anim.set_scale(self.scale)
         self.anim.preload_all(sorted({s["gif"] for s in STATES.values()}))
 
@@ -1525,8 +1527,9 @@ class Pet(QWidget):
         if pix.isNull():
             return
         p = QPainter(self)
-        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-        p.setRenderHint(QPainter.Antialiasing, True)
+        smooth = not self.pixel_sharp
+        p.setRenderHint(QPainter.SmoothPixmapTransform, smooth)
+        p.setRenderHint(QPainter.Antialiasing, smooth)
 
         cx, by = self.anchor_in_window()
         p.translate(cx, by)
@@ -1724,6 +1727,28 @@ class Pet(QWidget):
                     min(SCALE_CHOICES, key=lambda s: abs(s - self.scale)), self.set_scale)
         theme_menu = look_menu.addMenu("主题")
         self._radio(theme_menu, [("light", "浅粉"), ("dark", "暗夜")], get_theme(), self.set_theme_mode)
+        sharp_act = QAction("像素锐利模式", look_menu)
+        sharp_act.setCheckable(True)
+        sharp_act.setChecked(self.pixel_sharp)
+        sharp_act.toggled.connect(self.set_pixel_sharp)
+        look_menu.addAction(sharp_act)
+
+        art_menu = look_menu.addMenu("角色素材")
+        act = QAction("从 AI 精灵表导入…", art_menu)
+        act.triggered.connect(self.import_sprite_sheet)
+        art_menu.addAction(act)
+        act = QAction("打开素材文件夹", art_menu)
+        act.triggered.connect(self.open_assets_dir)
+        art_menu.addAction(act)
+        act = QAction("重新加载素材", art_menu)
+        act.triggered.connect(self.reload_assets)
+        art_menu.addAction(act)
+        art_menu.addSeparator()
+        act = QAction("恢复默认角色", art_menu)
+        act.setEnabled(self.anim.has_custom_assets())
+        act.triggered.connect(self.restore_default_assets)
+        art_menu.addAction(act)
+
         look_menu.addSeparator()
         act = QAction("回到右下角", look_menu)
         act.triggered.connect(self.reset_position)
@@ -1953,6 +1978,74 @@ class Pet(QWidget):
         self.anim.set_scale(self.scale)
         self._resize_to_frame()
 
+    def set_pixel_sharp(self, enabled):
+        self.pixel_sharp = bool(enabled)
+        self.settings.setValue("pixel_sharp", self.pixel_sharp)
+        self.anim.set_pixel_sharp(self.pixel_sharp)
+        self._refresh_frame()
+        self._paint_sig = None
+        self.update()
+        self._refresh_tray_icon()
+
+    def open_assets_dir(self):
+        os.makedirs(ASSET_DIR, exist_ok=True)
+        try:
+            if sys.platform.startswith("win") and hasattr(os, "startfile"):
+                os.startfile(ASSET_DIR)
+            else:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(ASSET_DIR))
+        except Exception as err:
+            self.say(f"打不开素材目录：{err}", 4000)
+
+    def reload_assets(self, quiet=False):
+        self.anim.reload(sorted({s["gif"] for s in STATES.values()}))
+        self.anim.play(STATES[self.state]["gif"])
+        self._refresh_frame()
+        self._sync_geometry()
+        self._paint_sig = None
+        self.update()
+        self._refresh_tray_icon()
+        if not quiet:
+            src = "自定义角色" if self.anim.has_custom_assets() else "内置默认像素角色"
+            self.say(f"素材已重载（当前：{src}）", 3000)
+
+    def import_sprite_sheet(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "选择 AI 生成的像素精灵表（3×3 九宫格或 1×4 走路条）",
+            ASSET_DIR,
+            "图片文件 (*.png *.jpg *.jpeg *.webp *.bmp)",
+        )
+        if not path:
+            return
+        try:
+            from . import sprite_slicer
+            written = sprite_slicer.slice_sheet_to_assets(path, ASSET_DIR, layout="auto")
+            self.reload_assets(quiet=True)
+            self.play_once("cheer", f"换皮成功！导入了 {len(written)} 个动作", hold_ms=3500)
+        except Exception as err:
+            self.say(f"导入失败：{err}", 5000)
+
+    def restore_default_assets(self):
+        if not self.anim.has_custom_assets():
+            return
+        from .animator import ASSET_EXTS
+        backup = os.path.join(ASSET_DIR, f"_custom_backup_{time.strftime('%Y%m%d_%H%M%S')}")
+        moved = 0
+        try:
+            os.makedirs(backup, exist_ok=True)
+            for fname in os.listdir(ASSET_DIR):
+                full = os.path.join(ASSET_DIR, fname)
+                if os.path.isfile(full) and fname.lower().endswith(ASSET_EXTS):
+                    os.replace(full, os.path.join(backup, fname))
+                    moved += 1
+            if moved == 0:
+                os.rmdir(backup)
+            self.reload_assets(quiet=True)
+            self.say("已恢复内置默认角色（旧素材已备份在 assets 目录）", 4500)
+        except Exception as err:
+            self.say(f"恢复失败：{err}", 5000)
+
     def apply_on_top(self):
         self.setWindowFlag(Qt.WindowStaysOnTopHint, self.on_top)
         self.show()
@@ -2067,16 +2160,32 @@ class Pet(QWidget):
     # 托盘
     # ==================================================================
 
-    def _build_tray(self):
+    def _make_tray_base(self):
         base = QPixmap(64, 64)
         base.fill(Qt.transparent)
+        p = QPainter(base)
         if not self._pix.isNull():
-            pic = self._pix.scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            p = QPainter(base)
+            mode = Qt.FastTransformation if self.pixel_sharp else Qt.SmoothTransformation
+            pic = self._pix.scaled(64, 64, Qt.KeepAspectRatio, mode)
             p.drawPixmap((64 - pic.width()) // 2, (64 - pic.height()) // 2, pic)
-            p.end()
-        self._tray_base = base
-        self.tray = QSystemTrayIcon(QIcon(base), self)
+        else:
+            p.setRenderHint(QPainter.Antialiasing, True)
+            p.setPen(QPen(QColor(45, 22, 102), 3))
+            p.setBrush(QColor(232, 136, 164))
+            p.drawEllipse(QRectF(8, 8, 48, 48))
+        p.end()
+        return base
+
+    def _refresh_tray_icon(self):
+        if self.tray is None:
+            return
+        self._tray_base = self._make_tray_base()
+        self._tray_key = None
+        self._update_tray(force_tip=True)
+
+    def _build_tray(self):
+        self._tray_base = self._make_tray_base()
+        self.tray = QSystemTrayIcon(QIcon(self._tray_base), self)
         self.tray.setToolTip("Claude + Codex 桌宠")
         self._tray_menu = QMenu()
         self._tray_menu.aboutToShow.connect(self._fill_tray_menu)

@@ -17,6 +17,7 @@ COMMON_HIDDEN = [
     "petapp.providers.deepseek",
     "petapp.providers.antigravity",
     "petapp.providers.custom",
+    "petapp.sprite_slicer",
 ]
 
 CLI_HIDDEN = COMMON_HIDDEN + [
