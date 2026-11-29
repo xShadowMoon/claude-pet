@@ -245,5 +245,110 @@ class ThemeAndUiTests(unittest.TestCase):
         self.assertEqual(common.get_theme(), "light")
 
 
+class UpdaterTests(unittest.TestCase):
+    def test_parse_version_and_compare(self):
+        from petapp import updater
+
+        self.assertEqual(updater.parse_version("v0.4.4"), (0, 4, 4))
+        self.assertEqual(updater.parse_version("0.10.0-beta"), (0, 10, 0))
+        self.assertTrue(updater.is_newer("v0.4.5", "0.4.4"))
+        self.assertTrue(updater.is_newer("v0.10.0", "0.4.9"))
+        self.assertFalse(updater.is_newer("v0.4.4", "0.4.4"))
+        self.assertFalse(updater.is_newer("v0.4.3", "0.4.4"))
+
+    def test_check_latest_release_picks_highest_prerelease(self):
+        from petapp import updater
+
+        payload = json.dumps([
+            {"tag_name": "v0.4.2", "draft": False, "prerelease": True, "assets": []},
+            {
+                "tag_name": "v0.5.0",
+                "name": "Claude Pet v0.5.0",
+                "body": "新功能",
+                "html_url": "https://github.com/xShadowMoon/claude-pet/releases/tag/v0.5.0",
+                "draft": False,
+                "prerelease": True,
+                "assets": [
+                    {"name": "claude-pet-v0.5.0-win-x64.zip", "browser_download_url": "https://example.test/a.zip"},
+                    {"name": "claude-pet-v0.5.0-win-x64.zip.sha256", "browser_download_url": "https://example.test/a.sha256"},
+                ],
+            },
+            {"tag_name": "v9.9.9", "draft": True, "prerelease": False, "assets": []},
+        ]).encode("utf-8")
+
+        class FakeResp:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return payload
+
+        fake_opener = mock.MagicMock()
+        fake_opener.open.return_value = FakeResp()
+        with mock.patch.object(updater, "make_url_opener", return_value=fake_opener):
+            info = updater.check_latest_release(current="0.4.4")
+
+        self.assertTrue(info["has_update"])
+        self.assertEqual(info["latest"], "0.5.0")
+        self.assertEqual(info["zip_url"], "https://example.test/a.zip")
+        self.assertEqual(info["sha256_url"], "https://example.test/a.sha256")
+
+    def test_download_stage_sha256_and_script_preserves_user_data(self):
+        import hashlib
+        from petapp import updater
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 构造一个合法的便携版 ZIP 字节流
+            zip_buf = io.BytesIO()
+            with zipfile.ZipFile(zip_buf, "w") as zf:
+                zf.writestr("claude-pet/claude-pet.exe", b"MZ-new")
+                zf.writestr("claude-pet/assets/default/06_idle.gif", b"GIF89a")
+            zip_bytes = zip_buf.getvalue()
+            sha_bytes = f"{hashlib.sha256(zip_bytes).hexdigest()}  claude-pet-v0.5.0-win-x64.zip\n".encode("utf-8")
+
+            class FakeStream:
+                def __init__(self, data):
+                    self._bio = io.BytesIO(data)
+                    self.headers = {"Content-Length": str(len(data))}
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+                def read(self, n=-1): return self._bio.read(n)
+
+            def fake_open(req, timeout=15):
+                url = req.full_url if hasattr(req, "full_url") else str(req)
+                return FakeStream(sha_bytes if url.endswith(".sha256") else zip_bytes)
+
+            fake_opener = mock.MagicMock()
+            fake_opener.open.side_effect = fake_open
+            with mock.patch.object(updater, "make_url_opener", return_value=fake_opener):
+                stage_root, _ = updater.download_and_stage_zip(
+                    "https://example.test/pkg.zip",
+                    updates_dir=tmp,
+                    sha256_url="https://example.test/pkg.zip.sha256",
+                )
+            self.assertTrue(os.path.isfile(os.path.join(stage_root, "claude-pet.exe")))
+
+            # 篡改 SHA256 必须报错
+            bad_sha = ("0" * 64 + "  pkg.zip\n").encode("utf-8")
+            fake_opener.open.side_effect = lambda req, timeout=15: FakeStream(
+                bad_sha if req.full_url.endswith(".sha256") else zip_bytes
+            )
+            with mock.patch.object(updater, "make_url_opener", return_value=fake_opener):
+                with self.assertRaises(ValueError):
+                    updater.download_and_stage_zip(
+                        "https://example.test/pkg.zip",
+                        updates_dir=tmp,
+                        sha256_url="https://example.test/pkg.zip.sha256",
+                    )
+
+            script = updater.write_windows_update_script(stage_root, app_dir=tmp, pid=12345, updates_dir=tmp)
+            with open(script, "r", encoding="utf-8") as fh:
+                cmd = fh.read()
+            self.assertIn("12345", cmd)
+            self.assertIn("assets\\default", cmd)
+            self.assertIn("claude-pet.exe", cmd)
+            # 确认脚本不会镜像覆盖 data 或用户自定义顶层 assets
+            self.assertNotIn('robocopy "%SRC%\\data"', cmd)
+            self.assertNotIn('robocopy "%SRC%\\assets" "%DST%\\assets"', cmd)
+
+
 if __name__ == "__main__":
     unittest.main()
