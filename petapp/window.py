@@ -32,13 +32,13 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (QApplication, QFileDialog, QInputDialog, QMenu, QPushButton,
                                QSystemTrayIcon, QWidget)
 
-from . import winutil
+from . import updater, winutil
 from .ambient import Ambient
 from .animator import Animator
 from .approval import ApprovalCard
 from .bubble import Bubble
-from .common import (APP_DIR, ASSET_DIR, DEFAULT_ASSET_DIR, data_path, fmt_clock, fmt_money, fmt_span,
-                     fmt_tokens, get_theme, set_proxy, set_theme)
+from .common import (APP_DIR, APP_VERSION, ASSET_DIR, DATA_DIR, DEFAULT_ASSET_DIR, data_path,
+                     fmt_clock, fmt_money, fmt_span, fmt_tokens, get_theme, set_proxy, set_theme)
 from .codex import CodexMonitor
 from .hud import QuotaHud
 from .server import BRIDGE, PENDING, STATUS, EventServer
@@ -169,6 +169,13 @@ class Pet(QWidget):
         self.theme = set_theme(st.value("theme", "light"))
         set_proxy(st.value("proxy_url", ""))
         self._paint_sig = None
+        self._update_status_text = ""
+        self._updater = updater.UpdateWorker(self)
+        self._updater.checked.connect(self._on_update_checked)
+        self._updater.progress.connect(self._on_update_progress)
+        self._updater.ready_portable.connect(self._on_update_ready_portable)
+        self._updater.ready_source.connect(self._on_update_ready_source)
+        self._updater.failed.connect(self._on_update_failed)
 
         # ---- 动画 ----
         self.anim = Animator(ASSET_DIR, DEFAULT_ASSET_DIR, pixel_sharp=self.pixel_sharp)
@@ -1711,8 +1718,7 @@ class Pet(QWidget):
         menu.addAction(act)
         menu.addSeparator()
 
-        look_menu = menu.addMenu("外观与位置")
-        act_menu = look_menu.addMenu("切换动作")
+        act_menu = menu.addMenu("切换动作")
         group = QActionGroup(act_menu)
         group.setExclusive(True)
         for key in MENU_STATES:
@@ -1722,120 +1728,6 @@ class Pet(QWidget):
             act.triggered.connect(lambda _=False, k=key: self._manual_state(k))
             group.addAction(act)
             act_menu.addAction(act)
-        size_menu = look_menu.addMenu("大小")
-        self._radio(size_menu, [(s, f"{int(s * 100)}%") for s in SCALE_CHOICES],
-                    min(SCALE_CHOICES, key=lambda s: abs(s - self.scale)), self.set_scale)
-        theme_menu = look_menu.addMenu("主题")
-        self._radio(theme_menu, [("light", "浅粉"), ("dark", "暗夜")], get_theme(), self.set_theme_mode)
-        sharp_act = QAction("像素锐利模式", look_menu)
-        sharp_act.setCheckable(True)
-        sharp_act.setChecked(self.pixel_sharp)
-        sharp_act.toggled.connect(self.set_pixel_sharp)
-        look_menu.addAction(sharp_act)
-
-        art_menu = look_menu.addMenu("角色素材")
-        act = QAction("从 AI 精灵表导入…", art_menu)
-        act.triggered.connect(self.import_sprite_sheet)
-        art_menu.addAction(act)
-        act = QAction("打开素材文件夹", art_menu)
-        act.triggered.connect(self.open_assets_dir)
-        art_menu.addAction(act)
-        act = QAction("重新加载素材", art_menu)
-        act.triggered.connect(self.reload_assets)
-        art_menu.addAction(act)
-        art_menu.addSeparator()
-        act = QAction("恢复默认角色", art_menu)
-        act.setEnabled(self.anim.has_custom_assets())
-        act.triggered.connect(self.restore_default_assets)
-        art_menu.addAction(act)
-
-        look_menu.addSeparator()
-        act = QAction("回到右下角", look_menu)
-        act.triggered.connect(self.reset_position)
-        look_menu.addAction(act)
-
-        show_menu = menu.addMenu("显示")
-        self._check(show_menu, "总在最前", "on_top", "on_top")
-        self._check(show_menu, "显示气泡", "bubble_on", "bubble")
-        self._check(show_menu, "悬停血条", "hud_on", "hud")
-        act = QAction("顶部额度条", show_menu)
-        act.setCheckable(True)
-        act.setChecked(self.strip.prefs.enabled)
-        act.toggled.connect(self.set_strip_on)
-        show_menu.addAction(act)
-        self._check(show_menu, "跑步动画", "use_walk_art", "walk_art")
-        priv = self._check(show_menu, "隐私模式", "privacy", "privacy")
-        priv.setToolTip("录屏/分享时隐藏具体命令、文件名和回复内容")
-
-        move_menu = menu.addMenu("行为")
-        self._check(move_menu, "自己溜达", "wander_on", "wander")
-        self._check(move_menu, "跟随鼠标", "follow_on", "follow")
-        self._check(move_menu, "可抛掷", "physics_on", "physics")
-
-        tip_menu = menu.addMenu("提醒")
-        self._check(tip_menu, "额度提醒", "quota_alerts_on", "quota_alerts")
-        self._check(tip_menu, "本地感知", "ambient_on", "ambient")
-        self._check(tip_menu, "久坐提醒", "sit_reminder_on", "sit_reminder")
-        self._check(tip_menu, "提示音", "sound_on", "sound")
-        tip_menu.addSeparator()
-        self._check(tip_menu, "勿扰模式", "dnd", "dnd")
-
-        cc_menu = menu.addMenu("Claude Code")
-        self._check(cc_menu, "桌宠审批", "approvals_on", "approvals")
-        wait_menu = cc_menu.addMenu("审批超时")
-        self._radio(wait_menu, APPROVAL_WAIT_CHOICES, self.approval_wait, self.set_approval_wait)
-        auto = QAction("自动唤醒", cc_menu)
-        auto.setCheckable(True)
-        auto.setChecked(self.autowake_enabled())
-        auto.toggled.connect(self.set_autowake)
-        cc_menu.addAction(auto)
-        clean_menu = cc_menu.addMenu("闲置收起")
-        self._radio(clean_menu, IDLE_CLEANUP_CHOICES, self.idle_cleanup_min, self.set_idle_cleanup)
-        cc_menu.addSeparator()
-        self._check(cc_menu, "拉取官方额度", "fetch_quota_on", "fetch_quota")
-        self._check(cc_menu, "CLI 兜底", "cli_fallback_on", "cli_fallback")
-        act = QAction("刷新额度", cc_menu)
-        act.triggered.connect(lambda: self.usage.refresh_quota(force=True))
-        cc_menu.addAction(act)
-        dev_menu = cc_menu.addMenu("外部记录目录")
-        for name, path in self.usage.scanner.extra_roots:
-            act = QAction(f"移除 {name}（{path}）", dev_menu)
-            act.triggered.connect(lambda _=False, p=path: self.remove_extra_root(p))
-            dev_menu.addAction(act)
-        act = QAction("添加目录…", dev_menu)
-        act.triggered.connect(self.add_extra_root)
-        dev_menu.addAction(act)
-        self._info(dev_menu, "选择其它电脑共享的 .claude\\projects")
-
-        cx_menu = menu.addMenu("Codex")
-        self._check(cx_menu, "跟随 Codex", "codex_on", "codex")
-        act = QAction("Codex 面板", cx_menu)
-        act.triggered.connect(lambda: self.open_panel(force_show=True, tab=4))
-        cx_menu.addAction(act)
-        act = QAction("刷新 Codex", cx_menu)
-        act.triggered.connect(self.codex.refresh_quota)
-        cx_menu.addAction(act)
-
-        sy_menu = menu.addMenu("多设备同步")
-        hub_on = QAction("开启同步中心", sy_menu)
-        hub_on.setCheckable(True)
-        hub_on.setChecked(bool(self.sync and self.sync.running))
-        hub_on.toggled.connect(self.set_sync_hub)
-        sy_menu.addAction(hub_on)
-        act = QAction("地址与密钥…", sy_menu)
-        act.triggered.connect(self.show_sync_info)
-        act.setEnabled(bool(self.sync and self.sync.running))
-        sy_menu.addAction(act)
-        act = QAction("重置密钥", sy_menu)
-        act.triggered.connect(self.rotate_sync_secret)
-        act.setEnabled(bool(self.sync and self.sync.running))
-        sy_menu.addAction(act)
-        act = QAction("设备用量", sy_menu)
-        act.triggered.connect(lambda: self.open_panel(force_show=True, tab=7))
-        sy_menu.addAction(act)
-        if self.sync is not None and self.sync.error:
-            self._info(sy_menu, self.sync.error)
-        self._info(sy_menu, f"仅限局域网 / Tailscale，端口 {sync_hub.DEFAULT_PORT}")
 
         focus_menu = menu.addMenu("专注模式")
         fgroup = QActionGroup(focus_menu)
@@ -1857,11 +1749,15 @@ class Pet(QWidget):
             focus_menu.addSeparator()
             self._info(focus_menu, self.focus_left_text().strip("（）"))
 
-        boot = QAction("开机自启", menu)
-        boot.setCheckable(True)
-        boot.setChecked(self.autostart_enabled())
-        boot.toggled.connect(self.set_autostart)
-        menu.addAction(boot)
+        menu.addSeparator()
+        act = QAction("设置…", menu)
+        act.triggered.connect(self.open_settings)
+        menu.addAction(act)
+        upd_label = "正在更新…" if self._updater.is_busy() else f"检查更新（v{APP_VERSION}）"
+        upd_act = QAction(upd_label, menu)
+        upd_act.setEnabled(not self._updater.is_busy())
+        upd_act.triggered.connect(self.check_updates)
+        menu.addAction(upd_act)
 
         menu.addSeparator()
         act = QAction("重启桌宠", menu)
@@ -1924,6 +1820,9 @@ class Pet(QWidget):
                 self.tracker.sessions = {sid:s for sid,s in self.tracker.sessions.items() if s.provider != 'codex'}
             self.on_codex_quota()
             self._refresh_views()
+            if getattr(self, "strip", None) is not None:
+                self.strip.refresh(force=True)
+                self.strip.apply_visibility()
         if key == "on_top":
             self.apply_on_top()
         if key == "bubble" and not checked:
@@ -2049,6 +1948,96 @@ class Pet(QWidget):
         except Exception as err:
             self.reload_assets(quiet=True)
             self.say(f"恢复失败：{err}", 5000)
+
+    def open_settings(self):
+        self.open_panel(force_show=True, tab="settings")
+
+    def open_data_dir(self):
+        os.makedirs(DATA_DIR, exist_ok=True)
+        try:
+            if sys.platform.startswith("win") and hasattr(os, "startfile"):
+                os.startfile(DATA_DIR)
+            else:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(DATA_DIR))
+        except Exception as err:
+            self.say(f"打不开数据目录：{err}", 4000)
+
+    # ==================================================================
+    # 快速更新
+    # ==================================================================
+
+    def _set_update_ui(self, text, busy=False):
+        self._update_status_text = text
+        if self.panel is not None and hasattr(self.panel, "settings_page"):
+            self.panel.settings_page.set_update_status(text, busy=busy)
+
+    def check_updates(self):
+        if self._updater.is_busy():
+            return
+        self._set_update_ui("正在检查 GitHub 最新版本…", busy=True)
+        self.say("正在检查更新…", 3000)
+        self._updater.check_async()
+
+    def _on_update_checked(self, info):
+        if not info.get("has_update"):
+            msg = f"已是最新版本（v{info.get('current', APP_VERSION)}）"
+            self._set_update_ui(msg, busy=False)
+            self.say(msg, 4000)
+            return
+
+        from PySide6.QtWidgets import QMessageBox
+        tag = info.get("tag") or f"v{info.get('latest', '')}"
+        pre = "（预览版）" if info.get("prerelease") else ""
+        notes = (info.get("body") or "").strip()
+        if len(notes) > 420:
+            notes = notes[:420].rstrip() + "…"
+        mode = "便携版自动下载替换并重启" if getattr(sys, "frozen", False) else "源码版 git pull 并重启"
+        self._set_update_ui(f"发现新版本 {tag}{pre}，等待确认更新", busy=False)
+
+        box = QMessageBox(None)
+        box.setWindowTitle("发现新版本")
+        box.setText(f"当前版本：v{APP_VERSION}\n最新版本：{tag}{pre}\n更新方式：{mode}（自动保留 data 与自定义素材）")
+        if notes:
+            box.setInformativeText(notes)
+        btn_now = box.addButton("立即更新", QMessageBox.AcceptRole)
+        btn_web = box.addButton("打开发布页", QMessageBox.ActionRole)
+        box.addButton("稍后再说", QMessageBox.RejectRole)
+        box.exec()
+
+        clicked = box.clickedButton()
+        if clicked == btn_web:
+            QDesktopServices.openUrl(QUrl(info.get("html_url") or ""))
+            return
+        if clicked != btn_now:
+            self._set_update_ui(f"已发现 {tag}（暂未更新）", busy=False)
+            return
+
+        self._set_update_ui(f"正在更新到 {tag}…", busy=True)
+        self.say(f"开始更新到 {tag}，完成后会自动重启…", 6000)
+        self._updater.apply_async(info)
+
+    def _on_update_progress(self, _pct, text):
+        self._set_update_ui(text, busy=True)
+
+    def _on_update_ready_portable(self, script_path):
+        self._set_update_ui("更新包就绪，正在重启应用更新…", busy=True)
+        try:
+            self.anim.release()
+            updater.launch_windows_update(script_path, APP_DIR)
+        except Exception as err:
+            self._set_update_ui(f"启动更新脚本失败：{err}", busy=False)
+            self.say(f"启动更新失败：{err}", 6000)
+            return
+        self.quit_app()
+
+    def _on_update_ready_source(self, msg):
+        self._set_update_ui("源码已更新，正在重启…", busy=False)
+        self.say("代码拉取完成，正在重启桌宠…", 3000)
+        self.restart_app()
+
+    def _on_update_failed(self, err):
+        self._set_update_ui(err, busy=False)
+        self.say(err, 6000)
 
     def apply_on_top(self):
         self.setWindowFlag(Qt.WindowStaysOnTopHint, self.on_top)

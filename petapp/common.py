@@ -7,6 +7,9 @@ import os
 import sys
 import time
 
+APP_VERSION = "0.4.4"
+GITHUB_REPO = "xShadowMoon/claude-pet"
+
 if getattr(sys, "frozen", False):
     _EXE_DIR = os.path.dirname(sys.executable)
     _MEI_DIR = getattr(sys, "_MEIPASS", _EXE_DIR)

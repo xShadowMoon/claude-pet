@@ -199,18 +199,32 @@ class QuotaStrip(QWidget):
             tuple((r["label"], r["value"], r["level"], r["reset"], r["detail"]) for r in cell["rows"]),
         )
 
+    def _active_providers(self, now=None):
+        now = time.time() if now is None else now
+        provs = self.providers()
+        active = {}
+        for pid, p in provs.items():
+            st = p.state(now)
+            if st.get("error_kind") == "off":
+                continue
+            active[pid] = (p, st)
+        return active
+
     def refresh(self, force=False):
         now = time.time()
-        provs = self.providers()
-        cells = [cell_model(provs[i].state(now), now, self.prefs.countdown)
-                 for i in self.prefs.visible(list(provs)) if i in provs]
+        active = self._active_providers(now)
+        cells = [cell_model(active[i][1], now, self.prefs.countdown)
+                 for i in self.prefs.visible(list(active)) if i in active]
         sig = (self.expanded, tuple(self._cell_sig(c) for c in cells))
+        had_cells = bool(self.cells)
         self.cells = cells
         if not force and sig == self._render_sig:
             return
         self._render_sig = sig
         self._relayout()
         self.update()
+        if had_cells != bool(cells):
+            self.apply_visibility()
 
     def apply_visibility(self):
         """开着、没被全屏挡、有格子可画，才显示。"""
@@ -361,18 +375,18 @@ class QuotaStrip(QWidget):
 
     def build_menu(self):
         menu = QMenu(self)
-        provs = self.providers()
-        ids = self.prefs.arrange(list(provs))
+        active = self._active_providers()
+        ids = self.prefs.arrange(list(active))
         show = menu.addMenu("显示项")
         for pid in ids:
-            act = QAction(provs[pid].name, show)
+            act = QAction(active[pid][0].name, show)
             act.setCheckable(True)
             act.setChecked(pid not in self.prefs.hidden)
             act.triggered.connect(lambda on, p=pid: self._toggle_provider(p, on))
             show.addAction(act)
         order = menu.addMenu("排序")
         for i, pid in enumerate(ids):
-            sub = order.addMenu(provs[pid].name)
+            sub = order.addMenu(active[pid][0].name)
             up = QAction("左移", sub)
             up.setEnabled(i > 0)
             up.triggered.connect(lambda _=False, p=pid: self._move(p, -1))
