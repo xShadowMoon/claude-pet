@@ -172,48 +172,158 @@ def download_and_stage_zip(zip_url, updates_dir=None, sha256_url="", progress_cb
     raise ValueError("压缩包中未找到 claude-pet.exe，已取消更新")
 
 
+def _ps_quote(text):
+    """PowerShell 单引号字面量转义（完全无视 $、%、&、空格与中文路径）。"""
+    return "'" + str(text or "").replace("'", "''") + "'"
+
+
 def write_windows_update_script(stage_root, app_dir=APP_DIR, pid=None, updates_dir=None):
-    """生成 Windows 自更新脚本：等待主进程退出 → 覆盖更新（保留 data 与自定义 assets）→ 重启。"""
+    """生成 Windows PowerShell 自更新脚本：
+    1. 真正等待主进程退出（修复旧版 cmd 下 DETACHED_PROCESS 导致 timeout 立刻失效的问题）；
+    2. 校验 claude-pet.exe 与 python312.dll 已完全解锁后才开始覆盖，绝不半途写坏 _internal；
+    3. 严格保留 data\\、assets\\skins\\ 与用户顶层 assets\\*.gif；
+    4. 更新完成后稳妥重启 claude-pet.exe 并记录完整 update.log。
+    """
     base = updates_dir or os.path.join(DATA_DIR, "updates")
     os.makedirs(base, exist_ok=True)
-    script_path = os.path.join(base, "apply_update.cmd")
+    script_path = os.path.join(base, "apply_update.ps1")
+    log_path = os.path.join(base, "update.log")
     pid_val = int(os.getpid() if pid is None else pid)
 
-    content = (
-        "@echo off\r\n"
-        "chcp 65001 >nul\r\n"
-        "setlocal\r\n"
-        f'set "SRC={stage_root}"\r\n'
-        f'set "DST={app_dir}"\r\n'
-        f'set "PID={pid_val}"\r\n'
-        "echo 正在等待 Claude Pet 退出...\r\n"
-        "for /L %%i in (1,1,30) do (\r\n"
-        '    tasklist /FI "PID eq %PID%" 2>nul | find "%PID%" >nul || goto :apply\r\n'
-        "    timeout /t 1 /nobreak >nul\r\n"
-        ")\r\n"
-        ":apply\r\n"
-        "echo 正在应用更新（保留 data 与自定义角色素材）...\r\n"
-        'if exist "%SRC%\\_internal" robocopy "%SRC%\\_internal" "%DST%\\_internal" /MIR /R:3 /W:1 /NFL /NDL /NJH /NJS >nul\r\n'
-        'if exist "%SRC%\\assets\\default" robocopy "%SRC%\\assets\\default" "%DST%\\assets\\default" /MIR /R:3 /W:1 /NFL /NDL /NJH /NJS >nul\r\n'
-        'if exist "%SRC%\\docs" robocopy "%SRC%\\docs" "%DST%\\docs" /E /R:3 /W:1 /NFL /NDL /NJH /NJS >nul\r\n'
-        'if exist "%SRC%\\assets\\README.md" copy /Y "%SRC%\\assets\\README.md" "%DST%\\assets\\README.md" >nul\r\n'
-        'for %%F in ("%SRC%\\*.*") do copy /Y "%%~fF" "%DST%\\%%~nxF" >nul\r\n'
-        "echo 更新完成，正在重新启动 Claude Pet...\r\n"
-        'start "" "%DST%\\claude-pet.exe"\r\n'
-        'rmdir /S /Q "%SRC%" >nul 2>&1\r\n'
-        "endlocal\r\n"
-        "exit /b 0\r\n"
-    )
-    with open(script_path, "w", encoding="utf-8") as fh:
+    content = f"""$ErrorActionPreference = 'Stop'
+$Src = {_ps_quote(stage_root)}
+$Dst = {_ps_quote(app_dir)}
+$TargetPid = {pid_val}
+$Log = {_ps_quote(log_path)}
+
+function Write-Log([string]$Msg) {{
+    $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    Add-Content -LiteralPath $Log -Value "[$ts] $Msg" -Encoding UTF8 -ErrorAction SilentlyContinue
+}}
+
+function Wait-Unlocked([string]$Path, [int]$MaxSec = 15) {{
+    if (-not (Test-Path -LiteralPath $Path)) {{ return $true }}
+    for ($i = 0; $i -lt ($MaxSec * 2); $i++) {{
+        try {{
+            $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            $fs.Close()
+            return $true
+        }} catch {{
+            Start-Sleep -Milliseconds 500
+        }}
+    }}
+    return $false
+}}
+
+function Invoke-Robocopy([string]$From, [string]$To, [string]$ModeFlag) {{
+    if (-not (Test-Path -LiteralPath $From)) {{ return }}
+    & robocopy $From $To $ModeFlag /R:5 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    $rc = $LASTEXITCODE
+    if ($rc -ge 8) {{
+        throw "robocopy failed ($rc): $From -> $To"
+    }}
+}}
+
+function Copy-FileRetry([string]$From, [string]$To) {{
+    for ($i = 0; $i -lt 8; $i++) {{
+        try {{
+            Copy-Item -LiteralPath $From -Destination $To -Force
+            return
+        }} catch {{
+            if ($i -eq 7) {{ throw }}
+            Start-Sleep -Milliseconds 500
+        }}
+    }}
+}}
+
+Write-Log "=== Start update (PID=$TargetPid) ==="
+Write-Log "SRC=$Src"
+Write-Log "DST=$Dst"
+
+try {{
+    # 1. 等待旧进程完全退出（最长 20 秒，超时后安全兜底结束旧进程）
+    for ($i = 0; $i -lt 40; $i++) {{
+        $proc = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue
+        if (-not $proc) {{ break }}
+        Start-Sleep -Milliseconds 500
+    }}
+    $still = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue
+    if ($still) {{
+        Write-Log "Target PID $TargetPid still alive after 20s, stopping it..."
+        Stop-Process -Id $TargetPid -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 1500
+    }}
+
+    # 2. 确认可执行文件与 Python 运行库已彻底释放锁，否则绝不破坏旧目录
+    $exeDst = Join-Path $Dst 'claude-pet.exe'
+    $pyDll = Join-Path (Join-Path $Dst '_internal') 'python312.dll'
+    if (-not (Wait-Unlocked $exeDst 15)) {{
+        throw "claude-pet.exe is still locked, aborting update safely"
+    }}
+    if (-not (Wait-Unlocked $pyDll 15)) {{
+        throw "_internal\\python312.dll is still locked, aborting update safely"
+    }}
+
+    # 3. 覆盖程序文件（严格保留 data\\、assets\\skins\\ 与用户自定义顶层 assets\\*.gif）
+    Write-Log "Updating _internal..."
+    Invoke-Robocopy (Join-Path $Src '_internal') (Join-Path $Dst '_internal') '/MIR'
+
+    Write-Log "Updating assets\\default..."
+    Invoke-Robocopy (Join-Path (Join-Path $Src 'assets') 'default') (Join-Path (Join-Path $Dst 'assets') 'default') '/MIR'
+
+    Write-Log "Updating docs..."
+    Invoke-Robocopy (Join-Path $Src 'docs') (Join-Path $Dst 'docs') '/E'
+
+    $readmeSrc = Join-Path (Join-Path $Src 'assets') 'README.md'
+    if (Test-Path -LiteralPath $readmeSrc) {{
+        $assetsDst = Join-Path $Dst 'assets'
+        if (-not (Test-Path -LiteralPath $assetsDst)) {{ New-Item -ItemType Directory -Path $assetsDst -Force | Out-Null }}
+        Copy-FileRetry $readmeSrc (Join-Path $assetsDst 'README.md')
+    }}
+
+    Write-Log "Updating top-level executables & scripts..."
+    Get-ChildItem -LiteralPath $Src -File | ForEach-Object {{
+        Copy-FileRetry $_.FullName (Join-Path $Dst $_.Name)
+    }}
+
+    # 4. 等待文件系统与杀软扫描稳定后重启新版桌宠
+    Start-Sleep -Milliseconds 800
+    Write-Log "Launching updated claude-pet.exe..."
+    Start-Process -FilePath $exeDst -WorkingDirectory $Dst
+
+    # 5. 清理临时解压目录
+    Remove-Item -LiteralPath $Src -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Log "=== Update succeeded ==="
+}} catch {{
+    Write-Log "ERROR: $($_.Exception.Message)"
+    # 若安全中止未破坏旧程序，尝试拉起旧程序不让用户无反馈消失
+    $exeFallback = Join-Path $Dst 'claude-pet.exe'
+    if (Test-Path -LiteralPath $exeFallback) {{
+        Start-Process -FilePath $exeFallback -WorkingDirectory $Dst -ErrorAction SilentlyContinue
+    }}
+    exit 1
+}}
+"""
+    # UTF-8 with BOM：确保 Windows 内置 PowerShell 5.1 正确识别中文路径
+    with open(script_path, "w", encoding="utf-8-sig", newline="\r\n") as fh:
         fh.write(content)
     return script_path
 
 
 def launch_windows_update(script_path, app_dir=APP_DIR):
-    flags = 0x00000008 | 0x00000200 if sys.platform.startswith("win") else 0
+    # 使用 CREATE_NO_WINDOW + CREATE_NEW_PROCESS_GROUP，cwd 放在 updates 目录不占用 app_dir 句柄
+    flags = (0x08000000 | 0x00000200) if sys.platform.startswith("win") else 0
+    work_dir = os.path.dirname(os.path.abspath(script_path)) or app_dir
     subprocess.Popen(
-        ["cmd", "/c", script_path],
-        cwd=app_dir,
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy", "Bypass",
+            "-WindowStyle", "Hidden",
+            "-File", script_path,
+        ],
+        cwd=work_dir,
         creationflags=flags,
         close_fds=True,
     )
