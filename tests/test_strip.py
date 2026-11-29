@@ -246,7 +246,8 @@ class StripWidgetTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             # 1. 空 assets/ 时自动回退到内置默认像素角色
-            anim = Animator(tmp, fallback_dir=DEFAULT_ASSET_DIR, pixel_sharp=True)
+            anim = Animator(tmp, fallback_dir=DEFAULT_ASSET_DIR, pixel_sharp=True, skin="default")
+            self.assertEqual(anim.active_skin_id(), "default")
             self.assertFalse(anim.has_custom_assets())
             self.assertTrue(anim.play("06_idle.gif"))
             anim.set_scale(0.5)
@@ -254,13 +255,29 @@ class StripWidgetTests(unittest.TestCase):
             self.assertFalse(pix.isNull())
             self.assertEqual((pix.width(), pix.height()), (120, 120))
 
-            # 2. 只放 1 张自定义 GIF 时，缺失动作自动回退到用户这张图而非混入默认角色
-            custom_idle = os.path.join(tmp, "06_idle.gif")
-            shutil.copy2(os.path.join(DEFAULT_ASSET_DIR, "06_idle.gif"), custom_idle)
-            anim.reload()
-            self.assertTrue(anim.has_custom_assets())
-            self.assertEqual(anim.resolve_path("01_dizzy.gif"), custom_idle)
+            # 2. 保存一套多皮肤到 assets/skins/小猫/（仅放 1 张图），切换后缺动作回退到同皮肤而非默认角色
+            cat_dir = os.path.join(tmp, "skins", "小猫")
+            os.makedirs(cat_dir, exist_ok=True)
+            cat_idle = os.path.join(cat_dir, "06_idle.gif")
+            shutil.copy2(os.path.join(DEFAULT_ASSET_DIR, "06_idle.gif"), cat_idle)
+            ids = [s["id"] for s in anim.available_skins()]
+            self.assertEqual(ids, ["default", "skins/小猫"])
+
+            anim.set_skin("skins/小猫")
+            self.assertEqual(anim.active_skin_id(), "skins/小猫")
+            self.assertEqual(anim.resolve_path("01_dizzy.gif"), cat_idle)
             self.assertTrue(anim.play("01_dizzy.gif"))
+
+            # 3. 根目录兼容旧素材同时存在时，可自由在 default / root / skins/小猫 间切换
+            root_idle = os.path.join(tmp, "06_idle.gif")
+            shutil.copy2(os.path.join(DEFAULT_ASSET_DIR, "06_idle.gif"), root_idle)
+            ids2 = [s["id"] for s in anim.available_skins()]
+            self.assertEqual(ids2, ["default", "root", "skins/小猫"])
+            anim.set_skin("root")
+            self.assertEqual(anim.resolve_path("02_smug.gif"), root_idle)
+            anim.set_skin("default")
+            self.assertEqual(anim.active_skin_id(), "default")
+
             anim.set_pixel_sharp(False)
             self.assertFalse(anim.pixel_sharp)
             anim.release()
