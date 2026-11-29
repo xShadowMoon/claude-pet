@@ -217,6 +217,26 @@ class StripWidgetTests(unittest.TestCase):
         page.cu_name.setText("OR-Edited")
         page._add_custom()
         self.assertTrue(any(c["id"] == cid and c["name"] == "OR-Edited" for c in pet.confs))
+        page.deleteLater()
+        APP.processEvents()
+
+    def test_collapsible_box_toggle(self):
+        from PySide6.QtWidgets import QLabel
+        from petapp.panel import CollapsibleBox
+
+        box = CollapsibleBox("测试折叠", expanded=False)
+        box.body_lay.addWidget(QLabel("内容"))
+        self.assertFalse(box._expanded)
+        self.assertTrue(box.body.isHidden())
+        box.toggle_btn.click()
+        self.assertTrue(box._expanded)
+        self.assertFalse(box.body.isHidden())
+        box.set_expanded(False)
+        self.assertFalse(box._expanded)
+        self.assertTrue(box.body.isHidden())
+        box.close()
+        box.deleteLater()
+        APP.processEvents()
 
 
 if __name__ == "__main__":
