@@ -6,9 +6,9 @@ from . import PollingProvider, ProviderError, register
 
 SECRET_NAME = "antigravity_oauth"
 MODES = {
-    "auto": "自动（本机 CLI 优先，关闭后走 Google 账号）",
-    "rpc": "仅本机 Antigravity CLI / 桌面端",
-    "oauth": "仅 Google 账号直连",
+    "auto": "自动（本机优先）",
+    "rpc": "仅本机 RPC",
+    "oauth": "仅 Google 登录",
 }
 
 

@@ -8,12 +8,15 @@ import sys
 import time
 
 if getattr(sys, "frozen", False):
-    APP_DIR = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
-    DATA_DIR = os.path.join(os.path.dirname(sys.executable), "data")
+    _EXE_DIR = os.path.dirname(sys.executable)
+    _MEI_DIR = getattr(sys, "_MEIPASS", _EXE_DIR)
+    APP_DIR = _EXE_DIR
+    DATA_DIR = os.path.join(_EXE_DIR, "data")
+    ASSET_DIR = os.path.join(_EXE_DIR, "assets") if os.path.isdir(os.path.join(_EXE_DIR, "assets")) else os.path.join(_MEI_DIR, "assets")
 else:
     APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     DATA_DIR = os.path.join(APP_DIR, "data")
-ASSET_DIR = os.path.join(APP_DIR, "assets")
+    ASSET_DIR = os.path.join(APP_DIR, "assets")
 
 
 def claude_home():
@@ -194,6 +197,50 @@ GOOD = (82, 190, 130)
 WARN = (238, 168, 58)
 BAD = (230, 88, 92)
 WEEK = (128, 148, 238)
+
+_THEME = "light"
+THEMES = {
+    "light": {
+        "bg": (255, 247, 250),
+        "card": (255, 253, 254),
+        "box": (255, 247, 250),
+        "border": PINK,
+        "sep": (236, 170, 196, 140),
+        "ink": INK,
+        "muted": MUTED,
+        "accent": ROSE,
+        "bar_bg": (243, 228, 235),
+        "grey": (176, 164, 172),
+        "shadow": (214, 92, 140, 4),
+    },
+    "dark": {
+        "bg": (32, 33, 40),
+        "card": (26, 27, 34),
+        "box": (38, 40, 49),
+        "border": (78, 82, 102),
+        "sep": (92, 96, 118, 150),
+        "ink": (236, 238, 246),
+        "muted": (158, 164, 184),
+        "accent": (240, 132, 174),
+        "bar_bg": (58, 62, 76),
+        "grey": (132, 138, 156),
+        "shadow": (0, 0, 0, 10),
+    },
+}
+
+
+def get_theme():
+    return _THEME
+
+
+def set_theme(name):
+    global _THEME
+    _THEME = "dark" if str(name or "").lower() == "dark" else "light"
+    return _THEME
+
+
+def palette(name=None):
+    return THEMES.get(name or _THEME, THEMES["light"])
 
 
 def remain_rgb(remain):
