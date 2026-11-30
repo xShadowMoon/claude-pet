@@ -72,11 +72,14 @@ def bundled_exe(name):
 
 def script(stem):
     fname = stem + (".cmd" if is_windows() else ".sh")
-    direct = os.path.join(APP_DIR, fname)
-    if os.path.exists(direct):
-        return direct
-    in_scripts = os.path.join(APP_DIR, "scripts", fname)
-    return in_scripts if os.path.exists(in_scripts) else direct
+    for cand in (
+        os.path.join(APP_DIR, "tools", fname),
+        os.path.join(APP_DIR, fname),
+        os.path.join(APP_DIR, "scripts", fname),
+    ):
+        if os.path.exists(cand):
+            return cand
+    return os.path.join(APP_DIR, "tools", fname)
 
 
 def async_hook(event, port):
@@ -197,16 +200,122 @@ def merge(existing, ours):
     return merged
 
 
-def write_settings(path, data):
+def write_settings(path, data, quiet=False):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.exists(path):
         backup = f"{path}.bak-{time.strftime('%Y%m%d-%H%M%S')}"
         shutil.copy2(path, backup)
-        print(f"旧设置已备份到：{backup}")
+        if not quiet:
+            print(f"旧设置已备份到：{backup}")
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
-    print(f"写好了：{path}")
+    if not quiet:
+        print(f"写好了：{path}")
+
+
+def _load_settings_safe(path):
+    """GUI 安全版本：失败时抛 ValueError 而不是 sys.exit。"""
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            text = fh.read().strip()
+        return json.loads(text) if text else {}
+    except Exception as err:
+        raise ValueError(f"无法解析 {path}：{err}") from err
+
+
+def hooks_status(project=False, path=None):
+    """检查 Claude Code settings.json 中是否已安装本桌宠 hooks。"""
+    target = path or settings_path(project)
+    if not os.path.exists(target):
+        return {"installed": False, "count": 0, "path": target, "path_matches": False, "error": ""}
+    try:
+        data = _load_settings_safe(target)
+    except ValueError as err:
+        return {"installed": False, "count": 0, "path": target, "path_matches": False, "error": str(err)}
+    hooks = data.get("hooks") or {}
+    count = 0
+    for groups in hooks.values():
+        for group in groups or []:
+            for h in group.get("hooks", []):
+                if MARKER in json.dumps(h, ensure_ascii=False):
+                    count += 1
+    notify = script("claude-pet-notify")
+    text = json.dumps(hooks, ensure_ascii=False)
+    matches = bool(count) and (notify in text or notify.replace("\\", "\\\\") in text)
+    return {
+        "installed": count > 0,
+        "count": count,
+        "path": target,
+        "path_matches": matches,
+        "error": "",
+    }
+
+
+def is_hooks_installed(project=False, path=None):
+    """返回当前是否已连接 Claude Code hooks。"""
+    return bool(hooks_status(project=project, path=path).get("installed"))
+
+
+def install_hooks_api(port=DEFAULT_PORT, approve=True, statusline=True, project=False, path=None):
+    """应用内一键安装 Claude Code hooks，返回 (ok, message)，永不调用 sys.exit。"""
+    target = path or settings_path(project)
+    for stem in ("claude-pet-notify", "claude-pet-ask"):
+        s_path = script(stem)
+        if not os.path.exists(s_path):
+            return False, f"找不到通知脚本：{s_path}"
+        if not is_windows():
+            try:
+                os.chmod(s_path, 0o755)
+            except Exception:
+                pass
+    try:
+        data = _load_settings_safe(target)
+    except ValueError as err:
+        return False, str(err)
+
+    ours = build_hooks(port, approve=approve)
+    data["hooks"] = strip_ours(data.get("hooks", {}))
+    ours_statusline = MARKER in json.dumps(data.get("statusLine") or {})
+    data["hooks"] = merge(data["hooks"], ours)
+    if statusline:
+        if "statusLine" not in data or ours_statusline:
+            data["statusLine"] = statusline_entry(port)
+    elif ours_statusline:
+        data.pop("statusLine", None)
+    try:
+        write_settings(target, data, quiet=True)
+        write_wake_script()
+    except Exception as err:
+        return False, f"写入配置失败：{err}"
+
+    count = sum(len(v) for v in ours.values())
+    warn = "（注意：未检测到 curl，请确认系统已安装 curl）" if shutil.which("curl") is None else ""
+    return True, f"已连接 Claude Code（写入 {count} 条通知，端口 {port}）{warn}"
+
+
+def remove_hooks_api(project=False, path=None):
+    """应用内一键卸载本桌宠写入的 Claude Code hooks，返回 (ok, message)。"""
+    target = path or settings_path(project)
+    if not os.path.exists(target):
+        return True, "未找到 Claude Code 配置文件，无需断开"
+    try:
+        data = _load_settings_safe(target)
+    except ValueError as err:
+        return False, str(err)
+
+    data["hooks"] = strip_ours(data.get("hooks", {}))
+    if not data["hooks"]:
+        data.pop("hooks", None)
+    if MARKER in json.dumps(data.get("statusLine") or {}):
+        data.pop("statusLine", None)
+    try:
+        write_settings(target, data, quiet=True)
+    except Exception as err:
+        return False, f"写入配置失败：{err}"
+    return True, "已断开 Claude Code 联动（未动你自己的其他配置）"
 
 
 def main():

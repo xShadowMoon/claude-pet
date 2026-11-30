@@ -19,6 +19,7 @@ COMMON_HIDDEN = [
     "petapp.providers.custom",
     "petapp.sprite_slicer",
     "petapp.updater",
+    "petapp.onboarding",
 ]
 
 CLI_HIDDEN = COMMON_HIDDEN + [
@@ -142,6 +143,7 @@ exe_gui = EXE(
     [],
     exclude_binaries=True,
     name="claude-pet",
+    icon="../assets/default/app.ico",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -156,6 +158,7 @@ exe_cli = EXE(
     [],
     exclude_binaries=True,
     name="claude-pet-cli",
+    icon="../assets/default/app.ico",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

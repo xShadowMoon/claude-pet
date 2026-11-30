@@ -2,6 +2,14 @@
 
 All notable changes to Claude Pet are documented in this file.
 
+## v0.4.8 (2026-11-30)
+- **feat(onboarding)**: Added first-launch local AI auto-discovery (`~/.claude`, `~/.codex`, Antigravity) and a 1-screen themed Welcome card (`src/petapp/onboarding.py`) with 1-click in-app Claude Code connection (no `.bat` scripts required).
+- **feat(settings)**: Simplified Settings (`⚙`) into beginner-first top-level cards (3×3 visual skin editor, 6 everyday switches, 1-click Claude Code connect/disconnect & GUI self-check, version & update) while folding power-user knobs into a collapsed `🔧 高级选项` drawer.
+- **feat(updater)**: Added silent daily background update checks (once per 24h) with a subtle `⚙•` badge and one-time gentle bubble when a newer release is available, plus `tools/` mirroring in `apply_update.ps1`.
+- **feat(packaging)**: Embedded a custom multi-size pixel `app.ico` into `claude-pet.exe` and `claude-pet-cli.exe`, and moved helper `.bat`/`.cmd` scripts into `tools/` inside the portable ZIP for a clean root directory.
+- **fix(ui)**: Fixed horizontal text cutoff on the Settings page after switching light/dark theme via `_FitScrollArea` width clamping and horizontal `QSizePolicy.Ignored` on skin controls.
+- **fix(assets)**: Regenerated `assets/default/06_idle.gif` blink frame 3 directly on the base sprite grid so the character no longer jumps in scale when blinking.
+
 ## v0.4.7 (2026-11-29)
 - **fix(updater)**: Replaced detached `cmd.exe` updater (`timeout` failure without console) with a UTF-8 BOM PowerShell self-updater (`apply_update.ps1`) that reliably waits for process exit, verifies `claude-pet.exe` & `_internal\python312.dll` unlock before copying, logs to `data\updates\update.log`, and cleanly restarts.
 - **fix(tray)**: Hide system tray icon cleanly on `quit_app()` to prevent ghost tray icons on Windows restart.

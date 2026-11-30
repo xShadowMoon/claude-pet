@@ -52,6 +52,7 @@ QPushButton#tab:hover:!checked { background: rgb(253, 240, 245); }
 QPushButton#iconTab { border: none; padding: 4px 7px; border-radius: 9px; color: rgb(150, 128, 140); background: transparent; font-size: 14px; min-width: 24px; }
 QPushButton#iconTab:checked { background: rgb(252, 228, 238); color: rgb(214, 92, 140); }
 QPushButton#iconTab:hover:!checked { background: rgb(253, 240, 245); color: rgb(214, 92, 140); }
+QPushButton#iconTab[hasUpdate="true"] { color: rgb(214, 72, 124); font-weight: 700; }
 QPushButton#providerTab { border: 1px solid rgb(242, 213, 227); border-radius: 10px; padding: 5px 9px; font-size: 13px; font-weight: 700; background: rgb(255, 249, 252); color: rgb(140, 120, 132); }
 QPushButton#providerTab:hover:!checked { background: rgb(253, 240, 245); color: rgb(110, 86, 98); }
 QPushButton#providerTab:checked { background: rgb(252, 228, 238); border-color: rgb(236, 170, 196); color: rgb(214, 92, 140); }
@@ -60,15 +61,18 @@ QPushButton#providerTab[kind="antigravity"]:checked { background: rgb(232, 244, 
 QPushButton#providerTab[kind="deepseek"]:checked { background: rgb(236, 240, 255); border-color: rgb(164, 180, 240); color: rgb(72, 102, 210); }
 QPushButton#providerTab[kind="custom"]:checked { background: rgb(232, 248, 240); border-color: rgb(144, 214, 178); color: rgb(42, 146, 94); }
 QPushButton#providerTab[kind="manage"] { padding: 5px 8px; min-width: 28px; }
-QToolButton#slotBtn { border: 1px solid rgb(244, 216, 229); border-radius: 10px; padding: 5px 4px; background: rgb(255, 252, 254); color: rgb(104, 84, 96); font-size: 11px; }
+QToolButton#slotBtn { border: 1px solid rgb(244, 216, 229); border-radius: 10px; padding: 4px 2px; background: rgb(255, 252, 254); color: rgb(104, 84, 96); font-size: 11px; }
 QToolButton#slotBtn:hover { border-color: rgb(228, 138, 174); background: rgb(253, 238, 245); color: rgb(214, 92, 140); }
 QPushButton#icon { border: none; border-radius: 9px; padding: 3px 6px; color: rgb(150, 128, 140); background: transparent; font-size: 14px; min-width: 22px; }
 QPushButton#icon:hover { background: rgb(252, 228, 238); color: rgb(214, 92, 140); }
 QPushButton#collapseBtn { border: none; background: transparent; text-align: left; font-size: 13px; font-weight: 700; color: rgb(72, 56, 66); padding: 2px 0; }
 QPushButton#collapseBtn:hover { color: rgb(214, 92, 140); }
-QPushButton#smallBtn { border: 1px solid rgb(242, 213, 227); border-radius: 8px; padding: 3px 9px; background: rgb(255, 249, 252); color: rgb(72, 56, 66); font-size: 12px; }
+QPushButton#smallBtn { border: 1px solid rgb(242, 213, 227); border-radius: 8px; padding: 3px 8px; background: rgb(255, 249, 252); color: rgb(72, 56, 66); font-size: 12px; }
 QPushButton#smallBtn:hover { background: rgb(252, 228, 238); border-color: rgb(236, 170, 196); color: rgb(214, 92, 140); }
 QPushButton#smallBtn:disabled { color: rgb(190, 175, 184); border-color: rgb(245, 228, 235); }
+QPushButton#primary { border: 1px solid rgb(224, 106, 152); border-radius: 9px; padding: 5px 12px; background: rgb(232, 118, 162); color: white; font-size: 12px; font-weight: 700; }
+QPushButton#primary:hover { background: rgb(218, 96, 144); border-color: rgb(206, 84, 132); }
+QPushButton#primary:disabled { background: rgb(238, 190, 208); border-color: rgb(238, 190, 208); }
 QLineEdit, QPlainTextEdit, QComboBox, QDoubleSpinBox { background: white; border: 1px solid rgb(242, 213, 227); border-radius: 8px; padding: 3px 6px; }
 QLineEdit:focus, QPlainTextEdit:focus { border-color: rgb(236, 170, 196); }
 QPushButton#soft { border: 1px solid rgb(242, 213, 227); border-radius: 10px; padding: 4px 12px; background: rgb(255, 249, 252); color: rgb(214, 92, 140); }
@@ -105,6 +109,7 @@ QPushButton#tab:hover:!checked { background: rgb(44, 46, 58); }
 QPushButton#iconTab { border: none; padding: 4px 7px; border-radius: 9px; color: rgb(158, 164, 184); background: transparent; font-size: 14px; min-width: 24px; }
 QPushButton#iconTab:checked { background: rgb(56, 40, 54); color: rgb(240, 132, 174); }
 QPushButton#iconTab:hover:!checked { background: rgb(44, 46, 58); color: rgb(240, 132, 174); }
+QPushButton#iconTab[hasUpdate="true"] { color: rgb(248, 136, 180); font-weight: 700; }
 QPushButton#providerTab { border: 1px solid rgb(58, 62, 80); border-radius: 10px; padding: 5px 9px; font-size: 13px; font-weight: 700; background: rgb(33, 35, 44); color: rgb(164, 170, 190); }
 QPushButton#providerTab:hover:!checked { background: rgb(44, 46, 58); color: rgb(236, 238, 246); }
 QPushButton#providerTab:checked { background: rgb(56, 40, 54); border-color: rgb(180, 96, 132); color: rgb(240, 132, 174); }
@@ -113,15 +118,18 @@ QPushButton#providerTab[kind="antigravity"]:checked { background: rgb(32, 46, 66
 QPushButton#providerTab[kind="deepseek"]:checked { background: rgb(36, 40, 68); border-color: rgb(104, 124, 212); color: rgb(152, 174, 255); }
 QPushButton#providerTab[kind="custom"]:checked { background: rgb(30, 52, 44); border-color: rgb(78, 166, 124); color: rgb(108, 218, 158); }
 QPushButton#providerTab[kind="manage"] { padding: 5px 8px; min-width: 28px; }
-QToolButton#slotBtn { border: 1px solid rgb(62, 66, 86); border-radius: 10px; padding: 5px 4px; background: rgb(28, 30, 38); color: rgb(198, 204, 220); font-size: 11px; }
+QToolButton#slotBtn { border: 1px solid rgb(62, 66, 86); border-radius: 10px; padding: 4px 2px; background: rgb(28, 30, 38); color: rgb(198, 204, 220); font-size: 11px; }
 QToolButton#slotBtn:hover { border-color: rgb(198, 108, 148); background: rgb(50, 38, 50); color: rgb(240, 132, 174); }
 QPushButton#icon { border: none; border-radius: 9px; padding: 3px 6px; color: rgb(158, 164, 184); background: transparent; font-size: 14px; min-width: 22px; }
 QPushButton#icon:hover { background: rgb(50, 53, 66); color: rgb(240, 132, 174); }
 QPushButton#collapseBtn { border: none; background: transparent; text-align: left; font-size: 13px; font-weight: 700; color: rgb(236, 238, 246); padding: 2px 0; }
 QPushButton#collapseBtn:hover { color: rgb(240, 132, 174); }
-QPushButton#smallBtn { border: 1px solid rgb(72, 76, 96); border-radius: 8px; padding: 3px 9px; background: rgb(40, 42, 54); color: rgb(228, 232, 244); font-size: 12px; }
+QPushButton#smallBtn { border: 1px solid rgb(72, 76, 96); border-radius: 8px; padding: 3px 8px; background: rgb(40, 42, 54); color: rgb(228, 232, 244); font-size: 12px; }
 QPushButton#smallBtn:hover { background: rgb(56, 40, 54); border-color: rgb(180, 96, 132); color: rgb(240, 132, 174); }
 QPushButton#smallBtn:disabled { color: rgb(104, 108, 126); border-color: rgb(52, 55, 68); background: rgb(30, 32, 40); }
+QPushButton#primary { border: 1px solid rgb(214, 104, 150); border-radius: 9px; padding: 5px 12px; background: rgb(218, 106, 152); color: white; font-size: 12px; font-weight: 700; }
+QPushButton#primary:hover { background: rgb(232, 120, 166); border-color: rgb(232, 120, 166); }
+QPushButton#primary:disabled { background: rgb(74, 56, 66); border-color: rgb(74, 56, 66); color: rgb(140, 124, 134); }
 QLineEdit, QPlainTextEdit, QComboBox, QDoubleSpinBox { background: rgb(24, 26, 33); color: rgb(236, 238, 246); border: 1px solid rgb(72, 76, 96); border-radius: 8px; padding: 3px 6px; }
 QLineEdit:focus, QPlainTextEdit:focus { border-color: rgb(240, 132, 174); }
 QComboBox QAbstractItemView { background: rgb(32, 34, 42); color: rgb(236, 238, 246); selection-background-color: rgb(56, 40, 54); }
@@ -2280,12 +2288,33 @@ class ProvidersPage(QWidget):
         self.ds_where.setText(("已保存 · " + where) if saved else "未保存密钥")
 
 
+class _FitScrollArea(QScrollArea):
+    """始终把内容区宽度锁定在视口内，防止切换 QSS 主题后 Qt 6 把子控件撑宽截断右边界。"""
+
+    def sync_width(self):
+        w = self.widget()
+        vw = self.viewport().width()
+        if w is None or vw <= 0:
+            return
+        w.setMaximumWidth(vw)
+        lay = w.layout()
+        if lay is not None:
+            lay.invalidate()
+            lay.activate()
+        w.resize(vw, max(w.sizeHint().height(), self.viewport().height()))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.sync_width()
+
+
 class SettingsPage(QWidget):
-    """统一设置页：把分散在右键子菜单的全部选项集中到一个可滚动页面，改动即时生效。"""
+    """统一设置页：常用功能置顶精简，技术与进阶开关收纳进「高级选项」折叠区，改动即时生效。"""
 
     def __init__(self, pet):
         super().__init__()
         self.pet = pet
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
@@ -2296,6 +2325,9 @@ class SettingsPage(QWidget):
         skin_row.setSpacing(6)
         skin_row.addWidget(make_label("皮肤", "sub"))
         self.skin_cb = QComboBox()
+        self.skin_cb.setMinimumWidth(0)
+        self.skin_cb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.skin_cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.skin_cb.currentIndexChanged.connect(self._on_skin)
         skin_row.addWidget(self.skin_cb, 1)
         self.rename_skin_btn = self._btn("✏ 改名", lambda: self._call("rename_current_skin", self.skin_cb.currentData()))
@@ -2312,25 +2344,26 @@ class SettingsPage(QWidget):
         self.skin_slot_btns = {}
         slot_grid = QGridLayout()
         slot_grid.setContentsMargins(0, 2, 0, 2)
-        slot_grid.setHorizontalSpacing(6)
-        slot_grid.setVerticalSpacing(6)
+        slot_grid.setHorizontalSpacing(5)
+        slot_grid.setVerticalSpacing(5)
         for idx, (fname, label, tip) in enumerate(SKIN_SLOTS):
             btn = QToolButton()
             btn.setObjectName("slotBtn")
             btn.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-            btn.setIconSize(QSize(44, 44))
+            btn.setIconSize(QSize(40, 40))
             btn.setText(label)
             btn.setToolTip(f"{label}：{tip}\n点击直接选择图片替换")
             btn.setCursor(Qt.PointingHandCursor)
-            btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            btn.setMinimumHeight(74)
+            btn.setMinimumWidth(0)
+            btn.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            btn.setMinimumHeight(70)
             btn.clicked.connect(lambda _=False, f=fname, lb=label: self._call("replace_skin_slot_interactive", f, lb))
             self.skin_slot_btns[fname] = btn
             slot_grid.addWidget(btn, idx // 3, idx % 3)
         look.body_lay.addLayout(slot_grid)
 
         art_row = QHBoxLayout()
-        art_row.setSpacing(6)
+        art_row.setSpacing(5)
         art_row.addWidget(self._btn("✨ 精灵表", lambda: self._call("import_sprite_sheet")))
         art_row.addWidget(self._btn("📁 文件夹", lambda: self._call("import_skin_folder")))
         art_row.addWidget(self._btn("📂 目录", lambda: self._call("open_assets_dir")))
@@ -2341,7 +2374,7 @@ class SettingsPage(QWidget):
         look.body_lay.addLayout(art_row)
 
         row_theme = QHBoxLayout()
-        row_theme.setSpacing(6)
+        row_theme.setSpacing(5)
         self.theme_light = self._btn("☀ 浅粉", lambda: self._set_theme("light"))
         self.theme_dark = self._btn("☾ 暗夜", lambda: self._set_theme("dark"))
         row_theme.addWidget(self.theme_light)
@@ -2349,88 +2382,89 @@ class SettingsPage(QWidget):
         row_theme.addStretch(1)
         row_theme.addWidget(make_label("缩放", "sub"))
         self.scale_cb = QComboBox()
+        self.scale_cb.setMinimumWidth(0)
         for s in (0.35, 0.5, 0.7, 0.9, 1.15):
             self.scale_cb.addItem(f"{int(s * 100)}%", s)
         self.scale_cb.currentIndexChanged.connect(self._on_scale)
         row_theme.addWidget(self.scale_cb)
         look.body_lay.addLayout(row_theme)
-
-        pos_row = QHBoxLayout()
-        pos_row.setSpacing(6)
-        self.chk_sharp = self._chk("像素锐利", lambda on: self._call("set_pixel_sharp", on))
-        self.chk_sharp.setToolTip("邻近插值缩放，像素画不发糊")
-        pos_row.addWidget(self.chk_sharp, 1)
-        pos_row.addWidget(self._btn("↘ 归位", lambda: self._call("reset_position")))
-        look.body_lay.addLayout(pos_row)
         lay.addWidget(look)
 
-        # ---- 2. 显示与顶部额度条 ----
-        disp = CollapsibleBox("🖥 显示与额度条", expanded=True)
-        dg = QGridLayout()
-        dg.setContentsMargins(0, 0, 0, 0)
-        dg.setHorizontalSpacing(10)
-        dg.setVerticalSpacing(4)
+        # ---- 2. 常用设置（高频开关 + 一键连接 Claude Code + 自检） ----
+        common = CollapsibleBox("⚡ 常用设置", expanded=True)
+        cg = QGridLayout()
+        cg.setContentsMargins(0, 0, 0, 0)
+        cg.setHorizontalSpacing(8)
+        cg.setVerticalSpacing(4)
+        self.chk_boot = self._chk("开机自启", lambda on: self._call("set_autostart", on))
         self.chk_on_top = self._toggle_chk("总在最前", "on_top", "on_top")
-        self.chk_bubble = self._toggle_chk("气泡", "bubble_on", "bubble")
-        self.chk_hud = self._toggle_chk("悬停血条", "hud_on", "hud")
-        self.chk_walk_art = self._toggle_chk("跑步动画", "use_walk_art", "walk_art")
-        self.chk_privacy = self._toggle_chk("隐私模式", "privacy", "privacy")
         self.chk_strip = self._chk("顶部额度条", lambda on: self._call("set_strip_on", on))
-        self.chk_strip_hide = self._chk("贴边收起", self._on_strip_auto_hide)
-        self.chk_strip_cd = self._chk("重置倒计时", self._on_strip_countdown)
+        self.chk_bubble = self._toggle_chk("显示气泡", "bubble_on", "bubble")
+        self.chk_hud = self._toggle_chk("悬停血条", "hud_on", "hud")
+        self.chk_dnd = self._toggle_chk("勿扰模式", "dnd", "dnd")
         for idx, cb in enumerate((
-            self.chk_on_top, self.chk_bubble,
-            self.chk_hud, self.chk_walk_art,
-            self.chk_strip, self.chk_strip_hide,
-            self.chk_strip_cd, self.chk_privacy,
+            self.chk_boot, self.chk_on_top,
+            self.chk_strip, self.chk_bubble,
+            self.chk_hud, self.chk_dnd,
         )):
-            dg.addWidget(cb, idx // 2, idx % 2)
-        disp.body_lay.addLayout(dg)
-        lay.addWidget(disp)
+            cg.addWidget(cb, idx // 2, idx % 2)
+        common.body_lay.addLayout(cg)
 
-        # ---- 3. 行为与提醒 ----
-        beh = CollapsibleBox("⚡ 行为与提醒", expanded=True)
-        bg = QGridLayout()
-        bg.setContentsMargins(0, 0, 0, 0)
-        bg.setHorizontalSpacing(10)
-        bg.setVerticalSpacing(4)
+        conn_row = QHBoxLayout()
+        conn_row.setSpacing(6)
+        self.claude_conn_label = make_label("⚪ Claude Code 未连接", "sub")
+        conn_row.addWidget(self.claude_conn_label, 1)
+        self.claude_conn_btn = self._btn("⚡ 一键连接", self._on_claude_conn)
+        conn_row.addWidget(self.claude_conn_btn)
+        common.body_lay.addLayout(conn_row)
+
+        quick_row = QHBoxLayout()
+        quick_row.setSpacing(5)
+        self.self_check_btn = self._btn("🩺 一键体检", lambda: self._call("run_self_check_gui"))
+        self.self_check_btn.setToolTip("检查素材、Claude Code 连接与本地端口状态")
+        quick_row.addWidget(self.self_check_btn)
+        quick_row.addWidget(self._btn("↘ 桌宠归位", lambda: self._call("reset_position")))
+        quick_row.addWidget(self._btn("👋 引导", lambda: self._call("show_welcome_dialog")))
+        quick_row.addStretch(1)
+        common.body_lay.addLayout(quick_row)
+        lay.addWidget(common)
+
+        # ---- 3. 版本与更新 ----
+        upd_box = CollapsibleBox("⬆ 版本与更新", expanded=True)
+        upd_row = QHBoxLayout()
+        upd_row.setSpacing(6)
+        mode_text = "便携版" if getattr(sys, "frozen", False) else "源码版"
+        upd_row.addWidget(make_label(f"v{APP_VERSION} · {mode_text}", "chip"))
+        upd_row.addStretch(1)
+        self.update_btn = self._btn("⬆ 检查更新", lambda: self._call("check_updates"))
+        upd_row.addWidget(self.update_btn)
+        upd_box.body_lay.addLayout(upd_row)
+
+        self.update_status = make_label("每天静默检查，更新自动保留数据与皮肤", "tiny", wrap=True)
+        upd_box.body_lay.addWidget(self.update_status)
+        lay.addWidget(upd_box)
+
+        # ---- 4. 高级选项（默认折叠，让小白界面清爽无压力） ----
+        self.advanced_box = CollapsibleBox("🔧 高级选项", expanded=False)
+        adv = self.advanced_box.body_lay
+
+        ag = QGridLayout()
+        ag.setContentsMargins(0, 0, 0, 0)
+        ag.setHorizontalSpacing(8)
+        ag.setVerticalSpacing(4)
+        self.chk_sharp = self._chk("像素锐利", lambda on: self._call("set_pixel_sharp", on))
+        self.chk_sharp.setToolTip("邻近插值缩放，像素画不发糊")
+        self.chk_walk_art = self._toggle_chk("跑步动画", "use_walk_art", "walk_art")
         self.chk_wander = self._toggle_chk("自己溜达", "wander_on", "wander")
         self.chk_follow = self._toggle_chk("跟随鼠标", "follow_on", "follow")
         self.chk_physics = self._toggle_chk("可抛掷", "physics_on", "physics")
+        self.chk_privacy = self._toggle_chk("隐私模式", "privacy", "privacy")
+        self.chk_strip_hide = self._chk("贴边收起", self._on_strip_auto_hide)
+        self.chk_strip_cd = self._chk("重置倒计时", self._on_strip_countdown)
         self.chk_qalert = self._toggle_chk("额度提醒", "quota_alerts_on", "quota_alerts")
         self.chk_ambient = self._toggle_chk("本地感知", "ambient_on", "ambient")
         self.chk_sit = self._toggle_chk("久坐提醒", "sit_reminder_on", "sit_reminder")
         self.chk_sound = self._toggle_chk("提示音", "sound_on", "sound")
-        self.chk_dnd = self._toggle_chk("勿扰模式", "dnd", "dnd")
-        for idx, cb in enumerate((
-            self.chk_wander, self.chk_follow,
-            self.chk_physics, self.chk_qalert,
-            self.chk_ambient, self.chk_sit,
-            self.chk_sound, self.chk_dnd,
-        )):
-            bg.addWidget(cb, idx // 2, idx % 2)
-        beh.body_lay.addLayout(bg)
-
-        focus_row = QHBoxLayout()
-        focus_row.setSpacing(6)
-        focus_row.addWidget(make_label("⏱ 专注", "sub"))
-        self.focus_cb = QComboBox()
-        self.focus_cb.addItem("关闭", 0)
-        for m in (15, 25, 45, 60):
-            self.focus_cb.addItem(f"{m} 分钟", m)
-        self.focus_cb.currentIndexChanged.connect(self._on_focus)
-        focus_row.addWidget(self.focus_cb)
-        self.focus_status = make_label("", "tiny")
-        focus_row.addWidget(self.focus_status, 1)
-        beh.body_lay.addLayout(focus_row)
-        lay.addWidget(beh)
-
-        # ---- 4. Claude / Codex / 多设备同步 ----
-        link = CollapsibleBox("🔌 联动与同步", expanded=False)
-        lg = QGridLayout()
-        lg.setContentsMargins(0, 0, 0, 0)
-        lg.setHorizontalSpacing(10)
-        lg.setVerticalSpacing(4)
         self.chk_codex = self._toggle_chk("跟随 Codex", "codex_on", "codex")
         self.chk_approvals = self._toggle_chk("桌宠审批", "approvals_on", "approvals")
         self.chk_autowake = self._chk("自动唤醒", lambda on: self._call("set_autowake", on))
@@ -2438,64 +2472,71 @@ class SettingsPage(QWidget):
         self.chk_cli_fb = self._toggle_chk("CLI 兜底", "cli_fallback_on", "cli_fallback")
         self.chk_sync = self._chk("同步中心", lambda on: self._call("set_sync_hub", on))
         for idx, cb in enumerate((
+            self.chk_sharp, self.chk_walk_art,
+            self.chk_wander, self.chk_follow,
+            self.chk_physics, self.chk_privacy,
+            self.chk_strip_hide, self.chk_strip_cd,
+            self.chk_qalert, self.chk_ambient,
+            self.chk_sit, self.chk_sound,
             self.chk_codex, self.chk_approvals,
             self.chk_autowake, self.chk_fetch,
             self.chk_cli_fb, self.chk_sync,
         )):
-            lg.addWidget(cb, idx // 2, idx % 2)
-        link.body_lay.addLayout(lg)
+            ag.addWidget(cb, idx // 2, idx % 2)
+        adv.addLayout(ag)
+
+        focus_row = QHBoxLayout()
+        focus_row.setSpacing(6)
+        focus_row.addWidget(make_label("⏱ 专注", "sub"))
+        self.focus_cb = QComboBox()
+        self.focus_cb.setMinimumWidth(0)
+        self.focus_cb.addItem("关闭", 0)
+        for m in (15, 25, 45, 60):
+            self.focus_cb.addItem(f"{m} 分钟", m)
+        self.focus_cb.currentIndexChanged.connect(self._on_focus)
+        focus_row.addWidget(self.focus_cb)
+        self.focus_status = make_label("", "tiny")
+        focus_row.addWidget(self.focus_status, 1)
+        adv.addLayout(focus_row)
 
         t_row = QHBoxLayout()
-        t_row.setSpacing(6)
+        t_row.setSpacing(5)
         t_row.addWidget(make_label("审批超时", "sub"))
         self.wait_cb = QComboBox()
+        self.wait_cb.setMinimumWidth(0)
         for sec, label in ((60, "1 分钟"), (120, "2 分钟"), (300, "5 分钟"), (0, "不取消")):
             self.wait_cb.addItem(label, sec)
         self.wait_cb.currentIndexChanged.connect(self._on_wait)
-        t_row.addWidget(self.wait_cb)
+        t_row.addWidget(self.wait_cb, 1)
         t_row.addWidget(make_label("闲置", "sub"))
         self.clean_cb = QComboBox()
+        self.clean_cb.setMinimumWidth(0)
         for mins, label in ((15, "15 分"), (30, "30 分"), (60, "1 小时"), (0, "不收起")):
             self.clean_cb.addItem(label, mins)
         self.clean_cb.currentIndexChanged.connect(self._on_clean)
-        t_row.addWidget(self.clean_cb)
-        link.body_lay.addLayout(t_row)
+        t_row.addWidget(self.clean_cb, 1)
+        adv.addLayout(t_row)
 
         sync_row = QHBoxLayout()
-        sync_row.setSpacing(6)
+        sync_row.setSpacing(5)
         self.sync_info_btn = self._btn("🔑 地址密钥", lambda: self._call("show_sync_info"))
         self.sync_rot_btn = self._btn("↻ 重置密钥", lambda: self._call("rotate_sync_secret"))
         sync_row.addWidget(self.sync_info_btn)
         sync_row.addWidget(self.sync_rot_btn)
         sync_row.addWidget(self._btn("📂 外部目录", lambda: self._call("add_extra_root")))
         sync_row.addStretch(1)
-        link.body_lay.addLayout(sync_row)
-        lay.addWidget(link)
+        adv.addLayout(sync_row)
 
-        # ---- 5. 系统与快速更新 ----
-        sys_box = CollapsibleBox("⚙ 系统与更新", expanded=True)
-        top_sys = QHBoxLayout()
-        top_sys.setSpacing(6)
-        self.chk_boot = self._chk("开机自启", lambda on: self._call("set_autostart", on))
-        top_sys.addWidget(self.chk_boot)
-        top_sys.addStretch(1)
-        mode_text = "便携版" if getattr(sys, "frozen", False) else "源码版"
-        top_sys.addWidget(make_label(f"v{APP_VERSION} · {mode_text}", "chip"))
-        sys_box.body_lay.addLayout(top_sys)
+        misc_row = QHBoxLayout()
+        misc_row.setSpacing(5)
+        misc_row.addWidget(self._btn("📂 数据目录", lambda: self._call("open_data_dir")))
+        misc_row.addWidget(self._btn("↻ 重启桌宠", lambda: self._call("restart_app")))
+        misc_row.addStretch(1)
+        adv.addLayout(misc_row)
 
-        act_row = QHBoxLayout()
-        act_row.setSpacing(6)
-        self.update_btn = self._btn("⬆ 检查更新", lambda: self._call("check_updates"))
-        act_row.addWidget(self.update_btn)
-        act_row.addWidget(self._btn("📂 数据目录", lambda: self._call("open_data_dir")))
-        act_row.addWidget(self._btn("↻ 重启", lambda: self._call("restart_app")))
-        act_row.addStretch(1)
-        sys_box.body_lay.addLayout(act_row)
-
-        self.update_status = make_label("一键更新自动保留数据与皮肤", "tiny", wrap=True)
-        sys_box.body_lay.addWidget(self.update_status)
-        lay.addWidget(sys_box)
+        lay.addWidget(self.advanced_box)
         lay.addStretch(1)
+        self._claude_connected = False
 
     def _btn(self, text, slot):
         b = QPushButton(text)
@@ -2517,6 +2558,12 @@ class SettingsPage(QWidget):
         if callable(fn):
             fn(*args)
         self.refresh()
+
+    def _on_claude_conn(self):
+        if self._claude_connected:
+            self._call("disconnect_claude_hooks")
+        else:
+            self._call("connect_claude_hooks")
 
     def _set_theme(self, mode):
         self._call("set_theme_mode", mode)
@@ -2577,6 +2624,28 @@ class SettingsPage(QWidget):
         self.update_status.setText(text)
         self.update_btn.setEnabled(not busy)
 
+    def _refresh_claude_status(self):
+        from . import install_hooks
+        try:
+            st = install_hooks.hooks_status()
+        except Exception:
+            st = {"installed": False, "path_matches": False}
+        connected = bool(st.get("installed"))
+        self._claude_connected = connected
+        if connected and st.get("path_matches", True):
+            self.claude_conn_label.setText("🟢 Claude Code 已连接")
+            set_role(self.claude_conn_label, "good")
+            self.claude_conn_btn.setText("断开")
+        elif connected:
+            self.claude_conn_label.setText("🟡 已连接（路径变动，建议重连）")
+            set_role(self.claude_conn_label, "warn")
+            self.claude_conn_btn.setText("重新连接")
+            self._claude_connected = False
+        else:
+            self.claude_conn_label.setText("⚪ Claude Code 未连接")
+            set_role(self.claude_conn_label, "sub")
+            self.claude_conn_btn.setText("⚡ 一键连接")
+
     def refresh(self):
         pet = self.pet
         t = get_theme()
@@ -2605,6 +2674,8 @@ class SettingsPage(QWidget):
         self.del_skin_btn.setEnabled(str(cur_skin).startswith("skins/"))
         self.rename_skin_btn.setText("✏ 改名" if str(cur_skin).startswith("skins/") else "💾 另存")
         self._refresh_skin_slots(anim, cur_skin)
+
+        self._refresh_claude_status()
 
         self._sync_chk(self.chk_on_top, getattr(pet, "on_top", True))
         self._sync_chk(self.chk_bubble, getattr(pet, "bubble_on", True))
@@ -2647,6 +2718,22 @@ class SettingsPage(QWidget):
 
         boot_fn = getattr(pet, "autostart_enabled", None)
         self._sync_chk(self.chk_boot, boot_fn() if callable(boot_fn) else False)
+
+        avail = getattr(pet, "_available_update", None)
+        if avail and avail.get("has_update"):
+            tag = avail.get("tag") or f"v{avail.get('latest', '')}"
+            self.update_btn.setText(f"⬆ 更新 {tag}")
+            if self.update_btn.objectName() != "primary":
+                self.update_btn.setObjectName("primary")
+                self.update_btn.style().unpolish(self.update_btn)
+                self.update_btn.style().polish(self.update_btn)
+        else:
+            self.update_btn.setText("⬆ 检查更新")
+            if self.update_btn.objectName() != "smallBtn":
+                self.update_btn.setObjectName("smallBtn")
+                self.update_btn.style().unpolish(self.update_btn)
+                self.update_btn.style().polish(self.update_btn)
+
         upd_msg = getattr(pet, "_update_status_text", "")
         upd_busy = bool(getattr(pet, "_updater", None) and pet._updater.is_busy())
         if upd_msg:
@@ -2680,7 +2767,7 @@ class SettingsPage(QWidget):
                 continue
             pix = QPixmap(p)
             if not pix.isNull():
-                thumb = pix.scaled(44, 44, Qt.KeepAspectRatio, mode)
+                thumb = pix.scaled(40, 40, Qt.KeepAspectRatio, mode)
                 btn.setIcon(QIcon(thumb))
 
 
@@ -2694,6 +2781,7 @@ class UsagePanel(QWidget):
         self._provider_pid = ""          # 外部来源单页模式下当前选中的 pid
         self._bar_sig = None
         self.provider_buttons = {}       # key -> QPushButton
+        self._scroll_areas = []
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setWindowTitle("Claude Pet 用量面板")
@@ -2784,7 +2872,7 @@ class UsagePanel(QWidget):
                       CodexPage(pet), SessionsPage(pet, 'codex'), CodexStatsPage(pet.codex, pet), SystemPage(self.info),
                       DevicesPage(hub, pet), ProvidersPage(pet), self.settings_page]
         for page in self.pages:
-            scroll = QScrollArea()
+            scroll = _FitScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QFrame.NoFrame)
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -2792,6 +2880,7 @@ class UsagePanel(QWidget):
             page.setAutoFillBackground(False)
             holder = QWidget()
             holder.setObjectName("holder")
+            holder.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             hl = QVBoxLayout(holder)
             hl.setContentsMargins(0, 0, 6, 0)
             hl.addWidget(page)
@@ -2800,6 +2889,7 @@ class UsagePanel(QWidget):
             holder.setAutoFillBackground(False)
             scroll.viewport().setAutoFillBackground(False)
             scroll.viewport().setStyleSheet("background: transparent;")
+            self._scroll_areas.append(scroll)
             self.stack.addWidget(scroll)
         lay.addWidget(self.stack, 1)
 
@@ -2829,11 +2919,31 @@ class UsagePanel(QWidget):
         pet.codex.stats_changed.connect(self._on_data)
         self.bind_providers()
         self.select_provider(self.provider)
+        avail = getattr(pet, "_available_update", None)
+        if avail and avail.get("has_update"):
+            self.set_update_badge(True, avail.get("tag") or f"v{avail.get('latest', '')}")
+
+    def _sync_scroll_widths(self):
+        for sc in self._scroll_areas:
+            sc.sync_width()
+
+    def set_update_badge(self, has_update, tag=""):
+        self.settings_button.setText("⚙•" if has_update else "⚙")
+        self.settings_button.setToolTip(
+            f"发现新版本 {tag} · 点击查看并更新" if (has_update and tag) else "设置与更新"
+        )
+        self.settings_button.setProperty("hasUpdate", bool(has_update))
+        self.settings_button.style().unpolish(self.settings_button)
+        self.settings_button.style().polish(self.settings_button)
 
     def apply_theme(self, theme=None):
         t = theme or get_theme()
         self.setStyleSheet(panel_qss(t))
         self.theme_button.setText("☀" if t == "dark" else "☾")
+        if hasattr(self, "settings_page"):
+            self.settings_page.refresh()
+        self._sync_scroll_widths()
+        QTimer.singleShot(0, self._sync_scroll_widths)
         self.update()
 
     def _toggle_theme(self):

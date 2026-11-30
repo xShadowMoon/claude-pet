@@ -164,13 +164,17 @@ class Pet(QWidget):
         self.privacy = st.value("privacy", False, type=bool)
         self.sound_on = st.value("sound", False, type=bool)
         self.idle_cleanup_min = int(st.value("idle_cleanup", 30))
-        self.codex_on = st.value("codex", True, type=bool)
+        if st.contains("codex"):
+            self.codex_on = st.value("codex", True, type=bool)
+        else:
+            self.codex_on = os.path.isdir(os.path.join(os.path.expanduser("~"), ".codex"))
         self.pixel_sharp = st.value("pixel_sharp", True, type=bool)
         self.skin = str(st.value("skin", "default") or "default")
         self.theme = set_theme(st.value("theme", "light"))
         set_proxy(st.value("proxy_url", ""))
         self._paint_sig = None
         self._update_status_text = ""
+        self._available_update = None
         self._updater = updater.UpdateWorker(self)
         self._updater.checked.connect(self._on_update_checked)
         self._updater.progress.connect(self._on_update_progress)
@@ -307,6 +311,8 @@ class Pet(QWidget):
         QTimer.singleShot(300, self.on_quota)        # 先用上次存下的额度把血条画出来
 
         QTimer.singleShot(600, lambda: self.trigger("session_start", {}, from_hook=False))
+        QTimer.singleShot(1400, self._maybe_show_welcome)
+        QTimer.singleShot(15000, self._maybe_auto_check_update)
 
     # ==================================================================
     # 状态
@@ -2164,6 +2170,91 @@ class Pet(QWidget):
             self.say(f"打不开数据目录：{err}", 4000)
 
     # ==================================================================
+    # 首次引导、应用内连接 Claude Code 与一键体检
+    # ==================================================================
+
+    def _maybe_show_welcome(self):
+        if self.settings.value("onboarded_v1", False, type=bool):
+            return
+        if os.environ.get("CLAUDE_PET_NO_ONBOARDING") == "1":
+            return
+        if QGuiApplication.platformName() == "offscreen":
+            return
+        self.show_welcome_dialog()
+
+    def show_welcome_dialog(self):
+        from .onboarding import WelcomeDialog, detect_local_ai
+        dlg = WelcomeDialog(self, detect_local_ai(), parent=None)
+        dlg.exec()
+        if self.panel is not None:
+            self.panel.refresh()
+
+    def connect_claude_hooks(self, quiet=False):
+        from . import install_hooks
+        ok, msg = install_hooks.install_hooks_api(
+            port=self.port,
+            approve=self.approvals_on,
+            statusline=True,
+        )
+        if not quiet:
+            self.say(msg, 5500)
+        if self.panel is not None:
+            self.panel.refresh()
+        return ok, msg
+
+    def disconnect_claude_hooks(self, quiet=False):
+        from . import install_hooks
+        ok, msg = install_hooks.remove_hooks_api()
+        if not quiet:
+            self.say(msg, 4500)
+        if self.panel is not None:
+            self.panel.refresh()
+        return ok, msg
+
+    def run_self_check_gui(self):
+        import shutil
+        from PySide6.QtWidgets import QMessageBox
+        from . import install_hooks
+        from .onboarding import detect_local_ai
+
+        det = detect_local_ai()
+        st = install_hooks.hooks_status()
+        lines = []
+        mode = "便携版（内置运行环境）" if getattr(sys, "frozen", False) else f"源码版（Python {sys.version_info.major}.{sys.version_info.minor}）"
+        lines.append(f"✅ 运行环境：{mode}")
+        lines.append(f"✅ 当前皮肤：{self.anim.active_skin_id()}（已加载）")
+        lines.append(f"✅ 本地事件端口：127.0.0.1:{self.port}")
+        if shutil.which("curl"):
+            lines.append("✅ curl：已就绪")
+        else:
+            lines.append("⚠️ curl：未找到（Claude Code 通知依赖系统 curl）")
+
+        if st.get("installed") and st.get("path_matches", True):
+            lines.append(f"✅ Claude Code：已连接（{st.get('count', 0)} 条通知）")
+        elif st.get("installed"):
+            lines.append("⚠️ Claude Code：已连接但文件夹位置变动，点「重新连接」即可修复")
+        elif det.get("claude_installed"):
+            lines.append("⚠️ Claude Code：已安装但未连接，在设置页点「⚡ 一键连接」即可")
+        else:
+            lines.append("ℹ️ Claude Code：未检测到本机目录（如只看桌面宠物/其他 AI 可忽略）")
+
+        lines.append(f"{'✅' if self.codex_on else 'ℹ️'} Codex 监控：{'已开启' if self.codex_on else '未开启'}")
+        extra_names = [p.name for p in getattr(self, "providers", {}).values() if p.kind not in ("claude", "codex")]
+        if extra_names:
+            lines.append("✅ 已启用的外部来源：" + "、".join(extra_names))
+
+        box = QMessageBox(None)
+        box.setWindowTitle("Claude Pet 一键体检")
+        box.setText("\n".join(lines))
+        btn_fix = None
+        if det.get("claude_installed") and (not st.get("installed") or not st.get("path_matches", True)):
+            btn_fix = box.addButton("⚡ 立即连接 Claude Code", QMessageBox.ActionRole)
+        box.addButton("知道了", QMessageBox.AcceptRole)
+        box.exec()
+        if btn_fix is not None and box.clickedButton() == btn_fix:
+            self.connect_claude_hooks()
+
+    # ==================================================================
     # 快速更新
     # ==================================================================
 
@@ -2172,20 +2263,72 @@ class Pet(QWidget):
         if self.panel is not None and hasattr(self.panel, "settings_page"):
             self.panel.settings_page.set_update_status(text, busy=busy)
 
+    def _sync_update_badge(self):
+        avail = self._available_update
+        has_upd = bool(avail and avail.get("has_update"))
+        tag = (avail.get("tag") or f"v{avail.get('latest', '')}") if has_upd else ""
+        if self.panel is not None and hasattr(self.panel, "set_update_badge"):
+            self.panel.set_update_badge(has_upd, tag)
+            if hasattr(self.panel, "settings_page"):
+                self.panel.settings_page.refresh()
+
+    def _maybe_auto_check_update(self, now=None):
+        """每天最多静默检查一次 GitHub 新版本；无更新或离线时完全不打扰用户。"""
+        if QGuiApplication.platformName() == "offscreen":
+            return False
+        ts = time.time() if now is None else float(now)
+        try:
+            last = float(self.settings.value("last_auto_update_check", 0) or 0)
+        except (TypeError, ValueError):
+            last = 0.0
+        if ts - last < 86400:
+            return False
+        self.settings.setValue("last_auto_update_check", ts)
+        if not self._updater.is_busy():
+            self._updater.check_async(silent=True)
+            return True
+        return False
+
     def check_updates(self):
         if self._updater.is_busy():
             return
+        if self._available_update and self._available_update.get("has_update"):
+            info = dict(self._available_update)
+            info["silent"] = False
+            self._prompt_update(info)
+            return
         self._set_update_ui("正在检查 GitHub 最新版本…", busy=True)
         self.say("正在检查更新…", 3000)
-        self._updater.check_async()
+        self._updater.check_async(silent=False)
 
     def _on_update_checked(self, info):
+        silent = bool(info.get("silent"))
         if not info.get("has_update"):
-            msg = f"已是最新版本（v{info.get('current', APP_VERSION)}）"
-            self._set_update_ui(msg, busy=False)
-            self.say(msg, 4000)
+            self._available_update = None
+            self._sync_update_badge()
+            if not silent:
+                msg = f"已是最新版本（v{info.get('current', APP_VERSION)}）"
+                self._set_update_ui(msg, busy=False)
+                self.say(msg, 4000)
             return
 
+        self._available_update = dict(info)
+        tag = info.get("tag") or f"v{info.get('latest', '')}"
+        pre = "（预览版）" if info.get("prerelease") else ""
+        self._set_update_ui(f"发现新版本 {tag}{pre} · 点上方按钮一键更新", busy=False)
+        self._sync_update_badge()
+
+        if silent:
+            prev_tag = str(self.settings.value("notified_update_tag", "") or "")
+            if prev_tag != tag:
+                self.settings.setValue("notified_update_tag", tag)
+                if not self.dnd:
+                    self.say(f"发现新版本 {tag}，点 ⚙ 设置即可一键更新～", 7000)
+            return
+
+        self._prompt_update(info)
+
+    def _prompt_update(self, info):
         from PySide6.QtWidgets import QMessageBox
         tag = info.get("tag") or f"v{info.get('latest', '')}"
         pre = "（预览版）" if info.get("prerelease") else ""
@@ -2210,7 +2353,7 @@ class Pet(QWidget):
             QDesktopServices.openUrl(QUrl(info.get("html_url") or ""))
             return
         if clicked != btn_now:
-            self._set_update_ui(f"已发现 {tag}（暂未更新）", busy=False)
+            self._set_update_ui(f"已发现 {tag}（点上方按钮随时更新）", busy=False)
             return
 
         self._set_update_ui(f"正在更新到 {tag}…", busy=True)
