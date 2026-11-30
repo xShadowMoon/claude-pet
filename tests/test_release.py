@@ -151,6 +151,8 @@ class BuildReleaseTests(unittest.TestCase):
             self.assertIn("claude-pet/assets/README.md", names)
             self.assertIn("claude-pet/assets/default/06_idle.gif", names)
             self.assertIn("claude-pet/assets/default/app.ico", names)
+            self.assertIn("claude-pet/assets/presets/cat/06_idle.gif", names)
+            self.assertIn("claude-pet/assets/presets/bot/06_idle.gif", names)
             self.assertIn("claude-pet/docs/ASSET-PROMPTS.md", names)
             self.assertIn("claude-pet/使用说明-便携版.txt", names)
             # 顶层自定义 GIF 绝不被误打进发布包，只有内置 assets/default/*.gif
@@ -189,6 +191,49 @@ class BeginnerAndAssetRegressionTests(unittest.TestCase):
         for fw, fh in bboxes[1:]:
             self.assertLessEqual(abs(fw - ref_w), 2, f"idle frame width jumped: {bboxes}")
             self.assertLessEqual(abs(fh - ref_h), 2, f"idle frame height jumped: {bboxes}")
+
+    def test_builtin_presets_inno_setup_and_diagnostic_redaction(self):
+        from petapp import animator, updater
+        from petapp.window import Pet
+
+        skins = animator.list_skins(common.ASSET_DIR, common.DEFAULT_ASSET_DIR)
+        ids = {s["id"]: s for s in skins}
+        self.assertIn("default", ids)
+        self.assertIn("preset/cat", ids)
+        self.assertIn("preset/bot", ids)
+        self.assertEqual(ids["preset/cat"]["label"], "像素橘猫")
+        self.assertEqual(ids["preset/bot"]["label"], "赛博小机")
+        self.assertEqual(ids["preset/cat"]["count"], 9)
+        self.assertEqual(ids["preset/bot"]["count"], 9)
+        self.assertTrue(os.path.isfile(os.path.join(animator.skin_dir_for("preset/cat", common.ASSET_DIR), "06_idle.gif")))
+
+        iss_path = os.path.join(common.APP_DIR, "packaging", "claude-pet.iss")
+        self.assertTrue(os.path.isfile(iss_path))
+        with open(iss_path, "rb") as fh:
+            raw = fh.read()
+        self.assertTrue(raw.startswith(b"\xef\xbb\xbf"), "Inno Setup script should have UTF-8 BOM")
+        text = raw.decode("utf-8-sig")
+        self.assertIn("PrivilegesRequired=lowest", text)
+        self.assertIn("app.ico", text)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ps = updater.write_windows_update_script(tmp, app_dir=tmp, pid=999999, updates_dir=tmp)
+            with open(ps, "r", encoding="utf-8-sig") as fh:
+                script = fh.read()
+            self.assertIn("presets", script)
+            self.assertIn("tools", script)
+
+        sample = (
+            "Authorization: Bearer ya29.supersecretvalue12345\n"
+            "key=sk-ant-api03-abcdefgh123456\n"
+            "token: secret_token_xyz987\n"
+            "normal line: Claude Pet v0.5.0 OK"
+        )
+        red = Pet.redact_diagnostic_text(sample)
+        self.assertNotIn("supersecretvalue12345", red)
+        self.assertNotIn("abcdefgh123456", red)
+        self.assertNotIn("secret_token_xyz987", red)
+        self.assertIn("Claude Pet v0.5.0 OK", red)
 
     def test_in_app_hooks_api_and_detect_local_ai(self):
         from petapp import onboarding

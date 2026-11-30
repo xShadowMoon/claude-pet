@@ -87,7 +87,8 @@ PANEL_TABS = {"额度": 0, "quota": 0, "统计": 1, "用量": 1, "stats": 1, "�
               "电脑": 3, "system": 3, "codex": 4, "Codex": 4,
               "codex-sessions": 5, "codex-stats": 6,
               "设备": 7, "devices": 7,
-              "其它": 8, "providers": 8, "gemini": 8, "Gemini": 8, "antigravity": 8}
+              "其它": 8, "providers": 8, "gemini": 8, "Gemini": 8, "antigravity": 8,
+              "设置": 9, "settings": 9, "总览": 10, "overview": 10}
 
 STAT_LABELS = [
     ("sessions", "开过的会话"),
@@ -140,6 +141,7 @@ class Pet(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.setMouseTracking(True)
+        self.setAcceptDrops(True)
 
         # ---- 设置 ----
         st = self.settings
@@ -302,6 +304,7 @@ class Pet(QWidget):
         self.rebuild_providers()
         self.strip = QuotaStrip(lambda: self.providers, self.settings)
         self.strip.open_page.connect(self.open_provider_page)
+        self.strip.order_changed.connect(self._on_strip_order_changed)
         QTimer.singleShot(500, self.strip.apply_visibility)
         self.sync = None
         self.sync_store = sync_hub.SyncStore(cost_fn=self._sync_cost)
@@ -2076,12 +2079,12 @@ class Pet(QWidget):
             self.say(f"删除失败：{err}", 5000)
 
     def replace_skin_slot(self, slot_filename, src_path):
-        """把某张图片直接写入当前皮肤的指定动作槽位；若当前为内置默认皮肤则自动另存一份自定义皮肤。"""
-        from .animator import (SKIN_DEFAULT, SKIN_ROOT, SKINS_SUBDIR, clone_skin,
+        """把某张图片直接写入当前皮肤的指定动作槽位；若当前为内置皮肤则自动另存一份自定义皮肤。"""
+        from .animator import (PRESET_PREFIX, SKIN_DEFAULT, SKIN_ROOT, SKINS_SUBDIR, clone_skin,
                                replace_skin_slot as _replace_slot, unique_skin_name)
         cur = self.anim.active_skin_id()
         target_skin = cur
-        if cur == SKIN_DEFAULT:
+        if cur == SKIN_DEFAULT or str(cur).startswith(PRESET_PREFIX):
             new_name = unique_skin_name(ASSET_DIR, "我的皮肤")
             target_skin = clone_skin(ASSET_DIR, self.anim.active_skin_dir(), new_name)
             target_dir = os.path.join(ASSET_DIR, SKINS_SUBDIR, new_name)
@@ -2105,16 +2108,17 @@ class Pet(QWidget):
         if not path:
             return
         try:
-            was_default = (self.anim.active_skin_id() == "default")
+            cur = self.anim.active_skin_id()
+            was_builtin = (cur == "default" or str(cur).startswith("preset/"))
             new_sid = self.replace_skin_slot(slot_filename, path)
-            extra = f"（已自动另存为「{new_sid.split('/', 1)[-1]}」）" if was_default else ""
+            extra = f"（已自动另存为「{new_sid.split('/', 1)[-1]}」）" if was_builtin else ""
             self.play_once("cheer", f"已替换「{label or slot_filename}」{extra}", hold_ms=3000)
         except Exception as err:
             self.reload_assets(quiet=True)
             self.say(f"替换失败：{err}", 5000)
 
     def rename_current_skin(self, skin_id=None):
-        from .animator import (SKIN_DEFAULT, SKINS_SUBDIR, clone_skin,
+        from .animator import (PRESET_PREFIX, SKIN_DEFAULT, SKINS_SUBDIR, clone_skin,
                                rename_skin as _rename_skin, sanitize_skin_name)
         sid = str(skin_id or self.anim.active_skin_id())
         if sid.startswith(f"{SKINS_SUBDIR}/"):
@@ -2135,8 +2139,8 @@ class Pet(QWidget):
                 self.reload_assets(quiet=True)
                 self.say(f"改名失败：{err}", 5000)
         else:
-            # 内置默认或根目录素材：直接另存为自定义皮肤，方便改名和自由换图
-            default_name = "我的皮肤" if sid == SKIN_DEFAULT else "旧版素材"
+            # 内置皮肤或根目录素材：直接另存为自定义皮肤，方便改名和自由换图
+            default_name = "我的皮肤" if (sid == SKIN_DEFAULT or sid.startswith(PRESET_PREFIX)) else "旧版素材"
             raw, ok = QInputDialog.getText(self, "另存为自定义皮肤", "输入皮肤名字：", text=default_name)
             if not ok:
                 return
@@ -2152,6 +2156,133 @@ class Pet(QWidget):
             except Exception as err:
                 self.reload_assets(quiet=True)
                 self.say(f"保存失败：{err}", 5000)
+
+    def import_dropped_path(self, path):
+        """拖拽文件夹 / 精灵表 / 单张 GIF 或图片到桌宠或设置页，自动识别并换皮。"""
+        import shutil
+        from . import sprite_slicer
+        from .animator import (ASSET_EXTS, PRESET_PREFIX, SKIN_DEFAULT, SKIN_SLOTS, SKINS_SUBDIR,
+                               clone_skin, unique_skin_name)
+
+        p = str(path or "").strip()
+        if not p or not os.path.exists(p):
+            return False, "找不到拖入的文件"
+
+        # 1. 拖入文件夹 -> 导入为新自定义皮肤
+        if os.path.isdir(p):
+            files = sorted(
+                f for f in os.listdir(p)
+                if os.path.isfile(os.path.join(p, f)) and f.lower().endswith(ASSET_EXTS)
+            )
+            if not files:
+                msg = "这个文件夹里没有 GIF / PNG / WebP 素材"
+                self.say(msg, 4500)
+                return False, msg
+            name = unique_skin_name(ASSET_DIR, os.path.basename(p.rstrip("\\/")) or "新皮肤")
+            target_dir = os.path.join(ASSET_DIR, SKINS_SUBDIR, name)
+            try:
+                self.anim.release()
+                os.makedirs(target_dir, exist_ok=True)
+                for fname in files:
+                    src_f = os.path.join(p, fname)
+                    dst_f = os.path.join(target_dir, fname)
+                    if os.path.normcase(os.path.abspath(src_f)) != os.path.normcase(os.path.abspath(dst_f)):
+                        shutil.copy2(src_f, dst_f)
+                self.set_skin(f"{SKINS_SUBDIR}/{name}", quiet=True)
+                msg = f"已拖入并切换皮肤「{name}」（{len(files)} 个素材）"
+                self.play_once("cheer", msg, hold_ms=3500)
+                return True, msg
+            except Exception as err:
+                self.reload_assets(quiet=True)
+                msg = f"导入皮肤文件夹失败：{err}"
+                self.say(msg, 5000)
+                return False, msg
+
+        low = p.lower()
+        if not low.endswith((".gif", ".png", ".webp", ".jpg", ".jpeg", ".bmp")):
+            msg = "仅支持拖入精灵表图片、GIF 动图或皮肤文件夹"
+            self.say(msg, 4000)
+            return False, msg
+
+        # 2. 拖入单张 GIF -> 匹配同名槽位或写入待机图
+        if low.endswith(".gif"):
+            valid_slots = {s[0] for s in SKIN_SLOTS}
+            base = os.path.basename(p)
+            slot = base if base in valid_slots else "06_idle.gif"
+            try:
+                self.replace_skin_slot(slot, p)
+                msg = f"已拖入替换「{slot}」"
+                self.play_once("cheer", msg, hold_ms=3200)
+                return True, msg
+            except Exception as err:
+                self.reload_assets(quiet=True)
+                msg = f"替换失败：{err}"
+                self.say(msg, 5000)
+                return False, msg
+
+        # 3. 拖入静态图 -> 自动判断 1x4 走路条 / 3x3 精灵表 / 单张待机图
+        try:
+            img = sprite_slicer.load_rgba(p)
+            if img.width / max(1, img.height) >= 2.0:
+                cur = self.anim.active_skin_id()
+                target_skin = cur
+                if cur == SKIN_DEFAULT or str(cur).startswith(PRESET_PREFIX):
+                    name = unique_skin_name(ASSET_DIR, "我的皮肤")
+                    target_skin = clone_skin(ASSET_DIR, self.anim.active_skin_dir(), name)
+                    target_dir = os.path.join(ASSET_DIR, SKINS_SUBDIR, name)
+                else:
+                    target_dir = self.anim.active_skin_dir()
+                self.anim.release()
+                sprite_slicer.slice_sheet_to_assets(p, target_dir, layout="walk")
+                self.set_skin(target_skin, quiet=True)
+                msg = "已自动切好走路动画并换上！"
+                self.play_once("cheer", msg, hold_ms=3500)
+                return True, msg
+            if max(img.width, img.height) >= 260:
+                stem = os.path.splitext(os.path.basename(p))[0] or "新皮肤"
+                name = unique_skin_name(ASSET_DIR, stem)
+                target_dir = os.path.join(ASSET_DIR, SKINS_SUBDIR, name)
+                self.anim.release()
+                written = sprite_slicer.slice_sheet_to_assets(p, target_dir, layout="3x3")
+                self.set_skin(f"{SKINS_SUBDIR}/{name}", quiet=True)
+                msg = f"已自动切图并切换皮肤「{name}」（{len(written)} 个动作）"
+                self.play_once("cheer", msg, hold_ms=3500)
+                return True, msg
+            self.replace_skin_slot("06_idle.gif", p)
+            msg = "已替换待机图！"
+            self.play_once("cheer", msg, hold_ms=3200)
+            return True, msg
+        except Exception as err:
+            self.reload_assets(quiet=True)
+            msg = f"拖入图片处理失败：{err}"
+            self.say(msg, 5000)
+            return False, msg
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.isLocalFile():
+                    event.acceptProposedAction()
+                    return
+        super().dragEnterEvent(event)
+
+    def dropEvent(self, event):
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.isLocalFile():
+                    self.import_dropped_path(url.toLocalFile())
+                    event.acceptProposedAction()
+                    return
+        super().dropEvent(event)
+
+    def _on_strip_order_changed(self):
+        if self.panel is not None:
+            if hasattr(self.panel, "overview_page"):
+                self.panel.overview_page._sig = None
+            if hasattr(self.panel, "settings_page"):
+                self.panel.settings_page._strip_order_sig = None
+            if self.panel.isVisible():
+                self.panel.refresh()
 
     def restore_default_assets(self):
         self.set_skin("default")
@@ -2211,6 +2342,55 @@ class Pet(QWidget):
             self.panel.refresh()
         return ok, msg
 
+    @staticmethod
+    def redact_diagnostic_text(text):
+        """对诊断信息中的 API Key、Bearer Token 与同步密钥做安全脱敏。"""
+        import re
+        s = str(text or "")
+        patterns = (
+            (r"(?i)(Bearer\s+)[A-Za-z0-9._\-]{8,}", r"\1[REDACTED]"),
+            (r"\b(sk|sk-ant|sk-proj|ghp|gho|AIza|ya29)[A-Za-z0-9._\-]{6,}\b", r"\1-[REDACTED]"),
+            (r"(?i)((?:api[_-]?key|token|secret|authorization)\s*[:=]\s*[\"']?)[^\s\"',;}]{6,}", r"\1[REDACTED]"),
+        )
+        for pat, rep in patterns:
+            s = re.sub(pat, rep, s)
+        return s
+
+    def build_diagnostic_report(self):
+        """生成可安全发给 GitHub Issue 的脱敏诊断文本。"""
+        import platform
+        import shutil
+        from . import install_hooks
+
+        st = install_hooks.hooks_status()
+        mode = "portable" if getattr(sys, "frozen", False) else "source"
+        lines = [
+            f"Claude Pet v{APP_VERSION} ({mode})",
+            f"OS: {platform.platform()} | Python: {sys.version.split()[0]}",
+            f"Skin: {self.anim.active_skin_id()} | Port: {self.port} | curl: {bool(shutil.which('curl'))}",
+            f"Claude hooks: installed={st.get('installed')} count={st.get('count')} path_matches={st.get('path_matches')}",
+            f"Codex enabled: {self.codex_on} | Theme: {get_theme()}",
+        ]
+        prov_lines = []
+        for pid, p in getattr(self, "providers", {}).items():
+            pst = p.state()
+            prov_lines.append(f"  - {pid} ({p.kind}): windows={len(pst.get('windows') or [])} err={pst.get('error') or 'none'}")
+        if prov_lines:
+            lines.append("Providers:")
+            lines.extend(prov_lines)
+
+        log_path = data_path("pet.log")
+        if os.path.isfile(log_path):
+            try:
+                with open(log_path, "r", encoding="utf-8", errors="replace") as fh:
+                    tail = fh.readlines()[-20:]
+                if tail:
+                    lines.append("Recent pet.log (last 20 lines):")
+                    lines.extend(line.rstrip() for line in tail)
+            except Exception:
+                pass
+        return self.redact_diagnostic_text("\n".join(lines))
+
     def run_self_check_gui(self):
         import shutil
         from PySide6.QtWidgets import QMessageBox
@@ -2249,10 +2429,15 @@ class Pet(QWidget):
         btn_fix = None
         if det.get("claude_installed") and (not st.get("installed") or not st.get("path_matches", True)):
             btn_fix = box.addButton("⚡ 立即连接 Claude Code", QMessageBox.ActionRole)
+        btn_copy = box.addButton("📋 复制诊断信息", QMessageBox.ActionRole)
         box.addButton("知道了", QMessageBox.AcceptRole)
         box.exec()
-        if btn_fix is not None and box.clickedButton() == btn_fix:
+        clicked = box.clickedButton()
+        if btn_fix is not None and clicked == btn_fix:
             self.connect_claude_hooks()
+        elif clicked == btn_copy:
+            QApplication.clipboard().setText(self.build_diagnostic_report())
+            self.say("已复制脱敏诊断信息（已自动隐藏密钥）", 4500)
 
     # ==================================================================
     # 快速更新

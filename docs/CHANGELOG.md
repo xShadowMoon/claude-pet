@@ -2,6 +2,13 @@
 
 All notable changes to Claude Pet are documented in this file.
 
+## v0.5.0 (2026-11-30)
+- **feat(strip)**: Made the top quota bar freely reorderable — fixed `QuotaStrip.move_provider()` skipping disabled providers, added direct cell right-click move/pin-first actions, and added a visual `↑/↓` & visibility order editor in Settings (`⚡ 常用设置`).
+- **feat(packaging)**: Added a zero-admin Windows One-Click Installer (`packaging/claude-pet.iss`, Inno Setup 6) built alongside the portable ZIP in `release.yml` (creates desktop/start menu shortcuts and clean uninstaller automatically).
+- **feat(ui)**: Added an all-in-one **Overview** page (`❖ 总览`) summarizing all enabled AI quotas/balances in the user's strip order with click-to-open cards, plus friendly empty-state action cards in `QuotaPage`.
+- **feat(skins)**: Bundled 2 additional original 16-bit pixel preset skins under `assets/presets/` (**像素橘猫** `preset/cat` and **赛博小机** `preset/bot`) and enabled drag-and-drop import of sprite sheets, GIFs, or skin folders onto the pet or Settings page.
+- **feat(diagnostics)**: Added a 1-click **Copy Diagnostic Info** button in the GUI self-check dialog with automatic secret/API-key redaction.
+
 ## v0.4.8 (2026-11-30)
 - **feat(onboarding)**: Added first-launch local AI auto-discovery (`~/.claude`, `~/.codex`, Antigravity) and a 1-screen themed Welcome card (`src/petapp/onboarding.py`) with 1-click in-app Claude Code connection (no `.bat` scripts required).
 - **feat(settings)**: Simplified Settings (`⚙`) into beginner-first top-level cards (3×3 visual skin editor, 6 everyday switches, 1-click Claude Code connect/disconnect & GUI self-check, version & update) while folding power-user knobs into a collapsed `🔧 高级选项` drawer.
