@@ -22,11 +22,14 @@ def _resolve_app_dir():
 
 def _notify_script():
     fname = "claude-pet-notify.cmd" if sys.platform.startswith("win") else "claude-pet-notify.sh"
-    direct = os.path.join(APP_DIR, fname)
-    if os.path.exists(direct):
-        return direct
-    in_scripts = os.path.join(APP_DIR, "scripts", fname)
-    return in_scripts if os.path.exists(in_scripts) else direct
+    for cand in (
+        os.path.join(APP_DIR, "tools", fname),
+        os.path.join(APP_DIR, fname),
+        os.path.join(APP_DIR, "scripts", fname),
+    ):
+        if os.path.exists(cand):
+            return cand
+    return os.path.join(APP_DIR, "tools", fname)
 
 
 APP_DIR = _resolve_app_dir()

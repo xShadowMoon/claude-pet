@@ -1,9 +1,12 @@
 @echo off
 rem Purpose: Remove only the Claude Code integration added by this pet.
 chcp 65001 >nul
-cd /d "%~dp0"
 if exist "%~dp0claude-pet-cli.exe" (
+    cd /d "%~dp0"
     "%~dp0claude-pet-cli.exe" remove-hooks %*
+) else if exist "%~dp0..\claude-pet-cli.exe" (
+    cd /d "%~dp0.."
+    "%~dp0..\claude-pet-cli.exe" remove-hooks %*
 ) else (
     cd /d "%~dp0.."
     set "PYTHONPATH=%CD%\src;%PYTHONPATH%"

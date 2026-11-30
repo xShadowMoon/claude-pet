@@ -12,6 +12,7 @@ assets/*
 !assets/README.md
 !assets/default/
 !assets/default/*.gif
+!assets/default/app.ico
 
 # Packaging & editable install artifacts
 build/

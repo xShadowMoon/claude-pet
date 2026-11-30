@@ -123,9 +123,12 @@ class BuildReleaseTests(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(bundle, "assets", "idle.gif")))
             self.assertTrue(os.path.isfile(os.path.join(bundle, "assets", "README.md")))
             self.assertTrue(os.path.isfile(os.path.join(bundle, "assets", "default", "06_idle.gif")))
+            self.assertTrue(os.path.isfile(os.path.join(bundle, "assets", "default", "app.ico")))
             self.assertTrue(os.path.isfile(os.path.join(bundle, "docs", "ASSET-PROMPTS.md")))
             self.assertTrue(os.path.isfile(os.path.join(bundle, "使用说明-便携版.txt")))
-            self.assertTrue(os.path.isfile(os.path.join(bundle, "run.bat")))
+            self.assertFalse(os.path.exists(os.path.join(bundle, "run.bat")))
+            self.assertTrue(os.path.isfile(os.path.join(bundle, "tools", "run.bat")))
+            self.assertTrue(os.path.isfile(os.path.join(bundle, "tools", "claude-pet-notify.cmd")))
             self.assertTrue(os.path.isfile(os.path.join(bundle, "README.md")))
             self.assertTrue(os.path.isfile(os.path.join(bundle, "README.zh-CN.md")))
             # Verify src/ layout root resolution
@@ -134,7 +137,7 @@ class BuildReleaseTests(unittest.TestCase):
             self.assertTrue(os.path.isdir(os.path.join(common.APP_DIR, "scripts")))
             self.assertTrue(os.path.isdir(os.path.join(common.APP_DIR, "packaging")))
 
-            zip_path = os.path.join(tmp, "dist", "claude-pet-v0.4.3-win-x64.zip")
+            zip_path = os.path.join(tmp, "dist", "claude-pet-v0.4.8-win-x64.zip")
             out_zip, sha_path, digest = build_release.build_zip(bundle, zip_path)
             self.assertTrue(os.path.isfile(out_zip))
             self.assertTrue(os.path.isfile(sha_path))
@@ -144,13 +147,80 @@ class BuildReleaseTests(unittest.TestCase):
                 names = set(zf.namelist())
             self.assertIn("claude-pet/claude-pet.exe", names)
             self.assertIn("claude-pet/claude-pet-cli.exe", names)
+            self.assertIn("claude-pet/tools/run.bat", names)
             self.assertIn("claude-pet/assets/README.md", names)
             self.assertIn("claude-pet/assets/default/06_idle.gif", names)
+            self.assertIn("claude-pet/assets/default/app.ico", names)
             self.assertIn("claude-pet/docs/ASSET-PROMPTS.md", names)
             self.assertIn("claude-pet/使用说明-便携版.txt", names)
             # 顶层自定义 GIF 绝不被误打进发布包，只有内置 assets/default/*.gif
             top_gifs = [n for n in names if n.startswith("claude-pet/assets/") and n.count("/") == 2 and n.endswith(".gif")]
             self.assertEqual(top_gifs, [])
+
+
+class BeginnerAndAssetRegressionTests(unittest.TestCase):
+    def test_app_ico_header_and_idle_blink_frame_scale_parity(self):
+        from PySide6.QtGui import QImageReader
+
+        ico_path = os.path.join(common.DEFAULT_ASSET_DIR, "app.ico")
+        self.assertTrue(os.path.isfile(ico_path))
+        with open(ico_path, "rb") as fh:
+            hdr = fh.read(6)
+        self.assertEqual(hdr[:4], b"\x00\x00\x01\x00")
+
+        gif_path = os.path.join(common.DEFAULT_ASSET_DIR, "06_idle.gif")
+        reader = QImageReader(gif_path)
+        bboxes = []
+        while reader.canRead():
+            img = reader.read()
+            self.assertFalse(img.isNull())
+            min_x, min_y = img.width(), img.height()
+            max_x, max_y = -1, -1
+            for y in range(img.height()):
+                for x in range(img.width()):
+                    if img.pixelColor(x, y).alpha() > 0:
+                        if x < min_x: min_x = x
+                        if y < min_y: min_y = y
+                        if x > max_x: max_x = x
+                        if y > max_y: max_y = y
+            bboxes.append((max_x - min_x + 1, max_y - min_y + 1))
+        self.assertGreaterEqual(len(bboxes), 4)
+        ref_w, ref_h = bboxes[0]
+        for fw, fh in bboxes[1:]:
+            self.assertLessEqual(abs(fw - ref_w), 2, f"idle frame width jumped: {bboxes}")
+            self.assertLessEqual(abs(fh - ref_h), 2, f"idle frame height jumped: {bboxes}")
+
+    def test_in_app_hooks_api_and_detect_local_ai(self):
+        from petapp import onboarding
+
+        with tempfile.TemporaryDirectory() as tmp:
+            claude_dir = os.path.join(tmp, ".claude")
+            os.makedirs(claude_dir, exist_ok=True)
+            settings_file = os.path.join(claude_dir, "settings.json")
+
+            det0 = onboarding.detect_local_ai(home_dir=tmp, claude_settings_path=settings_file)
+            self.assertTrue(det0["claude_installed"])
+            self.assertFalse(det0["claude_connected"])
+            self.assertFalse(det0["codex_installed"])
+            self.assertFalse(det0["antigravity_detected"])
+
+            ok, msg = install_hooks.install_hooks_api(port=47828, path=settings_file)
+            self.assertTrue(ok, msg)
+            self.assertTrue(install_hooks.is_hooks_installed(path=settings_file))
+            st = install_hooks.hooks_status(path=settings_file)
+            self.assertTrue(st["installed"])
+            self.assertTrue(st["path_matches"])
+
+            os.makedirs(os.path.join(tmp, ".codex"), exist_ok=True)
+            os.makedirs(os.path.join(tmp, ".gemini", "antigravity"), exist_ok=True)
+            det1 = onboarding.detect_local_ai(home_dir=tmp, claude_settings_path=settings_file)
+            self.assertTrue(det1["claude_connected"])
+            self.assertTrue(det1["codex_installed"])
+            self.assertTrue(det1["antigravity_detected"])
+
+            ok2, msg2 = install_hooks.remove_hooks_api(path=settings_file)
+            self.assertTrue(ok2, msg2)
+            self.assertFalse(install_hooks.is_hooks_installed(path=settings_file))
 
 
 class SpriteSlicerTests(unittest.TestCase):

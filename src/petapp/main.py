@@ -63,6 +63,13 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Claude 桌宠")
     app.setQuitOnLastWindowClosed(False)
+    from PySide6.QtGui import QIcon
+    from petapp.common import DEFAULT_ASSET_DIR
+    for ico_name in ("app.ico", "06_idle.gif"):
+        ico_path = os.path.join(DEFAULT_ASSET_DIR, ico_name)
+        if os.path.isfile(ico_path):
+            app.setWindowIcon(QIcon(ico_path))
+            break
 
     from petapp.window import Pet
     pet = Pet()
