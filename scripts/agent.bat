@@ -1,9 +1,15 @@
 @echo off
 rem Purpose: Run the lightweight multi-device usage sync agent.
 chcp 65001 >nul
-cd /d "%~dp0"
 if exist "%~dp0claude-pet-cli.exe" (
+    cd /d "%~dp0"
     "%~dp0claude-pet-cli.exe" agent %*
+    pause
+    exit /b 0
+)
+if exist "%~dp0..\claude-pet-cli.exe" (
+    cd /d "%~dp0.."
+    "%~dp0..\claude-pet-cli.exe" agent %*
     pause
     exit /b 0
 )

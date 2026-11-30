@@ -19,7 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST_DIR = os.path.join(ROOT, "dist")
 BUNDLE_DIR = os.path.join(DIST_DIR, "claude-pet")
 
-# Launcher and hook scripts staged from scripts/ into the portable root
+# Launcher and hook scripts staged from scripts/ into tools/ inside the portable ZIP
 SCRIPT_FILES = [
     "run.bat",
     "run-debug.bat",
@@ -43,40 +43,42 @@ QUICKSTART_TEXT = """\
 Claude + Codex + Antigravity 桌宠（Windows 免安装便携版）
 ========================================================
 
-本便携版已内置 Python、PySide6、psutil、tzdata 以及一套原创 16-bit 像素风默认角色，
-无需安装 Python，无需另外找素材，解压即可直接运行！
+本便携版已内置运行环境与原创像素风默认角色，无需安装 Python，解压即用！
 
-快速上手（2 步）：
-1. 启动桌宠：直接双击 claude-pet.exe（或双击 run.bat），即可看到桌宠。
-2. 联动 Claude Code（可选）：双击 install-hooks.bat，自动写入 hooks 与状态栏。
+怎么开始（就一步）：
+1. 直接双击 claude-pet.exe 启动桌宠。
+2. 首次启动会自动弹出引导卡片，帮你自动检测并一键接入本机的 Claude Code / Codex / Antigravity。
 
-自定义你的专属像素风角色（可选）：
-- 打开 ⚙ 设置 → 🎨 外观与皮肤，在 3x3 动作图里点任意图片即可直接替换！
-- 查看 docs\\ASSET-PROMPTS.md，复制通用像素风 AI 提示词生成 3x3 精灵表，在设置页一键导入换皮。
-- 右键桌宠 → 检查更新，可一键自动更新并保留 data\\ 与自定义皮肤。
+常用玩法：
+- 单击桌宠：打开简洁用量看板与设置页（⚙）。
+- 自定义皮肤：在 ⚙ 设置 → 🎨 外观与皮肤 中，点击任意动作图即可直接替换，也可导入 3x3 精灵表（提示词见 docs\\ASSET-PROMPTS.md）。
+- 在线更新：有新版本时 ⚙ 会自动亮起提示，点击即可一键更新并保留 data\\ 与自定义皮肤。
 
-常用工具：
-- run-debug.bat     带控制台窗口启动，方便查看日志报错
-- check.bat         一键自检运行环境、素材、hooks 与端口连通性
-- remove-hooks.bat  仅卸载本桌宠写入的 Claude Code hooks
-- pet.bat           命令行遥控桌宠（如：pet.bat focus / pet.bat slice 精灵表.png）
-- agent.bat         在另一台电脑上运行，向主电脑同步用量数据
+高级命令行工具（都在 tools\\ 文件夹里）：
+- tools\\run-debug.bat      带控制台窗口启动，方便排查日志
+- tools\\check.bat          命令行自检环境、素材、hooks 与端口
+- tools\\install-hooks.bat  命令行安装 Claude Code hooks（应用内也可一键连接）
+- tools\\remove-hooks.bat   卸载本桌宠写入的 Claude Code hooks
+- tools\\pet.bat            命令行遥控桌宠（如：pet.bat focus / pet.bat slice 精灵表.png）
+- tools\\agent.bat          在另一台电脑上运行，向主电脑同步用量
 
 提示：
-- 解压后的整个文件夹可以随意移动；移动路径后请重新双击一次 install-hooks.bat。
-- 所有本地缓存与日志保存在本目录的 data\\ 文件夹内。
+- 解压后的整个文件夹可以随意移动；移动路径后请在设置页重新点一次「连接 Claude Code」。
+- 所有本地数据、缓存与自定义皮肤保存在 data\\ 与 assets\\skins\\ 中。
 """
 
 
 def stage_extras(bundle_dir, root=ROOT):
-    """把启动脚本、文档、内置原创像素默认角色（assets/default/）与便携版使用说明复制到打包目录。"""
+    """把辅助脚本（放进 tools/）、文档、内置像素角色（assets/default/）与使用说明复制到打包目录。"""
     os.makedirs(bundle_dir, exist_ok=True)
+    tools_dst = os.path.join(bundle_dir, "tools")
+    os.makedirs(tools_dst, exist_ok=True)
     for rel in SCRIPT_FILES:
         src = os.path.join(root, "scripts", rel)
         if not os.path.isfile(src):
             src = os.path.join(root, rel)
         if os.path.isfile(src):
-            shutil.copy2(src, os.path.join(bundle_dir, rel))
+            shutil.copy2(src, os.path.join(tools_dst, rel))
     for rel in DOC_FILES:
         src = os.path.join(root, rel)
         if os.path.isfile(src):
@@ -90,7 +92,7 @@ def stage_extras(bundle_dir, root=ROOT):
         shutil.copy2(prompts_src, os.path.join(docs_dst, "ASSET-PROMPTS.md"))
 
     # 顶层 assets/ 只放 README.md（不把本机临时测试的第三方外部 GIF 打进去），
-    # 仅打包内置原创默认角色 assets/default/*.gif
+    # 仅打包内置原创默认角色 assets/default/*.gif 与应用图标 app.ico
     assets_dst = os.path.join(bundle_dir, "assets")
     os.makedirs(assets_dst, exist_ok=True)
     for existing in os.listdir(assets_dst):
@@ -107,7 +109,7 @@ def stage_extras(bundle_dir, root=ROOT):
         os.makedirs(default_dst, exist_ok=True)
         for fname in sorted(os.listdir(default_src)):
             src_f = os.path.join(default_src, fname)
-            if os.path.isfile(src_f) and fname.lower().endswith(".gif"):
+            if os.path.isfile(src_f) and fname.lower().endswith((".gif", ".ico")):
                 shutil.copy2(src_f, os.path.join(default_dst, fname))
 
     guide_path = os.path.join(bundle_dir, "使用说明-便携版.txt")

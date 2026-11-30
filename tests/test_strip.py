@@ -547,9 +547,135 @@ class StripWidgetTests(unittest.TestCase):
             self.assertFalse(page.skin_slot_btns["06_idle.gif"].icon().isNull())
             page.skin_slot_btns["06_idle.gif"].click()
             self.assertEqual(called, [("06_idle.gif", "待机")])
+            self.assertFalse(page.advanced_box._expanded)
             anim.release()
             page.deleteLater()
             APP.processEvents()
+
+    def test_settings_theme_toggle_no_horizontal_overflow_and_update_badge(self):
+        from PySide6.QtCore import QObject, Signal
+        from petapp.animator import Animator
+        from petapp.common import ASSET_DIR, DEFAULT_ASSET_DIR, set_theme
+        from petapp.panel import UsagePanel
+
+        class DummyHub(QObject):
+            quota_changed = Signal()
+            local_changed = Signal()
+            remote_changed = Signal()
+            quota = None
+            local = {}
+            quota_error = ""
+            def source_text(self): return ""
+            def error_short(self): return ""
+            def refresh_quota(self, force=False): pass
+
+        class DummyCodex(QObject):
+            quota_changed = Signal()
+            status_changed = Signal()
+            stats_changed = Signal()
+            quota = None
+            local = {}
+            error = ""
+            def quota_status(self): return ""
+            def window(self, _k): return None
+
+        class DummyPet:
+            def __init__(self):
+                self.settings = FakeSettings()
+                self.codex = DummyCodex()
+                self.codex_on = False
+                self.ambient = type("A", (), {"cpu_percent": None})()
+                self.providers = {}
+                self.anim = Animator(ASSET_DIR, DEFAULT_ASSET_DIR)
+                self.scale = 0.7
+                self.pixel_sharp = True
+                self.strip = None
+                self._available_update = None
+                self._update_status_text = ""
+                self._updater = None
+
+        set_theme("light")
+        pet = DummyPet()
+        panel = UsagePanel(DummyHub(), pet)
+        panel.resize(360, 640)
+        panel.show()
+        panel.show_settings()
+        APP.processEvents()
+
+        sc = panel._scroll_areas[panel.page_keys.index(("settings", "settings"))]
+        self.assertLessEqual(sc.widget().width(), sc.viewport().width())
+        self.assertFalse(panel.settings_page.advanced_box._expanded)
+
+        set_theme("dark")
+        panel.apply_theme("dark")
+        APP.processEvents()
+        self.assertLessEqual(sc.widget().width(), sc.viewport().width())
+
+        panel.settings_page.advanced_box.set_expanded(True)
+        sc.sync_width()
+        APP.processEvents()
+        self.assertLessEqual(sc.widget().width(), sc.viewport().width())
+
+        set_theme("light")
+        panel.apply_theme("light")
+        APP.processEvents()
+        self.assertLessEqual(sc.widget().width(), sc.viewport().width())
+
+        panel.set_update_badge(True, "v0.4.9")
+        self.assertEqual(panel.settings_button.text(), "⚙•")
+        self.assertTrue(panel.settings_button.property("hasUpdate"))
+        panel.set_update_badge(False)
+        self.assertEqual(panel.settings_button.text(), "⚙")
+
+        pet.anim.release()
+        panel.close()
+        panel.deleteLater()
+        APP.processEvents()
+
+    def test_welcome_dialog_apply_selections(self):
+        from petapp.onboarding import WelcomeDialog
+
+        calls = []
+
+        class FakePet:
+            def __init__(self):
+                self.settings = FakeSettings()
+                self.codex_on = False
+                self._confs = []
+            def connect_claude_hooks(self, quiet=False):
+                calls.append(("hooks", quiet))
+                return True, "ok"
+            def _toggle(self, attr, key, on):
+                setattr(self, attr, on)
+                calls.append(("toggle", attr, on))
+            def provider_configs(self):
+                return list(self._confs)
+            def save_provider_configs(self, confs):
+                self._confs = list(confs)
+                calls.append(("providers", len(confs)))
+            def set_autostart(self, on):
+                calls.append(("autostart", on))
+
+        pet = FakePet()
+        dlg = WelcomeDialog(pet, {
+            "claude_installed": True,
+            "claude_connected": False,
+            "codex_installed": True,
+            "antigravity_detected": True,
+            "is_windows": True,
+        })
+        self.assertTrue(dlg.chk_claude.isChecked())
+        self.assertTrue(dlg.chk_codex.isChecked())
+        self.assertTrue(dlg.chk_ag.isChecked())
+        self.assertFalse(dlg.chk_autostart.isChecked())
+
+        dlg.apply_selections()
+        self.assertIn(("hooks", True), calls)
+        self.assertIn(("toggle", "codex_on", True), calls)
+        self.assertTrue(any(c.get("kind") == "antigravity" for c in pet._confs))
+        self.assertTrue(pet.settings.value("onboarded_v1"))
+        dlg.deleteLater()
+        APP.processEvents()
 
 
 if __name__ == "__main__":

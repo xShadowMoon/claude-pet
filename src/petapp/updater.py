@@ -274,6 +274,9 @@ try {{
     Write-Log "Updating docs..."
     Invoke-Robocopy (Join-Path $Src 'docs') (Join-Path $Dst 'docs') '/E'
 
+    Write-Log "Updating tools..."
+    Invoke-Robocopy (Join-Path $Src 'tools') (Join-Path $Dst 'tools') '/MIR'
+
     $readmeSrc = Join-Path (Join-Path $Src 'assets') 'README.md'
     if (Test-Path -LiteralPath $readmeSrc) {{
         $assetsDst = Join-Path $Dst 'assets'
@@ -367,7 +370,7 @@ class UpdateWorker(QObject):
     def is_busy(self):
         return self._busy
 
-    def check_async(self):
+    def check_async(self, silent=False):
         if self._busy:
             return
         self._busy = True
@@ -375,9 +378,11 @@ class UpdateWorker(QObject):
         def job():
             try:
                 info = check_latest_release()
+                info["silent"] = bool(silent)
                 self.checked.emit(info)
             except Exception as err:
-                self.failed.emit(f"检查更新失败：{err}")
+                if not silent:
+                    self.failed.emit(f"检查更新失败：{err}")
             finally:
                 self._busy = False
 
