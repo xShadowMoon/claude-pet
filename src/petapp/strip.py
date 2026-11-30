@@ -123,6 +123,7 @@ def _bool(v):
 class QuotaStrip(QWidget):
     open_page = Signal(str, str)        # (面板页 claude / codex / providers, 提供方 id)
     closed = Signal()                   # 右键"关掉顶部额度条"
+    order_changed = Signal()            # 排序或显示项变化时通知设置页/总览同步
 
     def __init__(self, providers, settings, fullscreen_check=None):
         super().__init__(None)
@@ -371,12 +372,40 @@ class QuotaStrip(QWidget):
         self.place()
 
     def contextMenuEvent(self, event):
-        self.build_menu().exec(event.globalPos())
+        cell = self.cell_at(event.position())
+        self.build_menu(cell=cell).exec(event.globalPos())
 
-    def build_menu(self):
+    def ordered_active_providers(self):
+        """返回 [(pid, provider, visible)]，顺序与顶部栏完全一致。"""
+        active = self._active_providers()
+        ids = self.prefs.arrange(list(active))
+        return [(pid, active[pid][0], pid not in self.prefs.hidden) for pid in ids]
+
+    def build_menu(self, cell=None):
         menu = QMenu(self)
         active = self._active_providers()
         ids = self.prefs.arrange(list(active))
+        if cell is not None and cell.get("id") in ids:
+            cid = cell["id"]
+            cname = active[cid][0].name
+            idx = ids.index(cid)
+            if len(ids) > 1:
+                act_l = QAction(f"⬅ 把「{cname}」左移", menu)
+                act_l.setEnabled(idx > 0)
+                act_l.triggered.connect(lambda _=False, p=cid: self.move_provider(p, -1))
+                menu.addAction(act_l)
+                act_r = QAction(f"➡ 把「{cname}」右移", menu)
+                act_r.setEnabled(idx < len(ids) - 1)
+                act_r.triggered.connect(lambda _=False, p=cid: self.move_provider(p, 1))
+                menu.addAction(act_r)
+                if idx > 0:
+                    act_first = QAction(f"⇤ 把「{cname}」置顶最左", menu)
+                    act_first.triggered.connect(lambda _=False, p=cid: self.move_provider_to(p, 0))
+                    menu.addAction(act_first)
+            act_hide = QAction(f"隐藏「{cname}」", menu)
+            act_hide.triggered.connect(lambda _=False, p=cid: self._toggle_provider(p, False))
+            menu.addAction(act_hide)
+            menu.addSeparator()
         show = menu.addMenu("显示项")
         for pid in ids:
             act = QAction(active[pid][0].name, show)
@@ -389,11 +418,11 @@ class QuotaStrip(QWidget):
             sub = order.addMenu(active[pid][0].name)
             up = QAction("左移", sub)
             up.setEnabled(i > 0)
-            up.triggered.connect(lambda _=False, p=pid: self._move(p, -1))
+            up.triggered.connect(lambda _=False, p=pid: self.move_provider(p, -1))
             sub.addAction(up)
             down = QAction("右移", sub)
             down.setEnabled(i < len(ids) - 1)
-            down.triggered.connect(lambda _=False, p=pid: self._move(p, 1))
+            down.triggered.connect(lambda _=False, p=pid: self.move_provider(p, 1))
             sub.addAction(down)
         act = QAction("重置倒计时", menu)
         act.setCheckable(True)
@@ -433,10 +462,30 @@ class QuotaStrip(QWidget):
         self.prefs.save()
         self.refresh(force=True)
         self.apply_visibility()
+        self.order_changed.emit()
+
+    def move_provider(self, pid, step):
+        """只按当前已启用的来源排序，避免和已关闭的来源空换位导致界面不动。"""
+        active_ids = list(self._active_providers())
+        self.prefs.move(active_ids, pid, step)
+        self.refresh(force=True)
+        self.order_changed.emit()
+
+    def move_provider_to(self, pid, target_index):
+        active_ids = list(self._active_providers())
+        order = self.prefs.arrange(active_ids)
+        if pid not in order:
+            return
+        order.remove(pid)
+        idx = max(0, min(len(order), int(target_index)))
+        order.insert(idx, pid)
+        self.prefs.order = order
+        self.prefs.save()
+        self.refresh(force=True)
+        self.order_changed.emit()
 
     def _move(self, pid, step):
-        self.prefs.move(self.provider_ids(), pid, step)
-        self.refresh(force=True)
+        self.move_provider(pid, step)
 
     def _toggle_countdown(self, on):
         self.prefs.countdown = bool(on)

@@ -23,6 +23,12 @@ ASSET_EXTS = (".gif", ".png", ".webp")
 SKIN_DEFAULT = "default"
 SKIN_ROOT = "root"
 SKINS_SUBDIR = "skins"
+PRESETS_SUBDIR = "presets"
+PRESET_PREFIX = "preset/"
+BUILTIN_PRESETS = (
+    ("cat", "像素橘猫"),
+    ("bot", "赛博小机"),
+)
 _BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 
 # 9 个核心动作槽位（用于设置页可视化 3×3 网格直接点图替换）
@@ -87,7 +93,7 @@ def rename_skin(asset_dir, skin_id, new_name):
     """重命名自定义皮肤 assets/skins/<old>/ -> assets/skins/<new>/，返回新的 skin_id。"""
     sid = str(skin_id or "")
     if not sid.startswith(f"{SKINS_SUBDIR}/"):
-        raise ValueError("内置默认皮肤请先另存或直接改图，再改名")
+        raise ValueError("内置皮肤请先另存或直接改图，再改名")
     old_name = sanitize_skin_name(sid[len(SKINS_SUBDIR) + 1:])
     target_name = sanitize_skin_name(new_name)
     if not target_name:
@@ -131,8 +137,19 @@ def replace_skin_slot(target_dir, slot_filename, src_path):
     return dst
 
 
+def _presets_root(asset_dir, default_dir=None):
+    cand = os.path.join(asset_dir, PRESETS_SUBDIR)
+    if os.path.isdir(cand):
+        return cand
+    if default_dir:
+        alt = os.path.join(os.path.dirname(os.path.abspath(default_dir)), PRESETS_SUBDIR)
+        if os.path.isdir(alt):
+            return alt
+    return cand
+
+
 def list_skins(asset_dir, default_dir=None):
-    """枚举当前全部可用皮肤：内置默认 + 根目录兼容皮肤（若有）+ assets/skins/*。"""
+    """枚举当前全部可用皮肤：内置默认 + 内置像素预设 + 根目录兼容皮肤（若有）+ assets/skins/*。"""
     default_dir = default_dir or os.path.join(asset_dir, "default")
     skins = [{
         "id": SKIN_DEFAULT,
@@ -141,6 +158,27 @@ def list_skins(asset_dir, default_dir=None):
         "builtin": True,
         "count": len(_list_asset_files(default_dir)),
     }]
+
+    presets_root = _presets_root(asset_dir, default_dir)
+    if os.path.isdir(presets_root):
+        label_map = dict(BUILTIN_PRESETS)
+        known_ids = [pid for pid, _ in BUILTIN_PRESETS]
+        extra_ids = [
+            e for e in sorted(os.listdir(presets_root))
+            if e not in label_map and os.path.isdir(os.path.join(presets_root, e))
+        ]
+        for pid in known_ids + extra_ids:
+            pdir = os.path.join(presets_root, pid)
+            files = _list_asset_files(pdir)
+            if not files:
+                continue
+            skins.append({
+                "id": f"{PRESET_PREFIX}{pid}",
+                "label": label_map.get(pid, pid),
+                "dir": pdir,
+                "builtin": True,
+                "count": len(files),
+            })
 
     root_files = _list_asset_files(asset_dir)
     if root_files:
@@ -176,6 +214,13 @@ def skin_dir_for(skin_id, asset_dir, default_dir=None):
     default_dir = default_dir or os.path.join(asset_dir, "default")
     sid = str(skin_id or SKIN_DEFAULT)
     if sid == SKIN_DEFAULT:
+        return default_dir
+    if sid.startswith(PRESET_PREFIX):
+        pid = sanitize_skin_name(sid[len(PRESET_PREFIX):])
+        if pid:
+            cand = os.path.join(_presets_root(asset_dir, default_dir), pid)
+            if _list_asset_files(cand):
+                return cand
         return default_dir
     if sid == SKIN_ROOT:
         return asset_dir if _list_asset_files(asset_dir) else default_dir
@@ -229,7 +274,9 @@ class Animator:
 
     def has_custom_assets(self):
         """当前是否在用非内置皮肤，或 assets/ 根目录存在自定义素材。"""
-        return self.active_skin_id() != SKIN_DEFAULT or bool(_list_asset_files(self.asset_dir))
+        active = self.active_skin_id()
+        is_builtin = active == SKIN_DEFAULT or active.startswith(PRESET_PREFIX)
+        return (not is_builtin) or bool(_list_asset_files(self.asset_dir))
 
     def resolve_path(self, filename):
         """在当前选中皮肤目录内解析动作文件；缺失动作回退到同皮肤的待机图，绝不混入另一套角色。"""

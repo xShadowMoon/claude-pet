@@ -261,7 +261,7 @@ class StripWidgetTests(unittest.TestCase):
             cat_idle = os.path.join(cat_dir, "06_idle.gif")
             shutil.copy2(os.path.join(DEFAULT_ASSET_DIR, "06_idle.gif"), cat_idle)
             ids = [s["id"] for s in anim.available_skins()]
-            self.assertEqual(ids, ["default", "skins/小猫"])
+            self.assertEqual(ids, ["default", "preset/cat", "preset/bot", "skins/小猫"])
 
             anim.set_skin("skins/小猫")
             self.assertEqual(anim.active_skin_id(), "skins/小猫")
@@ -272,7 +272,7 @@ class StripWidgetTests(unittest.TestCase):
             root_idle = os.path.join(tmp, "06_idle.gif")
             shutil.copy2(os.path.join(DEFAULT_ASSET_DIR, "06_idle.gif"), root_idle)
             ids2 = [s["id"] for s in anim.available_skins()]
-            self.assertEqual(ids2, ["default", "root", "skins/小猫"])
+            self.assertEqual(ids2, ["default", "preset/cat", "preset/bot", "root", "skins/小猫"])
             anim.set_skin("root")
             self.assertEqual(anim.resolve_path("02_smug.gif"), root_idle)
             anim.set_skin("default")
@@ -675,6 +675,105 @@ class StripWidgetTests(unittest.TestCase):
         self.assertTrue(any(c.get("kind") == "antigravity" for c in pet._confs))
         self.assertTrue(pet.settings.value("onboarded_v1"))
         dlg.deleteLater()
+        APP.processEvents()
+
+    def test_strip_reorder_skips_disabled_and_overview_page(self):
+        from PySide6.QtCore import QObject, Signal
+        from petapp.animator import Animator
+        from petapp.common import ASSET_DIR, DEFAULT_ASSET_DIR
+        from petapp.panel import UsagePanel
+
+        s = FakeSettings()
+        p_cl = Fixed("claude", "Claude", [{"key": "5h", "label": "5h", "used": 20, "frac": 0.8, "level": "good"}])
+        p_cl.kind, p_cl.icon = "claude", "✳"
+        p_cx = Fixed("codex", "Codex", [], kind="off", panel="codex")
+        p_cx.kind, p_cx.icon = "codex", "◎"
+        p_ag = Fixed("antigravity", "Antigravity", [{"key": "g", "label": "Gemini", "used": 10, "frac": 0.9, "level": "good"}])
+        p_ag.kind, p_ag.icon = "antigravity", "✦"
+        p_ds = Fixed("deepseek", "DeepSeek", [{"key": "cny", "label": "余额", "balance": 12.0, "unit": "CNY", "level": "good"}])
+        p_ds.kind, p_ds.icon = "deepseek", "◆"
+
+        provs = {"claude": p_cl, "codex": p_cx, "antigravity": p_ag, "deepseek": p_ds}
+        strip = S.QuotaStrip(lambda: provs, s, fullscreen_check=lambda: None)
+        self.assertEqual([c["id"] for c in strip.cells], ["claude", "antigravity", "deepseek"])
+
+        # Moving antigravity left skips the disabled codex and immediately swaps with claude
+        strip.move_provider("antigravity", -1)
+        self.assertEqual([c["id"] for c in strip.cells], ["antigravity", "claude", "deepseek"])
+
+        # Move deepseek directly to first slot
+        strip.move_provider_to("deepseek", 0)
+        self.assertEqual([c["id"] for c in strip.cells], ["deepseek", "antigravity", "claude"])
+
+        # Right-click menu on a cell exposes direct move actions
+        menu = strip.build_menu(cell=strip.cells[1])
+        texts = [a.text() for a in menu.actions()]
+        self.assertTrue(any("左移" in t for t in texts))
+        self.assertTrue(any("右移" in t for t in texts))
+        menu.deleteLater()
+
+        # Verify OverviewPage follows exact strip order & SettingsPage shows reorder rows
+        class DummyHub(QObject):
+            quota_changed = Signal()
+            local_changed = Signal()
+            remote_changed = Signal()
+            quota = None
+            local = {}
+            quota_error = ""
+            def source_text(self): return ""
+            def error_short(self): return ""
+            def windows(self): return []
+            def window(self, _k): return None
+            def stale_note(self): return ""
+            def refresh_quota(self, force=False): pass
+
+        class DummyCodex(QObject):
+            quota_changed = Signal()
+            status_changed = Signal()
+            stats_changed = Signal()
+            quota = None
+            local = {}
+            error = ""
+            def quota_status(self): return ""
+            def window(self, _k): return None
+
+        class DummyPet:
+            def __init__(self):
+                self.settings = s
+                self.codex = DummyCodex()
+                self.codex_on = False
+                self.ambient = type("A", (), {"cpu_percent": None})()
+                self.providers = provs
+                self.anim = Animator(ASSET_DIR, DEFAULT_ASSET_DIR)
+                self.scale = 0.7
+                self.pixel_sharp = True
+                self.strip = strip
+                self._available_update = None
+                self._update_status_text = ""
+                self._updater = None
+                self._confs = []
+            def provider_configs(self): return []
+            def save_provider_configs(self, c): pass
+
+        pet = DummyPet()
+        panel = UsagePanel(DummyHub(), pet)
+        panel.show()
+        panel.show_overview()
+        APP.processEvents()
+        ordered_ids = [pid for pid, _p, _st in panel.overview_page._ordered_states()]
+        self.assertEqual(ordered_ids, ["deepseek", "antigravity", "claude"])
+        self.assertEqual(panel.overview_page.list_lay.count(), 3)
+
+        panel.show_settings()
+        APP.processEvents()
+        self.assertFalse(panel.settings_page.strip_order_wrap.isHidden())
+        self.assertEqual(panel.settings_page.strip_order_lay.count(), 3)
+
+        pet.anim.release()
+        panel.close()
+        panel.deleteLater()
+        strip.close()
+        strip.deleteLater()
         APP.processEvents()
 
 

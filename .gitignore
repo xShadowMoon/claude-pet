@@ -13,6 +13,9 @@ assets/*
 !assets/default/
 !assets/default/*.gif
 !assets/default/app.ico
+!assets/presets/
+!assets/presets/*/
+!assets/presets/*/*.gif
 
 # Packaging & editable install artifacts
 build/
