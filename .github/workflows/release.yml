@@ -65,6 +65,10 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not ($out -match '5h 12%')) { throw "statusline smoke test failed: $out" }
           if (-not (Test-Path .\dist\claude-pet\claude-pet.exe)) { throw "Missing claude-pet.exe" }
           if (-not (Test-Path .\dist\claude-pet\assets\default\06_idle.gif)) { throw "Missing built-in default pixel pet assets" }
+          if (-not (Test-Path .\dist\claude-pet\assets\default\app.ico)) { throw "Missing app.ico" }
+          if (-not (Test-Path .\dist\claude-pet\assets\presets\cat\06_idle.gif)) { throw "Missing built-in cat preset" }
+          if (-not (Test-Path .\dist\claude-pet\assets\presets\bot\06_idle.gif)) { throw "Missing built-in bot preset" }
+          if (-not (Test-Path .\dist\claude-pet\tools\run.bat)) { throw "Missing tools/run.bat" }
           if (-not (Test-Path .\dist\claude-pet\docs\ASSET-PROMPTS.md)) { throw "Missing AI prompt guide" }
           if (Get-ChildItem .\dist\claude-pet\assets -File -Filter *.gif) { throw "Custom top-level GIFs must not be bundled" }
           $env:QT_QPA_PLATFORM = 'offscreen'
@@ -77,6 +81,27 @@ jobs:
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           Remove-Item -LiteralPath .\dist\claude-pet\data -Recurse -Force -ErrorAction SilentlyContinue
 
+      - name: Build Windows One-Click Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $cand = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $cand) { $isccPath = $cand } else { throw "Inno Setup 6 (ISCC.exe) not found" }
+          } else {
+            $isccPath = $iscc.Source
+          }
+          $tag = "${{ steps.meta.outputs.tag }}".Trim()
+          $ver = $tag.TrimStart("v")
+          if (-not $ver) { $ver = "0.5.0" }
+          $base = if ($tag) { "claude-pet-v$ver-win-x64-setup" } else { "claude-pet-win-x64-setup" }
+          & $isccPath "/DAppVersion=$ver" "/DOutputBase=$base" "packaging\claude-pet.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup build failed" }
+          $exe = Join-Path "dist" "$base.exe"
+          if (-not (Test-Path $exe)) { throw "Installer not created: $exe" }
+          $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  $base.exe" | Set-Content -Path "$exe.sha256" -Encoding UTF8
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
@@ -84,6 +109,8 @@ jobs:
           path: |
             dist/claude-pet-*.zip
             dist/claude-pet-*.zip.sha256
+            dist/claude-pet-*.exe
+            dist/claude-pet-*.exe.sha256
 
       - name: Publish GitHub Release
         if: steps.meta.outputs.tag != ''
@@ -94,12 +121,17 @@ jobs:
           prerelease: ${{ inputs.prerelease || false }}
           generate_release_notes: true
           body: |
-            ## Windows 免安装便携版（开箱即用，无需安装 Python）
+            ## Windows 下载方式（二选一，无需安装 Python）
 
-            1. 下载下方 `claude-pet-*.zip` 并解压到任意文件夹。
-            2. **已内置原创 16-bit 像素风默认桌宠**：直接双击 `claude-pet.exe`（或 `run.bat`）即可启动！
-            3. 如需联动 Claude Code：双击 `install-hooks.bat`。
-            4. **想换成自己的像素风角色**：查看压缩包内 `docs/ASSET-PROMPTS.md` 复制通用 AI 提示词生成精灵表，右键桌宠 → **外观与位置 → 角色素材 → 从 AI 精灵表导入…** 即可自动抠底切图一键换皮！
+            - **推荐小白（一键安装版）**：下载下方 `claude-pet-*-win-x64-setup.exe`，双击「下一步 → 完成」自动建桌面快捷方式并启动，无需管理员权限！
+            - **便携免安装版**：下载 `claude-pet-*-win-x64.zip`，解压后直接双击 `claude-pet.exe` 启动。
+
+            ## 首次上手（就一步）
+            1. 启动后自动弹出引导卡片，自动识别本机 Claude Code / Codex / Antigravity，勾选后点 **「✨ 开始使用」** 即可应用内一键连接，无需翻找 `.bat`。
+            2. 内置 **3 套原创 16-bit 像素皮肤**（白毛少女 / 像素橘猫 / 赛博小机），在 **⚙ 设置 → 🎨 外观与皮肤** 一键切换，也支持直接把精灵表 / GIF / 文件夹拖到桌宠上换皮！
+            3. 旧版用户可直接点击 **⚙ 设置 → ⬆ 检查更新** 一键自动更新（自动保留 `data\` 与自定义皮肤）。
           files: |
             dist/claude-pet-*.zip
             dist/claude-pet-*.zip.sha256
+            dist/claude-pet-*.exe
+            dist/claude-pet-*.exe.sha256

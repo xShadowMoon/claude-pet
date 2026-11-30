@@ -112,6 +112,21 @@ def stage_extras(bundle_dir, root=ROOT):
             if os.path.isfile(src_f) and fname.lower().endswith((".gif", ".ico")):
                 shutil.copy2(src_f, os.path.join(default_dst, fname))
 
+    presets_src = os.path.join(root, "assets", "presets")
+    if os.path.isdir(presets_src):
+        presets_dst = os.path.join(assets_dst, "presets")
+        os.makedirs(presets_dst, exist_ok=True)
+        for pid in sorted(os.listdir(presets_src)):
+            pdir = os.path.join(presets_src, pid)
+            if not os.path.isdir(pdir):
+                continue
+            pdst = os.path.join(presets_dst, pid)
+            os.makedirs(pdst, exist_ok=True)
+            for fname in sorted(os.listdir(pdir)):
+                src_f = os.path.join(pdir, fname)
+                if os.path.isfile(src_f) and fname.lower().endswith(".gif"):
+                    shutil.copy2(src_f, os.path.join(pdst, fname))
+
     guide_path = os.path.join(bundle_dir, "使用说明-便携版.txt")
     with open(guide_path, "w", encoding="utf-8", newline="\r\n") as fh:
         fh.write(QUICKSTART_TEXT)
