@@ -2,6 +2,14 @@
 
 All notable changes to Claude Pet are documented in this file.
 
+## v0.6.0 (2026-11-30)
+- **feat(ui)**: Added 1-click **Compact Card ↔ Wide Window** toggle (`⤢` / `⤡`) in `UsagePanel` with independent remembered geometry (wide mode defaults to ~1120×720, resizable up to 1600×900, never fullscreen) and a responsive 2-column `OverviewPage` with a 7-day usage summary.
+- **feat(settings)**: Reorganized `SettingsPage` into 6 cleanly separated sections (**外观与皮肤**, **行为与动作**, **顶部余额栏**, **AI 与审批**, **提醒与热键**, **备份与更新**) with a pinned left navigation sidebar in wide mode, compact 2×3 top pills in compact mode, and a live action status & 1-click pose preview bar.
+- **fix(actions)**: Fixed pet action switching during active AI work — `PostToolUse` now transitions back to `thinking` (or `agent` if subagents remain), `SessionEnd` resets `base_state` to `idle`, Codex `interrupt` / session removal resets immediately instead of lingering for 150s, permission approval restores the real tool action kind (`running`/`working`/`reading`), and quiet transitions sync immediately without waiting for `_sweep`.
+- **feat(hotkeys)**: Added zero-dependency Windows global hotkeys (`src/petapp/hotkeys.py`) for **Boss Key** hide/restore (`Alt+Shift+P`) and **Quick DND** (`Alt+Shift+D`) with tray-click restore and conflict detection.
+- **feat(backup)**: Added pure-Python 1-click `.zip` backup & restore (`src/petapp/backup.py`) for settings, data files, and custom skins (`assets/skins/`) with default secret redaction and zip-slip protection.
+- **feat(providers)**: Added a generic OpenAI-compatible relay (`credit_grants`) preset to custom providers, and updated bilingual README & Configuration documentation.
+
 ## v0.5.1 (2026-11-30)
 - **feat(sync)**: Built multi-device sync client (`AgentWorker`) directly into the desktop pet UI (**⇄ 多设备同步** page + quick **⇄ 同步** shortcut in Settings) — no `tools\agent.bat` or manual `agent_config.json` editing required. Supports 1-click pairing code copy/auto-split, live connection test, immediate push, and instant address editing.
 - **fix(sync)**: Filtered out unusable `169.254.x.x` link-local virtual adapter IPs from `sync_hub.local_addresses()` and prioritized Tailscale / `192.168.x.x` LAN addresses.

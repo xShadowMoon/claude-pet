@@ -7,7 +7,7 @@ import os
 import sys
 import time
 
-APP_VERSION = "0.5.1"
+APP_VERSION = "0.6.0"
 GITHUB_REPO = "xShadowMoon/claude-pet"
 
 if getattr(sys, "frozen", False):

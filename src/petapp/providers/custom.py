@@ -61,6 +61,18 @@ PRESETS = (
         "reset_path": "",
         "full": 100.0,
     }),
+    ("relay_grants", "通用 OpenAI 中转余额", {
+        "name": "API 中转",
+        "method": "GET",
+        "url": "https://你的中转站域名/v1/dashboard/billing/credit_grants",
+        "headers": "Authorization: Bearer sk-...",
+        "body": "",
+        "path": "total_available",
+        "unit": "USD",
+        "mode": "balance",
+        "reset_path": "",
+        "full": 50.0,
+    }),
 )
 
 

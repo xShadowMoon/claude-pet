@@ -42,7 +42,7 @@ from .common import (APP_DIR, APP_VERSION, ASSET_DIR, DATA_DIR, DEFAULT_ASSET_DI
 from .codex import CodexMonitor
 from .hud import QuotaHud
 from .server import BRIDGE, PENDING, STATUS, EventServer
-from .sessions import STATE_RGB, Session, SessionTracker, clip, project_of, summarize_reply
+from .sessions import STATE_RGB, Session, SessionTracker, clip, describe_tool, project_of, summarize_reply
 from .states import (
     AMBIENT_MAP,
     DEFAULT_STATE,
@@ -52,7 +52,7 @@ from .states import (
     STATES,
     WALK_STATES,
 )
-from . import cc_status, usage_cli
+from . import backup, cc_status, hotkeys, usage_cli
 from . import providers as quota_providers
 from . import sync_hub
 from .secret_store import SecretStore
@@ -173,6 +173,9 @@ class Pet(QWidget):
         self.pixel_sharp = st.value("pixel_sharp", True, type=bool)
         self.skin = str(st.value("skin", "default") or "default")
         self.theme = set_theme(st.value("theme", "light"))
+        self.boss_key = str(st.value("hotkey_boss", "Alt+Shift+P") or "")
+        self.dnd_key = str(st.value("hotkey_dnd", "Alt+Shift+D") or "")
+        self._boss_hidden = False
         set_proxy(st.value("proxy_url", ""))
         self._paint_sig = None
         self._update_status_text = ""
@@ -315,6 +318,8 @@ class Pet(QWidget):
         _acfg = sync_agent_mod.load_config()
         if _acfg.get("enabled") and _acfg.get("hub") and _acfg.get("secret"):
             self.sync_agent.start(_acfg)
+        self.hotkeys = hotkeys.GlobalHotkeyManager(QApplication.instance())
+        self._apply_hotkeys()
         QTimer.singleShot(350, self.on_codex_quota)
         QTimer.singleShot(300, self.on_quota)        # 先用上次存下的额度把血条画出来
 
@@ -363,6 +368,17 @@ class Pet(QWidget):
         if text:
             self.say(text, max(hold, 5200), sub=sub)
 
+    def preview_state(self, name):
+        """设置页一键试看指定动作：不打断真实会话常驻，播完自动恢复。"""
+        if name not in STATES:
+            return
+        label = STATES[name].get("label", name)
+        if name == "idle":
+            self._overlay_until = 0.0
+            self.set_base_state("idle", "待机中~", bubble_ms=2600)
+        else:
+            self.play_once(name, f"动作预览：{label}", hold_ms=3200)
+
     def say(self, text, duration_ms=5200, sub=None):
         if not self.bubble_on or not text or self.card.isVisible():
             self.bubble.dismiss()
@@ -378,6 +394,19 @@ class Pet(QWidget):
         if self.focus_on:
             return "working" if self.focus_phase == "work" else "resting"
         return None
+
+    def _sync_derived_state(self, reset_to_idle=False):
+        """立刻把会话推导出的常驻动作同步到桌宠（不刷气泡，不等 1 秒巡检）。"""
+        derived = self._derived_base()
+        target = derived if derived is not None else ("idle" if reset_to_idle else None)
+        if target is None:
+            return
+        self.base_state = target
+        if target != "idle":
+            self.walk_target = None
+        if not self._dragging and (not self._overlay_until or time.time() >= self._overlay_until):
+            self._overlay_until = 0.0
+            self._apply_state(target)
 
     # ==================================================================
     # 事件：命令行、本地感知、老版本 hook
@@ -489,6 +518,8 @@ class Pet(QWidget):
 
         if not upd.get("quiet"):
             self._react(event, upd, s)
+        else:
+            self._sync_derived_state(reset_to_idle=(event == "session_end"))
         self._refresh_views()
 
     def on_codex(self, data):
@@ -497,7 +528,8 @@ class Pet(QWidget):
             return
         sid = data['id']
         if data.get('removed'):
-            self.tracker.sessions.pop(sid,None)
+            self.tracker.sessions.pop(sid, None)
+            self._sync_derived_state(reset_to_idle=True)
             self._refresh_views()
             return
         now = time.time()
@@ -517,18 +549,21 @@ class Pet(QWidget):
         s.changed = set(data.get('changed') or [])
         s.waiting_for = s.activity if s.state == 'waiting' else ''
         ev = data.get('event')
-        if ev:
+        if ev == 'interrupt':
+            self._sync_derived_state(reset_to_idle=True)
+        elif ev:
             self._claude_at = self._last_event_at = now
             if ev == 'activity':
-                ev = {'running':'tool_bash', 'reading':'tool_read', 'web':'tool_web',
-                      'agent':'tool_agent'}.get(s.kind, 'tool_other')
-            if ev != 'interrupt':
-                upd = {'event': ev, 'session': s, 'bubble': s.activity, 'generic': 'Codex 在干活',
-                       'message': s.last_message, 'error': s.activity}
-                self._react(ev, upd, s)
-                if ev == 'done' and self.bubble.isVisible() and s.turn_tokens:
-                    if not any(w is not s for w in self.tracker.waiting()):
-                        self.bubble.set_sub(f"Codex 本轮 {fmt_tokens(s.turn_tokens)} tokens（本机记录）")
+                ev = {'running': 'tool_bash', 'reading': 'tool_read', 'web': 'tool_web',
+                      'agent': 'tool_agent'}.get(s.kind, 'tool_other')
+            upd = {'event': ev, 'session': s, 'bubble': s.activity, 'generic': 'Codex 在干活',
+                   'message': s.last_message, 'error': s.activity}
+            self._react(ev, upd, s)
+            if ev == 'done' and self.bubble.isVisible() and s.turn_tokens:
+                if not any(w is not s for w in self.tracker.waiting()):
+                    self.bubble.set_sub(f"Codex 本轮 {fmt_tokens(s.turn_tokens)} tokens（本机记录）")
+        else:
+            self._sync_derived_state()
         self._refresh_views()
 
     def on_codex_quota(self):
@@ -680,6 +715,7 @@ class Pet(QWidget):
         self._claude_at = self._last_event_at = now
         if self.dnd or not self.approvals_on:
             PENDING.resolve(rid, None)
+            self._sync_derived_state()
             self._refresh_views()
             return
         self.pending[rid] = {"rid": rid, "payload": p, "sid": p.get("session_id") or "",
@@ -720,8 +756,16 @@ class Pet(QWidget):
             s = self.tracker.sessions.get(req["sid"]) if req else None
             allowed = decision.get("behavior") == "allow"
             if s is not None and s.state == "waiting":
-                s.state = "working" if allowed else "thinking"
-                s.kind = "thinking"
+                if allowed:
+                    rp = (req or {}).get("payload") or {}
+                    kind, text, _ = describe_tool(rp.get("tool_name") or "", rp.get("tool_input"))
+                    s.state = "working"
+                    s.kind = kind if kind != "waiting" else "working"
+                    if text:
+                        s.activity = text
+                else:
+                    s.state = "thinking"
+                    s.kind = "thinking"
                 s.waiting_for = ""
         self._show_next_card()
         if decision is not None and not self.card.isVisible():
@@ -741,7 +785,7 @@ class Pet(QWidget):
         if why == "timeout" and not self.dnd and not self.card.isVisible():
             self.say("等太久了，交回窗口里让你点", 3500)
         elif not s_waiting:
-            self.base_state = self._derived_base() or "idle"
+            self._sync_derived_state(reset_to_idle=True)
         self._refresh_views()
 
     def _clear_stale_cards(self, p):
@@ -2847,8 +2891,13 @@ class Pet(QWidget):
 
     def _on_tray(self, reason):
         if reason == QSystemTrayIcon.Trigger:
+            if self._boss_hidden:
+                self.toggle_boss_hide()
+                return
             self.open_panel()
         elif reason == QSystemTrayIcon.DoubleClick:
+            if self._boss_hidden:
+                self.toggle_boss_hide()
             self.show()
             self.raise_()
             self.reset_position()
@@ -2883,6 +2932,150 @@ class Pet(QWidget):
             self.restart_app()
 
     # ==================================================================
+    # 全局快捷键（老板键 / 快捷勿扰）
+    # ==================================================================
+
+    def _apply_hotkeys(self):
+        if getattr(self, "hotkeys", None) is None:
+            return
+        self.hotkeys.register("boss", self.boss_key, self.toggle_boss_hide)
+        self.hotkeys.register("dnd", self.dnd_key, self.toggle_dnd_quick)
+
+    def set_hotkey(self, kind, spec):
+        spec = str(spec or "").strip()
+        if kind == "boss":
+            self.boss_key = spec
+            self.settings.setValue("hotkey_boss", spec)
+            ok, msg = self.hotkeys.register("boss", spec, self.toggle_boss_hide)
+        elif kind == "dnd":
+            self.dnd_key = spec
+            self.settings.setValue("hotkey_dnd", spec)
+            ok, msg = self.hotkeys.register("dnd", spec, self.toggle_dnd_quick)
+        else:
+            return False, "未知快捷键类型"
+        if not ok and spec:
+            self.say(msg, 4500)
+        return ok, msg
+
+    def hotkey_status(self, kind):
+        mgr = getattr(self, "hotkeys", None)
+        return mgr.status(kind) if mgr is not None else {"spec": "", "ok": True, "error": ""}
+
+    def toggle_boss_hide(self):
+        """老板键：一键隐藏/恢复桌宠、气泡、审批卡、面板与顶部额度条（后台同步与钩子保持运行）。"""
+        if not self._boss_hidden:
+            self._boss_hidden = True
+            self.bubble.dismiss()
+            self.hud.hide()
+            self.card.hide()
+            if self.panel is not None:
+                self.panel.hide()
+            if getattr(self, "strip", None) is not None:
+                self.strip.hide()
+            self.hide()
+        else:
+            self._boss_hidden = False
+            self.show()
+            self.raise_()
+            if getattr(self, "strip", None) is not None:
+                self.strip.apply_visibility()
+            self.say("我回来啦~", 2500)
+
+    def toggle_dnd_quick(self):
+        """快捷切换勿扰模式，共享屏幕或开会时一键静音。"""
+        self._toggle("dnd", "dnd", not self.dnd)
+        if self.dnd:
+            self.bubble.dismiss()
+            self.card.hide()
+        else:
+            self.say("已退出勿扰模式", 2500)
+        if self.panel is not None and self.panel.isVisible():
+            self.panel.refresh()
+
+    # ==================================================================
+    # 配置与皮肤一键备份 / 恢复
+    # ==================================================================
+
+    def _collect_settings_dict(self):
+        out = {}
+        try:
+            for k in self.settings.allKeys():
+                out[str(k)] = self.settings.value(k)
+        except Exception:
+            pass
+        return out
+
+    def export_backup_interactive(self, include_secrets=False):
+        from PySide6.QtWidgets import QMessageBox
+        default_name = f"claude-pet-backup-{time.strftime('%Y%m%d')}.zip"
+        path, _ = QFileDialog.getSaveFileName(
+            self.panel or self, "导出配置与皮肤备份", default_name, "备份压缩包 (*.zip)"
+        )
+        if not path:
+            return False
+        if not path.lower().endswith(".zip"):
+            path += ".zip"
+        try:
+            manifest = backup.export_backup(
+                path, data_dir=DATA_DIR, asset_dir=ASSET_DIR,
+                settings_dict=self._collect_settings_dict(),
+                include_secrets=bool(include_secrets),
+            )
+        except Exception as exc:
+            QMessageBox.warning(self.panel or self, "导出失败", f"备份导出失败：{exc}")
+            return False
+        sec_note = "（含密钥）" if include_secrets else "（已脱敏，不含密钥）"
+        self.say(f"已导出备份{sec_note}：{manifest.get('skin_count', 0)} 套皮肤", 4500)
+        return True
+
+    def import_backup_interactive(self):
+        from PySide6.QtWidgets import QMessageBox
+        path, _ = QFileDialog.getOpenFileName(
+            self.panel or self, "选择 Claude Pet 备份包", "", "备份压缩包 (*.zip)"
+        )
+        if not path:
+            return False
+        reply = QMessageBox.question(
+            self.panel or self,
+            "导入恢复备份",
+            "导入备份将覆盖当前设置、数据文件并合并自定义皮肤，是否继续？",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return False
+        try:
+            if hasattr(self, "anim") and hasattr(self.anim, "release"):
+                self.anim.release()
+            res = backup.import_backup(path, data_dir=DATA_DIR, asset_dir=ASSET_DIR)
+            for k, v in (res.get("settings") or {}).items():
+                self.settings.setValue(k, v)
+            self.settings.sync()
+        except Exception as exc:
+            if hasattr(self, "anim"):
+                self.anim.reload()
+                self._apply_state(self.state, force=True)
+            QMessageBox.warning(self.panel or self, "导入失败", f"备份恢复失败：{exc}")
+            return False
+        # 立即热重载主题、皮肤、来源与快捷键
+        new_theme = str(self.settings.value("theme", self.theme) or "light")
+        self.set_theme_mode(new_theme)
+        new_skin = str(self.settings.value("skin", self.skin) or "default")
+        self.set_skin(new_skin)
+        self.rebuild_providers()
+        self.boss_key = str(self.settings.value("hotkey_boss", self.boss_key) or "")
+        self.dnd_key = str(self.settings.value("hotkey_dnd", self.dnd_key) or "")
+        self._apply_hotkeys()
+        if self.panel is not None:
+            self.panel.refresh()
+        self.play_once(
+            "cheer",
+            f"备份恢复完成（{res.get('data_count', 0)} 个数据 · {res.get('skin_files', 0)} 个皮肤文件）",
+            hold_ms=4200,
+        )
+        return True
+
+    # ==================================================================
     def quit_app(self):
         self._save_position()
         self._save_stats()
@@ -2893,6 +3086,8 @@ class Pet(QWidget):
         self.card.hide()
         if self.panel is not None:
             self.panel.hide()
+        if getattr(self, "hotkeys", None) is not None:
+            self.hotkeys.stop()
         self.usage.stop()
         self.codex.stop()
         for p in getattr(self, "providers", {}).values():
