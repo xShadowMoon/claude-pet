@@ -2,37 +2,39 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-A lightweight desktop pet with real-time AI quota monitoring, approval cards, and visual skin customization — built for **Claude Code**, **Codex**, **Gemini (Antigravity)**, **DeepSeek**, and custom HTTP APIs.
+A lightweight desktop pet with real-time AI quota monitoring, desktop approval cards, visual skin customization, and 1-click multi-device sync — built for **Claude Code**, **Codex**, **Gemini (Antigravity)**, **DeepSeek**, and custom HTTP APIs.
 
 ---
 
 ## Highlights
 
-- **Out-of-the-Box Original Pixel Pet**: Ships with an original 16-bit pixel character (`assets/default/`) and pixel-sharp rendering — no extra assets or Python setup required.
-- **Unified Provider Bar & Quota HUD**: Track 5-hour / weekly limits and API balances side by side in a hover HUD, an auto-hiding top quota strip, and an equal-tab dashboard (`Claude`, `Codex`, `Gemini`, `DeepSeek`, custom APIs).
-- **Live Session Sync & Desktop Approvals**: Reacts to thinking, coding, shell commands, errors, and completions; approve or answer Claude Code permission prompts right from the pet.
-- **Visual 3×3 Skin Editor**: Switch between saved skins anytime, click any of the 9 action thumbnails in Settings to swap GIF / PNG / WebP sprites directly, or slice an AI sprite sheet in one click.
-- **One-Click Self-Updater**: Right-click → **Check for Updates** to download, verify SHA-256, update in place (preserving `data/` and custom skins), and restart automatically.
-- **Works Without AI Too**: Built-in Pomodoro focus timer, ambient CPU/idle awareness, system monitor rings (CPU / RAM / GPU / Disk / Network), and CLI remote control.
+- **Zero-Setup Onboarding & 3 Built-In Pixel Skins**: Ships with 3 original 16-bit pixel characters (default anime pet, pixel orange cat, and cyber bot) plus a first-launch welcome card that auto-detects Claude Code, Codex, and Antigravity and connects hooks in one click.
+- **Compact Card ↔ Wide Workspace**: Switch between a sleek compact card (`412×640`) next to the pet and a spacious wide control window (`~1120×720`, resizable up to `1600×900`) with a 2-column AI overview dashboard and an organized 6-section Settings workspace.
+- **Reorderable Top Quota Strip & All-in-One Overview (`❖`)**: Track 5-hour / weekly limits and API balances side by side in a hover HUD, an auto-hiding top quota strip (freely reorderable via right-click or Settings), and an overview grid with 7-day usage summaries.
+- **Accurate Live Session Reactions & Approvals**: Smoothly switches between thinking, coding, shell execution, reading, waiting for approval (with interactive desktop allow/deny cards), completion, and idle — with live action previews in Settings.
+- **In-App Multi-Device Sync (No `.bat` Needed)**: Copy a 1-click pairing code on your primary PC and paste it on another machine inside **⇄ Multi-Device Sync** to auto-fill address and secret, test connectivity, and sync anonymized stats over LAN or Tailscale.
+- **Visual 3×3 Skin Editor & Drag-and-Drop**: Click any of the 9 action thumbnails in Settings to replace GIF / PNG / WebP sprites, drag and drop a sprite sheet / GIF / skin folder directly onto the pet or Settings, or slice an AI sprite sheet in one click.
+- **Boss Key, 1-Click Backup & Auto-Updater**: Global Windows Boss Key (`Alt+Shift+P`) and quick DND hotkey (`Alt+Shift+D`), 1-click redacted `.zip` backup/restore of settings and skins, and daily silent update checks with SHA-256 verified in-place upgrades.
 
 ---
 
-## Quick Start (Windows Portable — Recommended)
+## Quick Start (Windows — No Python Required)
 
-No Python installation required.
+Choose either release package from [GitHub Releases](https://github.com/xShadowMoon/claude-pet/releases):
 
-1. Download the latest `claude-pet-*-win-x64.zip` from [GitHub Releases](https://github.com/xShadowMoon/claude-pet/releases).
-2. Extract to any folder and double-click **`claude-pet.exe`** (or `run.bat`).
-3. *(Optional)* Connect Claude Code hooks and terminal status line by double-clicking **`install-hooks.bat`**.
+1. **One-Click Installer (Recommended)**: Download `claude-pet-*-win-x64-setup.exe`, click Next → Finish (no admin/UAC required), and launch from the desktop shortcut.
+2. **Portable ZIP**: Download `claude-pet-*-win-x64.zip`, extract anywhere, and double-click **`claude-pet.exe`**.
+3. On first launch, check the detected tools on the Welcome card and click **Start** — Claude Code hooks connect automatically inside the app.
 
-> Tip: Right-click the pet → **Settings** (`⚙`) to configure themes (light / dark), skins, quota strip, reminders, and updates — all changes take effect immediately.
+> Tip: Click **`⤢`** in the panel header anytime to toggle between **Compact Card** and **Wide Window** mode. Open **Settings (`⚙`)** to browse all 6 cleanly separated sections (Appearance, Behavior & Actions, Top Quota Strip, AI & Approvals, Alerts & Hotkeys, Backup & Updates).
 
 ---
 
 ## Customize Your Pet
 
-- **Swap any action directly**: Open **Settings (`⚙`) → Appearance & Skins**, then click any of the 9 action thumbnails to replace it with your own `.gif`, `.png`, or `.webp`.
-- **Import an AI sprite sheet**: Generate a 3×3 pixel sprite sheet using the prompts in [`docs/ASSET-PROMPTS.md`](docs/ASSET-PROMPTS.md), then click **Sprite Sheet** in Settings to auto-remove the background, slice, and save as a reusable skin.
+- **Switch preset skins**: Open **Settings (`⚙`) → Appearance & Skins** to switch between the 3 built-in pixel pets or your own saved skins.
+- **Drag & drop or click to swap**: Drag any sprite sheet, `.gif`, or skin folder directly onto the pet or Settings page, or click any thumbnail in the 3×3 action grid to replace a single pose.
+- **Generate an AI sprite sheet**: Use the prompts in [`docs/ASSET-PROMPTS.md`](docs/ASSET-PROMPTS.md) and click **Sprite Sheet** in Settings to auto-remove the background, slice, and save as a reusable skin.
 
 ---
 
@@ -40,7 +42,7 @@ No Python installation required.
 
 | Guide | English | 中文 |
 | --- | --- | --- |
-| Configuration, Hooks, Providers & CLI | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | [docs/CONFIGURATION.zh-CN.md](docs/CONFIGURATION.zh-CN.md) |
+| Configuration, Hooks, Providers, Sync & Hotkeys | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | [docs/CONFIGURATION.zh-CN.md](docs/CONFIGURATION.zh-CN.md) |
 | Development, `src/` Layout & Building | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | [docs/DEVELOPMENT.zh-CN.md](docs/DEVELOPMENT.zh-CN.md) |
 | AI Pixel Sprite Prompts & Slicer | — | [docs/ASSET-PROMPTS.md](docs/ASSET-PROMPTS.md) |
 | Release History | [docs/CHANGELOG.md](docs/CHANGELOG.md) | [docs/CHANGELOG.md](docs/CHANGELOG.md) |

@@ -176,7 +176,7 @@ MENU_STATES = [
 
 EVENT_MAP = {
     "session_start": {"state": "greeting", "kind": "once", "count_as": "sessions"},
-    "session_end":   {"state": "bye", "kind": "once"},
+    "session_end":   {"state": "bye", "kind": "once", "reset_base": "idle"},
     "prompt":        {"state": "thinking", "kind": "base", "bubble": "收到，我看看", "count_as": "prompts"},
 
     "tool_bash":     {"state": "running", "kind": "base", "count_as": "tools"},

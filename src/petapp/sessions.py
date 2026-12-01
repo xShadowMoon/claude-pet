@@ -420,16 +420,26 @@ class SessionTracker:
         return {"event": event, "session": s, "bubble": text, "generic": GENERIC.get(kind)}
 
     def _on_PostToolUse(self, s, p, now):
-        if s.state == "waiting":
-            s.state = "working"
-            s.kind = "thinking"
+        if s.state != "idle":
+            if s.subagents > 0:
+                s.state = "working"
+                s.kind = "agent"
+                s.activity = f"{s.subagents} 个帮手在干活…"
+            else:
+                s.state = "thinking"
+                s.kind = "thinking"
+                s.activity = "在想下一步…"
             s.waiting_for = ""
         return {"event": "tool_done", "session": s, "quiet": True}
 
     def _on_PostToolUseFailure(self, s, p, now):
-        if s.state == "waiting":
-            s.state = "working"
-            s.kind = "thinking"
+        if s.state != "idle":
+            if s.subagents > 0:
+                s.state = "working"
+                s.kind = "agent"
+            else:
+                s.state = "thinking"
+                s.kind = "thinking"
             s.waiting_for = ""
         if p.get("is_interrupt"):
             return {"event": "tool_done", "session": s, "quiet": True}

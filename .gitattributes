@@ -4,5 +4,6 @@
 *.cmd text eol=crlf
 *.bat text eol=crlf
 *.vbs text eol=crlf
+*.iss text eol=crlf
 *.gif binary
 *.png binary
