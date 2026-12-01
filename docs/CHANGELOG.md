@@ -2,6 +2,11 @@
 
 All notable changes to Claude Pet are documented in this file.
 
+## v0.5.1 (2026-11-30)
+- **feat(sync)**: Built multi-device sync client (`AgentWorker`) directly into the desktop pet UI (**⇄ 多设备同步** page + quick **⇄ 同步** shortcut in Settings) — no `tools\agent.bat` or manual `agent_config.json` editing required. Supports 1-click pairing code copy/auto-split, live connection test, immediate push, and instant address editing.
+- **fix(sync)**: Filtered out unusable `169.254.x.x` link-local virtual adapter IPs from `sync_hub.local_addresses()` and prioritized Tailscale / `192.168.x.x` LAN addresses.
+- **fix(ui)**: Scoped `QScrollArea` viewport transparent stylesheet to `QWidget#qt_scrollarea_viewport` so `#primary` rose buttons keep full contrast in Light mode.
+
 ## v0.5.0 (2026-11-30)
 - **feat(strip)**: Made the top quota bar freely reorderable — fixed `QuotaStrip.move_provider()` skipping disabled providers, added direct cell right-click move/pin-first actions, and added a visual `↑/↓` & visibility order editor in Settings (`⚡ 常用设置`).
 - **feat(packaging)**: Added a zero-admin Windows One-Click Installer (`packaging/claude-pet.iss`, Inno Setup 6) built alongside the portable ZIP in `release.yml` (creates desktop/start menu shortcuts and clean uninstaller automatically).

@@ -70,9 +70,9 @@ QPushButton#collapseBtn:hover { color: rgb(214, 92, 140); }
 QPushButton#smallBtn { border: 1px solid rgb(242, 213, 227); border-radius: 8px; padding: 3px 8px; background: rgb(255, 249, 252); color: rgb(72, 56, 66); font-size: 12px; }
 QPushButton#smallBtn:hover { background: rgb(252, 228, 238); border-color: rgb(236, 170, 196); color: rgb(214, 92, 140); }
 QPushButton#smallBtn:disabled { color: rgb(190, 175, 184); border-color: rgb(245, 228, 235); }
-QPushButton#primary { border: 1px solid rgb(224, 106, 152); border-radius: 9px; padding: 5px 12px; background: rgb(232, 118, 162); color: white; font-size: 12px; font-weight: 700; }
-QPushButton#primary:hover { background: rgb(218, 96, 144); border-color: rgb(206, 84, 132); }
-QPushButton#primary:disabled { background: rgb(238, 190, 208); border-color: rgb(238, 190, 208); }
+QPushButton#primary { border: 1px solid rgb(224, 106, 152); border-radius: 9px; padding: 4px 10px; background-color: rgb(232, 118, 162); color: white; font-size: 12px; font-weight: 700; }
+QPushButton#primary:hover { background-color: rgb(218, 96, 144); border-color: rgb(206, 84, 132); }
+QPushButton#primary:disabled { background-color: rgb(238, 190, 208); border-color: rgb(238, 190, 208); color: white; }
 QLineEdit, QPlainTextEdit, QComboBox, QDoubleSpinBox { background: white; border: 1px solid rgb(242, 213, 227); border-radius: 8px; padding: 3px 6px; }
 QLineEdit:focus, QPlainTextEdit:focus { border-color: rgb(236, 170, 196); }
 QPushButton#soft { border: 1px solid rgb(242, 213, 227); border-radius: 10px; padding: 4px 12px; background: rgb(255, 249, 252); color: rgb(214, 92, 140); }
@@ -127,9 +127,9 @@ QPushButton#collapseBtn:hover { color: rgb(240, 132, 174); }
 QPushButton#smallBtn { border: 1px solid rgb(72, 76, 96); border-radius: 8px; padding: 3px 8px; background: rgb(40, 42, 54); color: rgb(228, 232, 244); font-size: 12px; }
 QPushButton#smallBtn:hover { background: rgb(56, 40, 54); border-color: rgb(180, 96, 132); color: rgb(240, 132, 174); }
 QPushButton#smallBtn:disabled { color: rgb(104, 108, 126); border-color: rgb(52, 55, 68); background: rgb(30, 32, 40); }
-QPushButton#primary { border: 1px solid rgb(214, 104, 150); border-radius: 9px; padding: 5px 12px; background: rgb(218, 106, 152); color: white; font-size: 12px; font-weight: 700; }
-QPushButton#primary:hover { background: rgb(232, 120, 166); border-color: rgb(232, 120, 166); }
-QPushButton#primary:disabled { background: rgb(74, 56, 66); border-color: rgb(74, 56, 66); color: rgb(140, 124, 134); }
+QPushButton#primary { border: 1px solid rgb(214, 104, 150); border-radius: 9px; padding: 4px 10px; background-color: rgb(218, 106, 152); color: white; font-size: 12px; font-weight: 700; }
+QPushButton#primary:hover { background-color: rgb(232, 120, 166); border-color: rgb(232, 120, 166); }
+QPushButton#primary:disabled { background-color: rgb(74, 56, 66); border-color: rgb(74, 56, 66); color: rgb(140, 124, 134); }
 QLineEdit, QPlainTextEdit, QComboBox, QDoubleSpinBox { background: rgb(24, 26, 33); color: rgb(236, 238, 246); border: 1px solid rgb(72, 76, 96); border-radius: 8px; padding: 3px 6px; }
 QLineEdit:focus, QPlainTextEdit:focus { border-color: rgb(240, 132, 174); }
 QComboBox QAbstractItemView { background: rgb(32, 34, 42); color: rgb(236, 238, 246); selection-background-color: rgb(56, 40, 54); }
@@ -1632,25 +1632,232 @@ class SystemPage(QWidget):
 # ---------------------------------------------------------------------------
 
 class DevicesPage(QWidget):
-    """每台电脑用了多少、最后一次同步时间、在不在线。"""
+    """多设备同步页：应用内直接开启主电脑同步中心（复制配对码）或连接到主电脑（粘贴配对码即同步），无需命令行。"""
+
+    _test_done = Signal(bool, str)
 
     def __init__(self, hub, pet):
         super().__init__()
         self.hub = hub
         self.pet = pet
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self._sig = None
+        self._loaded_cfg = False
+        self._test_done.connect(self._on_test_done)
+
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
+
+        # ---- 1. 主电脑接收端（同步中心） ----
+        self.chk_hub = QCheckBox("开启")
+        self.chk_hub.toggled.connect(self._on_toggle_hub)
+        self.hub_box = CollapsibleBox("📡 主电脑接收（同步中心）", expanded=True, right_widget=self.chk_hub)
         self.head = make_label("", "sub", wrap=True)
-        lay.addWidget(self.head)
+        self.head.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.hub_box.body_lay.addWidget(self.head)
+        hub_acts = QHBoxLayout()
+        hub_acts.setSpacing(5)
+        self.copy_pair_btn = QPushButton("📋 复制配对码")
+        self.copy_pair_btn.setObjectName("primary")
+        self.copy_pair_btn.setCursor(Qt.PointingHandCursor)
+        self.copy_pair_btn.clicked.connect(self._copy_pairing_code)
+        hub_acts.addWidget(self.copy_pair_btn)
+        self.hub_info_btn = QPushButton("🔑 详情")
+        self.hub_info_btn.setObjectName("smallBtn")
+        self.hub_info_btn.setCursor(Qt.PointingHandCursor)
+        self.hub_info_btn.clicked.connect(lambda: getattr(self.pet, "show_sync_info", lambda: None)())
+        hub_acts.addWidget(self.hub_info_btn)
+        self.hub_rot_btn = QPushButton("↻ 换密钥")
+        self.hub_rot_btn.setObjectName("smallBtn")
+        self.hub_rot_btn.setCursor(Qt.PointingHandCursor)
+        self.hub_rot_btn.clicked.connect(self._rotate_secret)
+        hub_acts.addWidget(self.hub_rot_btn)
+        hub_acts.addStretch(1)
+        self.hub_box.body_lay.addLayout(hub_acts)
+        lay.addWidget(self.hub_box)
+
+        # ---- 2. 连接到主电脑（内置上报客户端，无需找 agent.bat） ----
+        self.client_box = CollapsibleBox("📤 连接到主电脑（上报本机）", expanded=True)
+        cb = self.client_box.body_lay
+        cb.addWidget(make_label("粘贴主电脑复制的「配对码」到地址栏会自动拆分填写", "tiny", wrap=True))
+
+        r1 = QHBoxLayout()
+        r1.setSpacing(5)
+        r1.addWidget(make_label("地址", "sub"))
+        self.agent_hub_edit = QLineEdit()
+        self.agent_hub_edit.setMinimumWidth(0)
+        self.agent_hub_edit.setPlaceholderText("192.168.1.48:47900 或粘贴配对码")
+        self.agent_hub_edit.textChanged.connect(self._on_pairing_paste)
+        r1.addWidget(self.agent_hub_edit, 1)
+        cb.addLayout(r1)
+
+        r2 = QHBoxLayout()
+        r2.setSpacing(5)
+        r2.addWidget(make_label("密钥", "sub"))
+        self.agent_secret_edit = QLineEdit()
+        self.agent_secret_edit.setMinimumWidth(0)
+        self.agent_secret_edit.setEchoMode(QLineEdit.PasswordEchoOnEdit)
+        self.agent_secret_edit.setPlaceholderText("主电脑同步密钥")
+        self.agent_secret_edit.textChanged.connect(self._on_pairing_paste)
+        r2.addWidget(self.agent_secret_edit, 1)
+        cb.addLayout(r2)
+
+        r3 = QHBoxLayout()
+        r3.setSpacing(5)
+        r3.addWidget(make_label("本机", "sub"))
+        self.agent_name_edit = QLineEdit()
+        self.agent_name_edit.setMinimumWidth(0)
+        self.agent_name_edit.setPlaceholderText("设备显示名称（可选）")
+        r3.addWidget(self.agent_name_edit, 1)
+        self.agent_titles_chk = QCheckBox("发标题")
+        self.agent_titles_chk.setChecked(True)
+        self.agent_titles_chk.setToolTip("同步会话标题（不同步对话内容和代码）")
+        r3.addWidget(self.agent_titles_chk)
+        cb.addLayout(r3)
+
+        r4 = QHBoxLayout()
+        r4.setSpacing(5)
+        self.agent_save_btn = QPushButton("💾 保存并同步")
+        self.agent_save_btn.setObjectName("primary")
+        self.agent_save_btn.setCursor(Qt.PointingHandCursor)
+        self.agent_save_btn.clicked.connect(self._on_save_agent)
+        r4.addWidget(self.agent_save_btn)
+        self.agent_test_btn = QPushButton("🔌 测试")
+        self.agent_test_btn.setObjectName("smallBtn")
+        self.agent_test_btn.setCursor(Qt.PointingHandCursor)
+        self.agent_test_btn.clicked.connect(self._on_test_agent)
+        r4.addWidget(self.agent_test_btn)
+        self.agent_now_btn = QPushButton("↻")
+        self.agent_now_btn.setObjectName("smallBtn")
+        self.agent_now_btn.setToolTip("立即同步一次")
+        self.agent_now_btn.setCursor(Qt.PointingHandCursor)
+        self.agent_now_btn.clicked.connect(self._on_sync_now)
+        r4.addWidget(self.agent_now_btn)
+        self.agent_stop_btn = QPushButton("⏹")
+        self.agent_stop_btn.setObjectName("smallBtn")
+        self.agent_stop_btn.setToolTip("停止上报")
+        self.agent_stop_btn.setCursor(Qt.PointingHandCursor)
+        self.agent_stop_btn.clicked.connect(self._on_stop_agent)
+        r4.addWidget(self.agent_stop_btn)
+        r4.addStretch(1)
+        cb.addLayout(r4)
+
+        self.agent_status = make_label("未开启上报（如这台就是主电脑无需填写）", "tiny", wrap=True)
+        cb.addWidget(self.agent_status)
+        lay.addWidget(self.client_box)
+
+        # ---- 3. 设备用量汇总 ----
         self.list_lay = QVBoxLayout()
         self.list_lay.setSpacing(8)
         lay.addLayout(self.list_lay)
-        lay.addWidget(make_label("数字是 Claude 按 API 标价估的钱和 token 数；Codex 只算 token。"
-                                 "同一条回复不管几台电脑报上来都只算一次。另一台电脑怎么装上报器，见 README 的「多设备用量」。",
+        lay.addWidget(make_label("只同步 token 与金额数字，不同步对话内容和代码；同一条回复多台设备自动去重。",
                                  "tiny", wrap=True))
         lay.addStretch(1)
+
+    def _on_toggle_hub(self, on):
+        fn = getattr(self.pet, "set_sync_hub", None)
+        if callable(fn):
+            fn(bool(on), show_dialog=False)
         self._sig = None
+        self.refresh()
+
+    def _copy_pairing_code(self):
+        from PySide6.QtWidgets import QApplication
+        fn = getattr(self.pet, "sync_pairing_code", None)
+        code = fn() if callable(fn) else ""
+        if not code:
+            sync = getattr(self.pet, "sync", None)
+            code = getattr(sync, "secret", "") if sync is not None else ""
+        if code:
+            QApplication.clipboard().setText(code)
+            say = getattr(self.pet, "say", None)
+            if callable(say):
+                say("已复制配对码，在另一台电脑粘贴到地址栏即可", 4500)
+
+    def _rotate_secret(self):
+        fn = getattr(self.pet, "rotate_sync_secret", None)
+        if callable(fn):
+            fn()
+        self._sig = None
+        self.refresh()
+
+    def _on_pairing_paste(self, text):
+        from . import agent as sync_agent_mod
+        hub, sec = sync_agent_mod.parse_pairing_text(text)
+        if hub and sec:
+            self.agent_hub_edit.blockSignals(True)
+            self.agent_secret_edit.blockSignals(True)
+            self.agent_hub_edit.setText(hub)
+            self.agent_secret_edit.setText(sec)
+            self.agent_hub_edit.blockSignals(False)
+            self.agent_secret_edit.blockSignals(False)
+            self.agent_status.setText("✓ 已自动拆分地址与密钥，点「💾 保存并同步」即可连接")
+            set_role(self.agent_status, "good")
+
+    def _on_save_agent(self):
+        hub = self.agent_hub_edit.text().strip()
+        sec = self.agent_secret_edit.text().strip()
+        name = self.agent_name_edit.text().strip()
+        titles = bool(self.agent_titles_chk.isChecked())
+        fn = getattr(self.pet, "configure_sync_agent", None)
+        if not callable(fn):
+            return
+        ok, msg = fn(hub, sec, name=name, enabled=True, send_titles=titles)
+        self.agent_status.setText(msg)
+        set_role(self.agent_status, "good" if ok else "warn")
+        self._sig = None
+        self.refresh()
+
+    def _on_test_agent(self):
+        from . import agent as sync_agent_mod
+        hub = self.agent_hub_edit.text().strip()
+        sec = self.agent_secret_edit.text().strip()
+        name = self.agent_name_edit.text().strip()
+        self.agent_test_btn.setEnabled(False)
+        self.agent_status.setText("正在测试连接主电脑…")
+        set_role(self.agent_status, "sub")
+
+        def job():
+            ok, msg = sync_agent_mod.test_connection(hub, sec, name=name)
+            self._test_done.emit(ok, msg)
+
+        threading.Thread(target=job, daemon=True).start()
+
+    def _on_test_done(self, ok, msg):
+        self.agent_test_btn.setEnabled(True)
+        self.agent_status.setText(("✅ " if ok else "⚠ ") + msg)
+        set_role(self.agent_status, "good" if ok else "warn")
+
+    def _on_sync_now(self):
+        fn = getattr(self.pet, "sync_agent_now", None)
+        if callable(fn):
+            fn()
+        self._sig = None
+        self.refresh()
+
+    def _on_stop_agent(self):
+        fn = getattr(self.pet, "stop_sync_agent", None)
+        if callable(fn):
+            fn()
+        self._sig = None
+        self.refresh()
+
+    def _load_agent_fields_once(self):
+        if self._loaded_cfg:
+            return
+        self._loaded_cfg = True
+        cfg_fn = getattr(self.pet, "sync_agent_config", None)
+        cfg = cfg_fn() if callable(cfg_fn) else {}
+        if isinstance(cfg, dict):
+            self.agent_hub_edit.blockSignals(True)
+            self.agent_secret_edit.blockSignals(True)
+            self.agent_hub_edit.setText(str(cfg.get("hub") or ""))
+            self.agent_secret_edit.setText(str(cfg.get("secret") or ""))
+            self.agent_name_edit.setText(str(cfg.get("name") or ""))
+            self.agent_titles_chk.setChecked(bool(cfg.get("send_titles", True)))
+            self.agent_hub_edit.blockSignals(False)
+            self.agent_secret_edit.blockSignals(False)
 
     def _row(self, name, sub, cells, online):
         box, b = make_box()
@@ -1679,22 +1886,64 @@ class DevicesPage(QWidget):
 
     def refresh(self):
         pet = self.pet
+        self._load_agent_fields_once()
         sync = getattr(pet, "sync", None)
+        hub_running = bool(sync is not None and sync.running)
+        if self.chk_hub.isChecked() != hub_running:
+            self.chk_hub.blockSignals(True)
+            self.chk_hub.setChecked(hub_running)
+            self.chk_hub.blockSignals(False)
+        self.copy_pair_btn.setEnabled(hub_running)
+        self.hub_info_btn.setEnabled(hub_running)
+        self.hub_rot_btn.setEnabled(hub_running)
+
+        st_fn = getattr(pet, "sync_agent_status", None)
+        ast = st_fn() if callable(st_fn) else {"running": False, "state": "idle", "message": "未开启", "last_ok": 0.0}
+        self.agent_now_btn.setEnabled(bool(ast.get("running") or (self.agent_hub_edit.text().strip() and self.agent_secret_edit.text().strip())))
+        self.agent_stop_btn.setEnabled(bool(ast.get("running")))
+
         store = getattr(pet, "sync_store", None)
         rows = store.device_rows() if store is not None else []
         local = self.hub.local or {}
         codex_local = getattr(getattr(pet, "codex", None), "local", None) or {}
-        sig = (bool(sync and sync.running), tuple((r["id"], r["last_seen"], r["online"]) for r in rows),
-               local.get("at"), int(time.time() // 30))
+        sig = (
+            hub_running,
+            getattr(sync, "error", "") if sync is not None else "",
+            ast.get("state"), ast.get("message"), int(ast.get("last_ok") or 0),
+            tuple((r["id"], r["last_seen"], r["online"]) for r in rows),
+            local.get("at"), int(time.time() // 30),
+        )
         if sig == self._sig:
             return
         self._sig = sig
-        if sync is not None and sync.running:
-            self.head.setText(f"同步中心开着（端口 {sync.port}，只收局域网 / Tailscale）。右键 → 多设备同步 → 显示同步地址和密钥。")
+
+        if hub_running:
+            from . import sync_hub
+            addrs = sync_hub.local_addresses()
+            addr_text = " / ".join(f"{a}:{sync.port}" for a, _k in addrs[:2]) if addrs else f"端口 {sync.port}"
+            self.head.setText(f"🟢 接收中 · {addr_text}\n点下方「复制配对码」粘贴到另一台电脑即可。")
+            set_role(self.head, "good")
         elif sync is not None and sync.error:
             self.head.setText(sync.error)
+            set_role(self.head, "warn")
         else:
-            self.head.setText("同步中心没开：只显示这台电脑。右键 → 多设备同步 → 在这台电脑开同步中心。")
+            self.head.setText("未开启 · 如这台是主电脑，勾上右上角「开启」即可接收其他电脑汇总。")
+            set_role(self.head, "sub")
+
+        if ast.get("running"):
+            st_kind = ast.get("state")
+            msg = ast.get("message") or ""
+            if st_kind == "ok":
+                ago = fmt_ago(ast.get("last_ok")) if ast.get("last_ok") else ""
+                self.agent_status.setText(f"🟢 {msg}" + (f" · {ago}" if ago else ""))
+                set_role(self.agent_status, "good")
+            elif st_kind == "error":
+                self.agent_status.setText(f"🔴 {msg}")
+                set_role(self.agent_status, "warn")
+            else:
+                self.agent_status.setText(f"⏳ {msg}")
+                set_role(self.agent_status, "sub")
+
         clear_layout(self.list_lay)
         cells = []
         for n, title in ((1, "今天"), (7, "近 7 天"), (30, "近 30 天")):
@@ -2622,11 +2871,12 @@ class SettingsPage(QWidget):
         common.body_lay.addLayout(conn_row)
 
         quick_row = QHBoxLayout()
-        quick_row.setSpacing(5)
-        self.self_check_btn = self._btn("🩺 一键体检", lambda: self._call("run_self_check_gui"))
+        quick_row.setSpacing(4)
+        self.self_check_btn = self._btn("🩺 体检", lambda: self._call("run_self_check_gui"))
         self.self_check_btn.setToolTip("检查素材、Claude Code 连接与本地端口状态")
         quick_row.addWidget(self.self_check_btn)
-        quick_row.addWidget(self._btn("↘ 桌宠归位", lambda: self._call("reset_position")))
+        quick_row.addWidget(self._btn("⇄ 同步", lambda: self._call("open_devices_page")))
+        quick_row.addWidget(self._btn("↘ 归位", lambda: self._call("reset_position")))
         quick_row.addWidget(self._btn("👋 引导", lambda: self._call("show_welcome_dialog")))
         quick_row.addStretch(1)
         common.body_lay.addLayout(quick_row)
@@ -3142,10 +3392,11 @@ class UsagePanel(QWidget):
                           ('devices', 'devices'), ('providers', 'providers'), ('settings', 'settings'),
                           ('overview', 'overview')]
         self.settings_page = SettingsPage(pet)
+        self.devices_page = DevicesPage(hub, pet)
         self.overview_page = OverviewPage(pet, self.open_provider_from_overview, on_manage=lambda: self.show_providers(""))
         self.pages = [QuotaPage(hub, pet), SessionsPage(pet, 'claude'), StatsPage(hub, pet),
                       CodexPage(pet), SessionsPage(pet, 'codex'), CodexStatsPage(pet.codex, pet), SystemPage(self.info),
-                      DevicesPage(hub, pet), ProvidersPage(pet), self.settings_page, self.overview_page]
+                      self.devices_page, ProvidersPage(pet), self.settings_page, self.overview_page]
         for page in self.pages:
             scroll = _FitScrollArea()
             scroll.setWidgetResizable(True)
@@ -3163,7 +3414,7 @@ class UsagePanel(QWidget):
             # setWidget 会强制给内容涂底色，透明窗口里就成了一块黑，这里关掉
             holder.setAutoFillBackground(False)
             scroll.viewport().setAutoFillBackground(False)
-            scroll.viewport().setStyleSheet("background: transparent;")
+            scroll.viewport().setStyleSheet("QWidget#qt_scrollarea_viewport { background: transparent; }")
             self._scroll_areas.append(scroll)
             self.stack.addWidget(scroll)
         lay.addWidget(self.stack, 1)

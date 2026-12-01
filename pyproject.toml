@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "claude-pet"
-version = "0.5.0"
+version = "0.5.1"
 description = "Cross-assistant desktop pet with real-time quota HUD, approval cards, and visual skin customization for Claude Code, Codex, Gemini (Antigravity), DeepSeek, and custom APIs."
 readme = "README.md"
 requires-python = ">=3.9"

@@ -107,13 +107,13 @@ def local_addresses():
     out = []
     for addr in sorted(found):
         ip = ipaddress.ip_address(addr)
-        if ip.is_loopback:
+        if ip.is_loopback or ip.is_link_local or ip.is_unspecified:
             continue
         if ip in TAILSCALE:
             out.append((addr, "Tailscale"))
         elif ip.is_private:
             out.append((addr, "局域网"))
-    out.sort(key=lambda x: (x[1] != "Tailscale", x[0]))
+    out.sort(key=lambda x: (x[1] != "Tailscale", not x[0].startswith("192.168."), x[0]))
     return out
 
 
