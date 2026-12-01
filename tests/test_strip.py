@@ -813,6 +813,139 @@ class StripWidgetTests(unittest.TestCase):
         page.deleteLater()
         APP.processEvents()
 
+    def test_usage_panel_wide_compact_and_6_section_settings(self):
+        from PySide6.QtCore import QObject, Signal
+        from petapp.animator import Animator
+        from petapp.common import ASSET_DIR, DEFAULT_ASSET_DIR
+        from petapp.panel import UsagePanel
+
+        class DummyHub(QObject):
+            quota_changed = Signal()
+            local_changed = Signal()
+            remote_changed = Signal()
+            quota = {}
+            quota_error = ""
+            local = {"ready": True, "today": {"cost": 1.2, "tokens": 50000}, "week": {"cost": 8.5, "tokens": 300000}}
+            def source_text(self): return "官方"
+            def error_short(self): return ""
+            def refresh_quota(self, force=False): pass
+            def window(self, _k): return None
+
+        class DummyCodex(QObject):
+            quota_changed = Signal()
+            status_changed = Signal()
+            stats_changed = Signal()
+            quota = {}
+            local = {"ready": True, "week": {"tokens": 120000}}
+            error = ""
+            def quota_status(self): return "正常"
+            def refresh_quota(self, force=False): pass
+
+        st = FakeSettings()
+        hub = DummyHub()
+        codex = DummyCodex()
+        p_cl = Fixed("claude", "Claude", [{"key": "5h", "label": "5h", "used": 25, "frac": 0.75, "level": "good"}])
+        p_cl.kind, p_cl.icon = "claude", "✳"
+        p_ds = Fixed("deepseek", "DeepSeek", [{"key": "cny", "label": "余额", "balance": 10.0, "unit": "CNY", "frac": 0.5, "level": "good"}])
+        p_ds.kind, p_ds.icon = "deepseek", "◆"
+        provs = {"claude": p_cl, "deepseek": p_ds}
+        strip = S.QuotaStrip(lambda: provs, st, fullscreen_check=lambda: None)
+        strip.prefs.enabled = True
+        previews = []
+
+        class DummyPet:
+            settings = st
+            usage = hub
+            codex_on = True
+            providers = provs
+            state = "thinking"
+            base_state = "thinking"
+            scale = 0.7
+            pixel_sharp = True
+            on_top = True
+            bubble_on = True
+            hud_on = True
+            use_walk_art = True
+            wander_on = True
+            follow_on = False
+            physics_on = True
+            privacy = False
+            quota_alerts_on = True
+            ambient_on = True
+            sit_reminder_on = True
+            sound_on = False
+            dnd = False
+            focus_on = False
+            focus_minutes = 25
+            approvals_on = True
+            fetch_quota_on = True
+            cli_fallback_on = True
+            approval_wait = 120
+            idle_cleanup_min = 30
+            boss_key = "Alt+Shift+P"
+            dnd_key = "Alt+Shift+D"
+            sync = None
+            ambient = type("A", (), {"cpu_percent": 15.0})()
+            def hotkey_status(self, kind):
+                return {"spec": self.boss_key if kind == "boss" else self.dnd_key, "ok": True, "error": ""}
+            def preview_state(self, name):
+                previews.append(name)
+
+        pet = DummyPet()
+        pet.codex = codex
+        pet.strip = strip
+        pet.anim = Animator(ASSET_DIR, DEFAULT_ASSET_DIR, pixel_sharp=True, skin="default")
+
+        panel = UsagePanel(hub, pet)
+        panel.show()
+        panel.show_settings()
+        APP.processEvents()
+
+        # Compact mode shows top pills and hides left sidebar
+        panel.set_panel_mode("compact")
+        panel.resize(360, 600)
+        APP.processEvents()
+        self.assertEqual(panel.panel_mode, "compact")
+        self.assertFalse(panel.settings_page._wide)
+        self.assertFalse(panel.settings_page.pill_wrap.isHidden())
+        self.assertTrue(panel.settings_page.nav_side.isHidden())
+
+        # Every single one of the 6 sections switches cleanly with zero horizontal overflow
+        for key, _full, _short in panel.settings_page.SECTIONS:
+            panel.settings_page.select_section(key)
+            APP.processEvents()
+            panel._sync_scroll_widths()
+            APP.processEvents()
+            sc = panel.settings_page.content_scroll
+            self.assertLessEqual(sc.widget().width(), sc.viewport().width())
+
+        # Wide mode switches to pinned left sidebar and 2-column Overview grid
+        panel.set_panel_mode("wide")
+        APP.processEvents()
+        self.assertEqual(panel.panel_mode, "wide")
+        self.assertGreaterEqual(panel.width(), 780)
+        self.assertTrue(panel.settings_page._wide)
+        self.assertFalse(panel.settings_page.nav_side.isHidden())
+        self.assertTrue(panel.settings_page.pill_wrap.isHidden())
+
+        panel.show_overview()
+        APP.processEvents()
+        self.assertTrue(panel.overview_page._wide)
+        self.assertFalse(panel.overview_page.spend_box.isHidden())
+
+        # Toggle back to compact restores compact mode cleanly
+        panel.toggle_panel_mode()
+        APP.processEvents()
+        self.assertEqual(panel.panel_mode, "compact")
+        self.assertFalse(panel.settings_page._wide)
+
+        pet.anim.release()
+        panel.close()
+        panel.deleteLater()
+        strip.close()
+        strip.deleteLater()
+        APP.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()
