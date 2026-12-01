@@ -337,23 +337,89 @@ def normalize_hub(text):
     return text.rstrip("/")
 
 
+def parse_pairing_text(text):
+    """解析主电脑复制的一键配对码（如 `http://192.168.1.48:47900 | <密钥>`），返回 (hub, secret)。"""
+    raw = str(text or "").strip()
+    if not raw:
+        return "", ""
+    if "|" in raw:
+        parts = [p.strip() for p in raw.split("|", 1)]
+        if len(parts) == 2 and parts[0] and parts[1]:
+            return normalize_hub(parts[0]), parts[1]
+    parts = raw.split()
+    if len(parts) == 2 and (":" in parts[0] or "." in parts[0]):
+        return normalize_hub(parts[0]), parts[1]
+    return "", ""
+
+
+def load_config(path=None):
+    target = path or CONFIG_PATH
+    cfg = load_json(target, {}) or {}
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def save_config(hub, secret, name="", enabled=True, send_titles=True, interval=DEFAULT_INTERVAL, path=None):
+    target = path or CONFIG_PATH
+    cfg = load_config(target)
+    cfg["hub"] = normalize_hub(hub)
+    cfg["secret"] = str(secret or "").strip()
+    cfg["name"] = str(name or "").strip() or socket.gethostname()
+    cfg["enabled"] = bool(enabled)
+    cfg["send_titles"] = bool(send_titles)
+    cfg["interval"] = max(60, int(interval or DEFAULT_INTERVAL))
+    cfg.setdefault("device_id", uuid.uuid4().hex)
+    save_json(target, cfg)
+    return cfg
+
+
+def test_connection(hub, secret, name="", opener=None):
+    """向主电脑同步中心发一次空心跳校验地址与密钥，返回 (ok, 中文提示)。"""
+    norm = normalize_hub(hub)
+    sec = str(secret or "").strip()
+    if not norm:
+        return False, "请先填写主电脑地址（如 192.168.1.48:47900）"
+    if not sec:
+        return False, "请先填写同步密钥"
+    cfg = {
+        "hub": norm,
+        "secret": sec,
+        "name": str(name or "").strip() or socket.gethostname(),
+        "device_id": load_config().get("device_id") or uuid.uuid4().hex,
+    }
+    try:
+        res = push(cfg, [], {}, opener=opener)
+        if res.get("ok"):
+            return True, f"连接成功！已联通主电脑（{norm}）"
+        return False, str(res.get("error") or "同步中心拒绝了请求")
+    except urllib.error.HTTPError as err:
+        if err.code == 401:
+            return False, "密钥不对，请核对主电脑上的同步密钥"
+        if err.code == 403:
+            return False, "同步中心拒绝了：仅接受同一局域网或 Tailscale 的连接"
+        return False, f"同步中心返回错误（HTTP {err.code}）"
+    except (urllib.error.URLError, OSError, RuntimeError, ValueError) as err:
+        return False, f"连不上主电脑（{err.__class__.__name__}），请确认主电脑已开同步中心且防火墙已放行 47900 端口"
+
+
 def setup(cfg):
-    print("第一次运行，填两样东西（在主电脑上：右键桌宠 → 多设备同步 → 显示同步地址和密钥）")
+    print("第一次运行，填两样东西（在主电脑上：面板 ⇄ 多设备页 → 开启同步中心 → 复制配对码）")
     hub = input("同步中心地址（比如 100.101.102.103 或 192.168.1.20）：").strip()
     secret = input("密钥：").strip()
     name = input(f"给这台电脑起个名字（直接回车用 {socket.gethostname()}）：").strip()
     cfg["hub"] = normalize_hub(hub)
     cfg["secret"] = secret
     cfg["name"] = name or socket.gethostname()
+    cfg["enabled"] = True
     cfg.setdefault("send_titles", True)
     cfg.setdefault("interval", DEFAULT_INTERVAL)
     cfg.setdefault("device_id", uuid.uuid4().hex)
     save_json(CONFIG_PATH, cfg)
-    print("已保存到 data/agent_config.json。以后直接双击 agent.bat 就行。")
+    print("已保存到 data/agent_config.json。")
     return cfg
 
 
-def run_once(cfg, scanner, state, opener=None):
+def run_once(cfg, scanner, state, opener=None, state_path=None):
+    sp = state_path or STATE_PATH
     new = scanner.scan()
     sent = 0
     while True:
@@ -365,12 +431,114 @@ def run_once(cfg, scanner, state, opener=None):
             raise RuntimeError(result.get("error") or "同步中心拒绝了")
         scanner.acked(recs, titles)
         sent += len(recs)
-        save_json(STATE_PATH, state)
+        save_json(sp, state)
         if len(recs) < BATCH:
             break
     scanner.prune()
-    save_json(STATE_PATH, state)
+    save_json(sp, state)
     return new, sent
+
+
+class AgentWorker:
+    """内置后台多设备上报线程：应用内一键配置即可自动定时向主电脑推送用量，无需另开黑框。"""
+
+    def __init__(self, on_status=None, config_path=None, state_path=None, opener=None):
+        import threading
+        self._threading = threading
+        self._on_status = on_status
+        self._config_path = config_path or CONFIG_PATH
+        self._state_path = state_path or STATE_PATH
+        self._opener = opener
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._thread = None
+        self._lock = threading.Lock()
+        self._state_info = {
+            "running": False,
+            "state": "idle",        # idle / syncing / ok / error
+            "message": "未开启",
+            "last_ok": 0.0,
+            "last_sent": 0,
+            "hub": "",
+        }
+
+    def status(self):
+        with self._lock:
+            return dict(self._state_info)
+
+    def _emit(self, **patch):
+        with self._lock:
+            self._state_info.update(patch)
+            snap = dict(self._state_info)
+        if callable(self._on_status):
+            try:
+                self._on_status(snap)
+            except Exception:
+                pass
+
+    @property
+    def running(self):
+        return bool(self._thread is not None and self._thread.is_alive())
+
+    def start(self, cfg=None):
+        self.stop()
+        conf = dict(cfg) if cfg is not None else load_config(self._config_path)
+        if not conf.get("hub") or not conf.get("secret"):
+            self._emit(running=False, state="idle", message="未填写地址或密钥", hub="")
+            return False
+        conf.setdefault("device_id", uuid.uuid4().hex)
+        self._stop.clear()
+        self._wake.clear()
+        self._emit(running=True, state="syncing", message="正在连接主电脑…", hub=conf.get("hub") or "")
+        self._thread = self._threading.Thread(target=self._loop, args=(conf,), daemon=True)
+        self._thread.start()
+        return True
+
+    def stop(self):
+        self._stop.set()
+        self._wake.set()
+        t = self._thread
+        if t is not None and t.is_alive():
+            t.join(timeout=2.0)
+        self._thread = None
+        self._emit(running=False, state="idle", message="已停止上报")
+
+    def trigger_now(self):
+        if self.running:
+            self._wake.set()
+            return True
+        return False
+
+    def _loop(self, cfg):
+        state = load_json(self._state_path, {}) or {}
+        scanner = Scanner(state, send_titles=bool(cfg.get("send_titles", True)))
+        interval = max(60, int(cfg.get("interval") or DEFAULT_INTERVAL))
+        wait = interval
+        while not self._stop.is_set():
+            self._wake.clear()
+            self._emit(state="syncing", message="正在向主电脑同步…")
+            try:
+                new, sent = run_once(cfg, scanner, state, opener=self._opener, state_path=self._state_path)
+                # 即使没有新记录，也发一次轻量心跳确保主电脑列表立即显示在线
+                if sent == 0:
+                    push(cfg, [], {}, opener=self._opener)
+                now = time.time()
+                detail = f"推送 {sent} 条" if sent else "数据已是最新"
+                self._emit(state="ok", message=f"已同步（{detail}）", last_ok=now, last_sent=sent)
+                wait = interval
+            except urllib.error.HTTPError as err:
+                if err.code == 401:
+                    msg = "密钥不对，请核对主电脑密钥"
+                elif err.code == 403:
+                    msg = "被拒绝：仅支持局域网 / Tailscale"
+                else:
+                    msg = f"同步中心返回 HTTP {err.code}"
+                self._emit(state="error", message=msg)
+                wait = min(wait * 2, 1800)
+            except (urllib.error.URLError, OSError, RuntimeError, ValueError) as err:
+                self._emit(state="error", message=f"连不上主电脑（{err.__class__.__name__}），请检查地址与防火墙")
+                wait = min(wait * 2, 1800)
+            self._wake.wait(timeout=wait)
 
 
 def main(argv=None):
@@ -396,7 +564,7 @@ def main(argv=None):
             wait = interval
         except urllib.error.HTTPError as err:
             if err.code == 401:
-                log("密钥不对。运行 python agent.py --setup 重新填。")
+                log("密钥不对。运行 tools\\agent.bat --setup 重新填。")
             elif err.code == 403:
                 log("同步中心拒绝了：它只接受局域网 / Tailscale 的连接。")
             else:
