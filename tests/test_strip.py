@@ -776,6 +776,43 @@ class StripWidgetTests(unittest.TestCase):
         strip.deleteLater()
         APP.processEvents()
 
+    def test_devices_page_inapp_pairing_and_save(self):
+        from PySide6.QtCore import QObject, Signal
+        from petapp.panel import DevicesPage
+
+        saved = []
+
+        class DummyHub(QObject):
+            local = {}
+
+        class DummyPet:
+            sync = None
+            sync_store = None
+            codex = type("C", (), {"local": {}})()
+            def sync_agent_config(self):
+                return {}
+            def sync_agent_status(self):
+                return {"running": False, "state": "idle", "message": "未开启", "last_ok": 0.0}
+            def configure_sync_agent(self, hub, secret, name="", enabled=True, send_titles=True):
+                saved.append((hub, secret, name, enabled, send_titles))
+                return True, f"已保存 {hub}"
+
+        page = DevicesPage(DummyHub(), DummyPet())
+        page.refresh()
+        # Pasting pairing code into address field auto-splits hub and secret
+        page.agent_hub_edit.setText("http://192.168.1.48:47900 | mySecret123")
+        APP.processEvents()
+        self.assertEqual(page.agent_hub_edit.text(), "http://192.168.1.48:47900")
+        self.assertEqual(page.agent_secret_edit.text(), "mySecret123")
+
+        page.agent_name_edit.setText("MacBook")
+        page.agent_save_btn.click()
+        APP.processEvents()
+        self.assertEqual(saved, [("http://192.168.1.48:47900", "mySecret123", "MacBook", True, True)])
+
+        page.deleteLater()
+        APP.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -310,6 +310,11 @@ class Pet(QWidget):
         self.sync_store = sync_hub.SyncStore(cost_fn=self._sync_cost)
         if self.sync_hub_on:
             self.start_sync_hub(quiet=True)
+        from . import agent as sync_agent_mod
+        self.sync_agent = sync_agent_mod.AgentWorker(on_status=self._on_sync_agent_status_bg)
+        _acfg = sync_agent_mod.load_config()
+        if _acfg.get("enabled") and _acfg.get("hub") and _acfg.get("secret"):
+            self.sync_agent.start(_acfg)
         QTimer.singleShot(350, self.on_codex_quota)
         QTimer.singleShot(300, self.on_quota)        # 先用上次存下的额度把血条画出来
 
@@ -935,23 +940,34 @@ class Pet(QWidget):
             self.say(self.sync.error, 6000)
         return ok
 
-    def set_sync_hub(self, on):
+    def set_sync_hub(self, on, show_dialog=False):
         self.sync_hub_on = bool(on)
         self.settings.setValue("sync_hub", self.sync_hub_on)
         if on:
-            if self.start_sync_hub():
+            if self.start_sync_hub() and show_dialog:
                 self.show_sync_info()
         elif self.sync is not None:
             self.sync.stop()
             self.sync = None
+        if self.panel is not None and self.panel.isVisible():
+            self.panel.refresh()
+
+    def sync_pairing_code(self):
+        """生成主电脑的一键配对码：`http://<首选IP>:<端口> | <密钥>`。"""
+        if self.sync is None or not self.sync.running:
+            return ""
+        addrs = sync_hub.local_addresses()
+        if not addrs:
+            return ""
+        return f"http://{addrs[0][0]}:{self.sync.port} | {self.sync.secret}"
 
     def sync_info_text(self):
         if self.sync is None or not self.sync.running:
-            return "同步中心没开。右键 → 多设备同步 → 在这台电脑开同步中心。"
+            return "同步中心没开。打开面板 ⇄ 多设备页开启「主电脑接收同步」。"
         addrs = sync_hub.local_addresses()
-        lines = ["在另一台电脑上运行 agent.bat，按提示填下面两样："]
+        lines = ["在另一台电脑打开桌宠 ⇄ 多设备页，直接粘贴「配对码」或填下面两样（无需命令行）："]
         if addrs:
-            lines.append("同步中心地址（选一个那台电脑连得到的）：")
+            lines.append("同步中心地址：")
             for addr, kind in addrs:
                 lines.append(f"    {addr}:{self.sync.port}    （{kind}）")
         else:
@@ -959,26 +975,97 @@ class Pet(QWidget):
         lines.append("密钥：")
         lines.append("    " + self.sync.secret)
         lines.append("")
-        lines.append("密钥只存在这台电脑的 data\\sync_secret.txt 里，不会上传。别发到公开的地方。")
-        lines.append("只接受局域网和 Tailscale 的连接；审批接口不在这里，外面的电脑碰不到。")
+        lines.append("如另一台电脑没有开桌面版桌宠，也可运行 tools\\agent.bat 上报。")
+        lines.append("密钥只存在本机 data\\sync_secret.txt，仅接受局域网 / Tailscale 连接。")
         return "\n".join(lines)
 
     def show_sync_info(self):
         from PySide6.QtWidgets import QMessageBox
         box = QMessageBox(QMessageBox.Information, "多设备同步", self.sync_info_text())
         box.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        copy = box.addButton("复制密钥", QMessageBox.ActionRole)
+        copy_pair = box.addButton("📋 复制配对码", QMessageBox.ActionRole)
+        copy_key = box.addButton("仅复制密钥", QMessageBox.ActionRole)
         box.addButton("关闭", QMessageBox.AcceptRole)
         box.exec()
-        if box.clickedButton() is copy and self.sync is not None:
+        clicked = box.clickedButton()
+        if clicked is copy_pair and self.sync is not None:
+            code = self.sync_pairing_code() or self.sync.secret
+            QApplication.clipboard().setText(code)
+            self.say("已复制配对码，在另一台电脑 ⇄ 多设备页直接粘贴即可", 4500)
+        elif clicked is copy_key and self.sync is not None:
             QApplication.clipboard().setText(self.sync.secret)
 
     def rotate_sync_secret(self):
         if self.sync is None or not self.sync.running:
             return
         self.sync.rotate_secret()
-        self.say("换好新密钥了，另一台电脑要重新填（agent.bat --setup）", 6000)
-        self.show_sync_info()
+        self.say("换好新密钥了，请复制新配对码到另一台电脑", 5000)
+        if self.panel is not None and self.panel.isVisible():
+            self.panel.refresh()
+
+    def _on_sync_agent_status_bg(self, _snap):
+        # 后台线程安全地通知主线程刷新多设备页
+        QTimer.singleShot(0, self._refresh_devices_ui)
+
+    def _refresh_devices_ui(self):
+        if self.panel is not None and self.panel.isVisible():
+            if hasattr(self.panel, "devices_page"):
+                self.panel.devices_page._sig = None
+            self.panel.refresh()
+
+    def sync_agent_config(self):
+        from . import agent as sync_agent_mod
+        return sync_agent_mod.load_config()
+
+    def sync_agent_status(self):
+        w = getattr(self, "sync_agent", None)
+        return w.status() if w is not None else {"running": False, "state": "idle", "message": "未开启", "last_ok": 0.0, "last_sent": 0, "hub": ""}
+
+    def configure_sync_agent(self, hub, secret, name="", enabled=True, send_titles=True):
+        """在应用内保存并启动/停止本机向主电脑的上报，无需 agent.bat。"""
+        from . import agent as sync_agent_mod
+        norm = sync_agent_mod.normalize_hub(hub)
+        sec = str(secret or "").strip()
+        if enabled and (not norm or not sec):
+            return False, "请先填写主电脑地址和密钥（或直接粘贴配对码）"
+        cfg = sync_agent_mod.save_config(norm, sec, name=name, enabled=enabled, send_titles=send_titles)
+        if enabled:
+            self.sync_agent.start(cfg)
+            msg = f"已保存并开始同步到 {cfg['hub']}"
+            self.say(msg, 4500)
+        else:
+            self.sync_agent.stop()
+            msg = "已停止向主电脑上报"
+            self.say(msg, 3500)
+        self._refresh_devices_ui()
+        return True, msg
+
+    def stop_sync_agent(self):
+        cfg = self.sync_agent_config()
+        return self.configure_sync_agent(
+            cfg.get("hub", ""), cfg.get("secret", ""),
+            name=cfg.get("name", ""), enabled=False,
+            send_titles=bool(cfg.get("send_titles", True)),
+        )
+
+    def sync_agent_now(self):
+        if self.sync_agent.trigger_now():
+            self.say("正在立即向主电脑同步…", 3000)
+            return True
+        cfg = self.sync_agent_config()
+        if cfg.get("hub") and cfg.get("secret"):
+            cfg["enabled"] = True
+            from . import agent as sync_agent_mod
+            sync_agent_mod.save_config(
+                cfg["hub"], cfg["secret"], name=cfg.get("name", ""),
+                enabled=True, send_titles=bool(cfg.get("send_titles", True)),
+            )
+            self.sync_agent.start(cfg)
+            return True
+        return False
+
+    def open_devices_page(self):
+        self.open_panel(force_show=True, tab="devices")
 
     def on_quota(self):
         five = self.usage.window("five_hour")
@@ -2812,6 +2899,8 @@ class Pet(QWidget):
             p.stop()
         if getattr(self, "strip", None) is not None:
             self.strip.hide()
+        if getattr(self, "sync_agent", None) is not None:
+            self.sync_agent.stop()
         if self.sync is not None:
             self.sync.stop()
         else:

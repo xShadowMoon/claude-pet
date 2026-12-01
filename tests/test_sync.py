@@ -245,6 +245,52 @@ class AgentTests(TempData):
         self.assertEqual(agent.normalize_hub("100.1.2.3"), "http://100.1.2.3:47900")
         self.assertEqual(agent.normalize_hub("http://pc:5000/"), "http://pc:5000")
 
+    def test_pairing_code_test_connection_and_agent_worker(self):
+        self.assertEqual(
+            agent.parse_pairing_text("http://192.168.1.48:47900 | secret_abc"),
+            ("http://192.168.1.48:47900", "secret_abc"),
+        )
+        self.assertEqual(
+            agent.parse_pairing_text("192.168.1.48 secret_xyz"),
+            ("http://192.168.1.48:47900", "secret_xyz"),
+        )
+        self.assertEqual(agent.parse_pairing_text("192.168.1.48:47900"), ("", ""))
+
+        # local_addresses must never include 169.254.x.x link-local virtual IPs
+        for addr, _kind in sync_hub.local_addresses():
+            self.assertFalse(addr.startswith("169.254."))
+
+        hub = sync_hub.SyncHub(self.store, port=0, host="127.0.0.1")
+        hub.start()
+        try:
+            url = f"http://127.0.0.1:{hub.port}"
+            ok, msg = agent.test_connection(url, hub.secret, name="副机")
+            self.assertTrue(ok, msg)
+            ok_bad, msg_bad = agent.test_connection(url, "wrong_secret", name="副机")
+            self.assertFalse(ok_bad)
+            self.assertIn("密钥", msg_bad)
+
+            cfg_path = os.path.join(self.tmp.name, "agent_cfg.json")
+            state_path = os.path.join(self.tmp.name, "agent_st.json")
+            cfg = agent.save_config(url, hub.secret, name="副机", enabled=True, path=cfg_path)
+            self.assertEqual(agent.load_config(cfg_path)["hub"], url)
+
+            seen_ok = []
+            worker = agent.AgentWorker(
+                on_status=lambda s: seen_ok.append(s) if s.get("state") == "ok" else None,
+                config_path=cfg_path,
+                state_path=state_path,
+            )
+            with mock.patch("os.path.expanduser", return_value=self.home):
+                self.assertTrue(worker.start(cfg))
+                deadline = time.time() + 5.0
+                while time.time() < deadline and not seen_ok:
+                    time.sleep(0.05)
+                worker.stop()
+            self.assertTrue(seen_ok, "AgentWorker should reach ok state against real SyncHub")
+        finally:
+            hub.stop()
+
 
 if __name__ == "__main__":
     unittest.main()
