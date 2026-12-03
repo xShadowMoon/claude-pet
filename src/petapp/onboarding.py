@@ -65,9 +65,10 @@ class WelcomeDialog(QDialog):
         self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
         self.setFixedWidth(410)
 
-        from .common import get_theme
+        from .common import palette
         from .panel import make_box, make_label, panel_qss
-        bg = "rgb(24, 26, 33)" if get_theme() == "dark" else "rgb(255, 253, 254)"
+        c = palette()["card"]
+        bg = f"rgb({c[0]}, {c[1]}, {c[2]})"
         self.setStyleSheet(panel_qss() + f"\nQDialog {{ background: {bg}; }}\n")
 
         root = QVBoxLayout(self)

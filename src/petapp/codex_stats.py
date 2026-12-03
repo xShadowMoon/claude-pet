@@ -137,9 +137,7 @@ class CodexStats:
             row[1] += count
         return True
 
-    def summary(self, ndays):
-        today = datetime.date.today()
-        keys = [(today-datetime.timedelta(days=n)).isoformat() for n in range(ndays)][::-1]
+    def summary_keys(self, keys, hourly=False):
         result = {**{k:0 for k in FIELDS}, 'msgs':0, 'models':{}, 'sessions':{}, 'series':[]}
         for key in keys:
             d = self.days.get(key) or {}
@@ -154,18 +152,73 @@ class CodexStats:
         result['nsessions'] = len(result['sessions'])
         result['models'] = sorted([[name,*v] for name,v in result['models'].items()],key=lambda x:-x[1])
         result['sessions'] = sorted([[sid,self.titles.get(sid) or sid[:8],*v] for sid,v in result['sessions'].items()],key=lambda x:-x[2])[:10]
-        if ndays == 1:
-            result['hours'] = (self.days.get(keys[0]) or {}).get('hours') or [0]*24
+        if hourly and keys:
+            result['hours'] = list((self.days.get(keys[-1]) or {}).get('hours') or [0]*24)
         return result
 
+    def summary(self, ndays):
+        today = datetime.date.today()
+        keys = [(today-datetime.timedelta(days=n)).isoformat() for n in range(ndays)][::-1]
+        return self.summary_keys(keys, hourly=(ndays == 1))
+
+    def summary_month(self):
+        today = datetime.date.today()
+        keys = [today.replace(day=i).isoformat() for i in range(1, today.day + 1)]
+        return self.summary_keys(keys)
+
+    def summary_all(self):
+        if not self.days:
+            return self.summary_keys([])
+        first = datetime.date.fromisoformat(min(self.days))
+        today = datetime.date.today()
+        n = (today - first).days + 1
+        keys = [(first + datetime.timedelta(days=i)).isoformat() for i in range(max(1, n))]
+        out = self.summary_keys(keys)
+        out['series'] = out['series'][-90:]
+        out['since'] = keys[0]
+        return out
+
+    def activity(self, today=None):
+        today = today or datetime.date.today()
+        days = []
+        for i in range(370, -1, -1):
+            k = (today - datetime.timedelta(days=i)).isoformat()
+            d = self.days.get(k) or {}
+            days.append([k, int(d.get('tokens', 0))])
+        return {'days': days, 'active': sum(1 for _, t in days if t > 0)}
+
+    def _days_compact(self):
+        out = {}
+        for k, d in self.days.items():
+            out[k] = {
+                'tokens': int(d.get('tokens', 0)),
+                'in': int(d.get('in', 0)),
+                'out': int(d.get('out', 0)),
+                'cached': int(d.get('cached', 0)),
+                'reasoning': int(d.get('reasoning', 0)),
+                'msgs': int(d.get('msgs', 0)),
+                'models': {m: [int(v[0]), int(v[1])] for m, v in (d.get('models') or {}).items()},
+            }
+        return out
+
     def snapshot(self):
-        return {'ready':self.ready, 'at':time.time(), **{f'r{n}':self.summary(n) for n in (1,7,30)}}
+        return {
+            'ready': self.ready,
+            'at': time.time(),
+            **{f'r{n}': self.summary(n) for n in (1, 7, 30)},
+            'rmonth': self.summary_month(),
+            'rall': self.summary_all(),
+            'activity': self.activity(),
+            'days': self._days_compact(),
+        }
 
     def save(self):
         if not self.cache_path:
             return
         edge = time.time()-62*86400
-        self.days = {k:v for k,v in self.days.items() if k >= day_key(edge)}
+        keep_days_edge = day_key(time.time() - 375 * 86400)
+        self.days = {k:v for k,v in self.days.items() if k >= keep_days_edge}
         self.seen = {k:v for k,v in self.seen.items() if v['at'] >= edge}
         save_json(self.cache_path, {'version':2, 'files':self.files, 'days':self.days,
                                    'seen':self.seen, 'titles':self.titles})
+

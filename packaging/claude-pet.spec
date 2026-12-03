@@ -20,6 +20,8 @@ COMMON_HIDDEN = [
     "petapp.sprite_slicer",
     "petapp.updater",
     "petapp.onboarding",
+    "petapp.dashboard",
+    "petapp.unified_stats",
 ]
 
 CLI_HIDDEN = COMMON_HIDDEN + [

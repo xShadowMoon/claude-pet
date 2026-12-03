@@ -179,8 +179,8 @@ class Bubble(QWidget):
         tail.closeSubpath()
         path = path.united(tail)
 
-        p.setPen(QPen(QColor(*pal["border"]), 1.4))
-        p.setBrush(QColor(*pal["card"], 244))
+        p.setPen(QPen(QColor(*pal["border"]), 1.2))
+        p.setBrush(QColor(*pal["card"], int(pal.get("card_alpha", 244))))
         p.drawPath(path)
 
         p.setFont(self._font)

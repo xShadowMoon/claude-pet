@@ -378,3 +378,62 @@ def foreground_fullscreen():
     except Exception:
         return None
     return None
+
+
+def apply_glass_effect(hwnd, mode="none", rect=None, radius=16):
+    """在 Windows 10/11 上给透明窗口启用/关闭原生磨砂玻璃（Acrylic），并按圆角矩形裁切防止外框漏模糊。
+
+    mode: "glass_dark" | "glass_light" | "none"（其它值一律关闭）
+    rect: (x, y, w, h) 物理像素坐标，指定需要裁切的圆角区域；None 表示不设 region。
+    非 Windows 平台静默返回 False。
+    """
+    if not IS_WIN or not hwnd:
+        return False
+    try:
+        hwnd_val = int(hwnd)
+        if hwnd_val <= 0:
+            return False
+
+        class ACCENT_POLICY(ctypes.Structure):
+            _fields_ = [
+                ("AccentState", ctypes.c_int),
+                ("AccentFlags", ctypes.c_int),
+                ("GradientColor", ctypes.c_uint),
+                ("AnimationId", ctypes.c_int),
+            ]
+
+        class WINDOWCOMPOSITIONATTRIBDATA(ctypes.Structure):
+            _fields_ = [
+                ("Attribute", ctypes.c_int),
+                ("Data", ctypes.c_void_p),
+                ("SizeOfData", ctypes.c_size_t),
+            ]
+
+        set_wca = getattr(user32, "SetWindowCompositionAttribute", None)
+        gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+
+        if mode in ("glass_dark", "glass_light"):
+            # AABBGGRR 格式：低透明染色让底层桌面透出细腻磨砂感，Qt 自绘层再叠液态玻璃高光
+            tint = 0x521C1410 if mode == "glass_dark" else 0x72FAF4F0
+            if rect is not None:
+                x, y, w, h = [int(v) for v in rect]
+                r = max(2, int(radius) * 2)
+                rgn = gdi32.CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, r, r)
+                if rgn:
+                    user32.SetWindowRgn(wintypes.HWND(hwnd_val), rgn, True)
+            if set_wca is not None:
+                policy = ACCENT_POLICY(4, 2, tint, 0)  # ACCENT_ENABLE_ACRYLICBLURBEHIND
+                data = WINDOWCOMPOSITIONATTRIBDATA(19, ctypes.addressof(policy), ctypes.sizeof(policy))
+                set_wca(wintypes.HWND(hwnd_val), ctypes.byref(data))
+                return True
+        else:
+            user32.SetWindowRgn(wintypes.HWND(hwnd_val), None, True)
+            if set_wca is not None:
+                policy = ACCENT_POLICY(0, 0, 0, 0)     # ACCENT_DISABLED
+                data = WINDOWCOMPOSITIONATTRIBDATA(19, ctypes.addressof(policy), ctypes.sizeof(policy))
+                set_wca(wintypes.HWND(hwnd_val), ctypes.byref(data))
+            return True
+    except Exception:
+        return False
+    return False
+

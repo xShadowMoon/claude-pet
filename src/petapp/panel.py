@@ -14,14 +14,17 @@ import threading
 import time
 
 from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QPoint, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame,
                                QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizeGrip,
                                QSizePolicy, QStackedWidget, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
-from .common import (APP_VERSION, BAD, GOOD, MUTED, ROSE, WARN, WEEK, fmt_ago, fmt_clock, fmt_money,
-                     fmt_span, fmt_tokens, get_theme, palette, remain_rgb)
+from . import winutil
+from .common import (APP_VERSION, BAD, GOOD, MUTED, ROSE, THEME_LABELS, WARN, WEEK,
+                     fmt_ago, fmt_clock, fmt_hm, fmt_money, fmt_span, fmt_tokens,
+                     get_theme, is_dark_theme, is_glass_theme, next_theme, palette, provider_rgb, remain_rgb)
+from .dashboard import UnifiedStatsPage
 from .sessions import STATE_RGB, clip
 from .sysinfo import SysInfo, fmt_bytes
 
@@ -161,8 +164,146 @@ QToolTip { color: rgb(236, 238, 246); background: rgb(32, 34, 42); border: 1px s
 """
 
 
+QSS_GLASS_DARK = """
+QWidget { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI"; font-size: 13px; color: rgb(242, 246, 252); }
+#card { background: rgba(16, 22, 34, 216); border: 1px solid rgba(255, 255, 255, 44); border-radius: 18px; }
+QLabel { background: transparent; }
+QLabel[role="title"] { font-size: 14px; font-weight: 700; color: rgb(248, 250, 255); }
+QLabel[role="chip"] { color: rgb(124, 206, 255); background: rgba(108, 190, 255, 32); border: 1px solid rgba(108, 190, 255, 55); border-radius: 8px; padding: 1px 7px; font-size: 11px; font-weight: 700; }
+QLabel[role="h"] { font-size: 13px; font-weight: 700; color: rgb(240, 245, 252); }
+QLabel[role="big"] { font-size: 28px; font-weight: 800; color: rgb(250, 252, 255); }
+QLabel[role="mid"] { font-size: 19px; font-weight: 700; color: rgb(244, 248, 255); }
+QLabel[role="sub"] { color: rgb(156, 170, 192); font-size: 12px; }
+QLabel[role="tiny"] { color: rgb(132, 146, 170); font-size: 11px; }
+QLabel[role="warn"] { color: rgb(248, 128, 122); font-size: 12px; }
+QLabel[role="good"] { color: rgb(88, 216, 152); font-size: 12px; }
+QFrame#box { background: rgba(255, 255, 255, 13); border: 1px solid rgba(255, 255, 255, 26); border-radius: 14px; }
+QFrame#row { background: rgba(255, 255, 255, 12); border: 1px solid rgba(255, 255, 255, 24); border-radius: 12px; }
+QFrame#row:hover { border: 1px solid rgba(255, 255, 255, 58); background: rgba(255, 255, 255, 22); }
+QPushButton#tab { border: 1px solid transparent; padding: 5px 12px; border-radius: 11px; color: rgb(162, 176, 198); background: transparent; font-size: 13px; }
+QPushButton#tab:checked { background: rgba(255, 255, 255, 28); border: 1px solid rgba(255, 255, 255, 42); color: rgb(250, 252, 255); font-weight: 700; }
+QPushButton#tab:hover:!checked { background: rgba(255, 255, 255, 16); color: rgb(240, 246, 255); }
+QPushButton#iconTab { border: 1px solid transparent; padding: 4px 5px; border-radius: 10px; color: rgb(166, 180, 202); background: transparent; font-size: 14px; min-width: 20px; }
+QPushButton#iconTab:checked { background: rgba(255, 255, 255, 28); border: 1px solid rgba(255, 255, 255, 42); color: rgb(134, 212, 255); }
+QPushButton#iconTab:hover:!checked { background: rgba(255, 255, 255, 18); color: rgb(244, 248, 255); }
+QPushButton#iconTab[hasUpdate="true"] { color: rgb(124, 206, 255); font-weight: 700; }
+QPushButton#providerTab { border: 1px solid rgba(255, 255, 255, 24); border-radius: 11px; padding: 5px 5px; font-size: 12px; font-weight: 700; background: rgba(255, 255, 255, 12); color: rgb(174, 186, 206); }
+QPushButton#providerTab:hover:!checked { background: rgba(255, 255, 255, 22); color: rgb(244, 248, 255); }
+QPushButton#providerTab:checked { background: rgba(224, 126, 92, 48); border-color: rgba(238, 152, 118, 130); color: rgb(255, 222, 208); }
+QPushButton#providerTab[kind="codex"]:checked { background: rgba(76, 184, 176, 46); border-color: rgba(108, 210, 202, 130); color: rgb(206, 250, 246); }
+QPushButton#providerTab[kind="antigravity"]:checked { background: rgba(94, 154, 248, 48); border-color: rgba(132, 186, 255, 135); color: rgb(218, 236, 255); }
+QPushButton#providerTab[kind="deepseek"]:checked { background: rgba(112, 132, 244, 48); border-color: rgba(146, 166, 255, 135); color: rgb(224, 232, 255); }
+QPushButton#providerTab[kind="custom"]:checked { background: rgba(84, 196, 136, 46); border-color: rgba(116, 224, 166, 130); color: rgb(212, 252, 228); }
+QPushButton#providerTab[kind="manage"] { padding: 5px 6px; min-width: 26px; }
+QToolButton#slotBtn { border: 1px solid rgba(255, 255, 255, 24); border-radius: 11px; padding: 4px 2px; background: rgba(255, 255, 255, 12); color: rgb(212, 222, 238); font-size: 11px; }
+QToolButton#slotBtn:hover { border-color: rgba(108, 190, 255, 120); background: rgba(108, 190, 255, 28); color: rgb(246, 250, 255); }
+QPushButton#icon { border: none; border-radius: 10px; padding: 3px 5px; color: rgb(166, 180, 202); background: transparent; font-size: 14px; min-width: 20px; }
+QPushButton#icon:hover { background: rgba(255, 255, 255, 22); color: rgb(248, 250, 255); }
+QPushButton#collapseBtn { border: none; background: transparent; text-align: left; font-size: 13px; font-weight: 700; color: rgb(242, 246, 252); padding: 2px 0; }
+QPushButton#collapseBtn:hover { color: rgb(124, 206, 255); }
+QPushButton#smallBtn { border: 1px solid rgba(255, 255, 255, 30); border-radius: 9px; padding: 3px 8px; background: rgba(255, 255, 255, 16); color: rgb(236, 242, 252); font-size: 12px; }
+QPushButton#smallBtn:hover { background: rgba(255, 255, 255, 28); border-color: rgba(124, 206, 255, 110); color: rgb(255, 255, 255); }
+QPushButton#smallBtn:disabled { color: rgb(110, 122, 142); border-color: rgba(255, 255, 255, 14); background: rgba(255, 255, 255, 8); }
+QPushButton#primary { border: 1px solid rgba(132, 204, 255, 160); border-radius: 10px; padding: 4px 10px; background-color: rgba(46, 142, 245, 220); color: white; font-size: 12px; font-weight: 700; }
+QPushButton#primary:hover { background-color: rgba(68, 158, 255, 238); border-color: rgba(164, 220, 255, 200); }
+QPushButton#primary:disabled { background-color: rgba(255, 255, 255, 18); border-color: rgba(255, 255, 255, 20); color: rgb(134, 146, 166); }
+QLineEdit, QPlainTextEdit, QComboBox, QDoubleSpinBox { background: rgba(12, 16, 26, 155); color: rgb(242, 246, 252); border: 1px solid rgba(255, 255, 255, 32); border-radius: 9px; padding: 3px 6px; }
+QLineEdit:focus, QPlainTextEdit:focus { border-color: rgba(108, 190, 255, 180); }
+QComboBox QAbstractItemView { background: rgb(22, 28, 42); color: rgb(242, 246, 252); selection-background-color: rgba(108, 190, 255, 58); }
+QCheckBox { color: rgb(226, 234, 246); }
+QPushButton#soft { border: 1px solid rgba(255, 255, 255, 32); border-radius: 10px; padding: 4px 12px; background: rgba(255, 255, 255, 18); color: rgb(132, 210, 255); }
+QPushButton#soft:hover { background: rgba(108, 190, 255, 34); }
+QFrame#navSide { background: rgba(255, 255, 255, 11); border: 1px solid rgba(255, 255, 255, 24); border-radius: 14px; }
+QPushButton#navBtn { border: none; border-radius: 10px; padding: 8px 11px; text-align: left; background: transparent; color: rgb(172, 184, 204); font-size: 13px; font-weight: 600; }
+QPushButton#navBtn:hover:!checked { background: rgba(255, 255, 255, 18); color: rgb(244, 248, 255); }
+QPushButton#navBtn:checked { background: rgba(255, 255, 255, 28); color: rgb(252, 254, 255); font-weight: 700; }
+QPushButton#navPill { border: 1px solid rgba(255, 255, 255, 24); border-radius: 10px; padding: 3px 8px; background: rgba(255, 255, 255, 11); color: rgb(172, 184, 204); font-size: 12px; font-weight: 600; }
+QPushButton#navPill:hover:!checked { background: rgba(255, 255, 255, 22); color: rgb(244, 248, 255); }
+QPushButton#navPill:checked { background: rgba(255, 255, 255, 34); border-color: rgba(255, 255, 255, 62); color: rgb(252, 254, 255); font-weight: 700; }
+QScrollArea { background: transparent; border: none; }
+#holder { background: transparent; }
+QStackedWidget { background: transparent; }
+QScrollBar:vertical { width: 6px; background: transparent; margin: 4px 0; }
+QScrollBar::handle:vertical { background: rgba(255, 255, 255, 56); border-radius: 3px; min-height: 24px; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+QToolTip { color: rgb(242, 246, 252); background: rgba(20, 26, 40, 242); border: 1px solid rgba(255, 255, 255, 48); border-radius: 8px; padding: 5px 7px; }
+"""
+
+QSS_GLASS_LIGHT = """
+QWidget { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI"; font-size: 13px; color: rgb(24, 32, 46); }
+#card { background: rgba(244, 248, 255, 224); border: 1px solid rgba(130, 152, 188, 102); border-radius: 18px; }
+QLabel { background: transparent; }
+QLabel[role="title"] { font-size: 14px; font-weight: 700; color: rgb(18, 26, 40); }
+QLabel[role="chip"] { color: rgb(10, 122, 255); background: rgba(10, 122, 255, 24); border: 1px solid rgba(10, 122, 255, 48); border-radius: 8px; padding: 1px 7px; font-size: 11px; font-weight: 700; }
+QLabel[role="h"] { font-size: 13px; font-weight: 700; color: rgb(24, 32, 46); }
+QLabel[role="big"] { font-size: 28px; font-weight: 800; color: rgb(18, 24, 38); }
+QLabel[role="mid"] { font-size: 19px; font-weight: 700; color: rgb(22, 30, 44); }
+QLabel[role="sub"] { color: rgb(92, 108, 134); font-size: 12px; }
+QLabel[role="tiny"] { color: rgb(118, 132, 156); font-size: 11px; }
+QLabel[role="warn"] { color: rgb(214, 68, 62); font-size: 12px; }
+QLabel[role="good"] { color: rgb(32, 156, 98); font-size: 12px; }
+QFrame#box { background: rgba(255, 255, 255, 174); border: 1px solid rgba(255, 255, 255, 230); border-radius: 14px; }
+QFrame#row { background: rgba(255, 255, 255, 164); border: 1px solid rgba(130, 152, 188, 56); border-radius: 12px; }
+QFrame#row:hover { border: 1px solid rgba(10, 122, 255, 120); background: rgba(255, 255, 255, 220); }
+QPushButton#tab { border: 1px solid transparent; padding: 5px 12px; border-radius: 11px; color: rgb(88, 104, 130); background: transparent; font-size: 13px; }
+QPushButton#tab:checked { background: rgba(255, 255, 255, 228); border: 1px solid rgba(130, 152, 188, 72); color: rgb(10, 122, 255); font-weight: 700; }
+QPushButton#tab:hover:!checked { background: rgba(255, 255, 255, 140); color: rgb(24, 32, 46); }
+QPushButton#iconTab { border: 1px solid transparent; padding: 4px 5px; border-radius: 10px; color: rgb(88, 104, 130); background: transparent; font-size: 14px; min-width: 20px; }
+QPushButton#iconTab:checked { background: rgba(255, 255, 255, 224); border: 1px solid rgba(130, 152, 188, 72); color: rgb(10, 122, 255); }
+QPushButton#iconTab:hover:!checked { background: rgba(255, 255, 255, 155); color: rgb(10, 122, 255); }
+QPushButton#iconTab[hasUpdate="true"] { color: rgb(10, 122, 255); font-weight: 700; }
+QPushButton#providerTab { border: 1px solid rgba(130, 152, 188, 66); border-radius: 11px; padding: 5px 5px; font-size: 12px; font-weight: 700; background: rgba(255, 255, 255, 165); color: rgb(84, 100, 124); }
+QPushButton#providerTab:hover:!checked { background: rgba(255, 255, 255, 225); color: rgb(24, 32, 46); }
+QPushButton#providerTab:checked { background: rgba(224, 126, 92, 34); border-color: rgba(212, 108, 74, 135); color: rgb(176, 72, 40); }
+QPushButton#providerTab[kind="codex"]:checked { background: rgba(76, 184, 176, 34); border-color: rgba(56, 164, 156, 135); color: rgb(24, 126, 118); }
+QPushButton#providerTab[kind="antigravity"]:checked { background: rgba(10, 122, 255, 28); border-color: rgba(10, 122, 255, 120); color: rgb(10, 102, 220); }
+QPushButton#providerTab[kind="deepseek"]:checked { background: rgba(94, 118, 236, 30); border-color: rgba(94, 118, 236, 125); color: rgb(56, 82, 204); }
+QPushButton#providerTab[kind="custom"]:checked { background: rgba(52, 178, 118, 30); border-color: rgba(52, 178, 118, 125); color: rgb(24, 132, 80); }
+QPushButton#providerTab[kind="manage"] { padding: 5px 6px; min-width: 26px; }
+QToolButton#slotBtn { border: 1px solid rgba(130, 152, 188, 66); border-radius: 11px; padding: 4px 2px; background: rgba(255, 255, 255, 180); color: rgb(56, 70, 92); font-size: 11px; }
+QToolButton#slotBtn:hover { border-color: rgba(10, 122, 255, 135); background: rgba(10, 122, 255, 22); color: rgb(10, 122, 255); }
+QPushButton#icon { border: none; border-radius: 10px; padding: 3px 5px; color: rgb(88, 104, 130); background: transparent; font-size: 14px; min-width: 20px; }
+QPushButton#icon:hover { background: rgba(255, 255, 255, 190); color: rgb(10, 122, 255); }
+QPushButton#collapseBtn { border: none; background: transparent; text-align: left; font-size: 13px; font-weight: 700; color: rgb(24, 32, 46); padding: 2px 0; }
+QPushButton#collapseBtn:hover { color: rgb(10, 122, 255); }
+QPushButton#smallBtn { border: 1px solid rgba(130, 152, 188, 78); border-radius: 9px; padding: 3px 8px; background: rgba(255, 255, 255, 190); color: rgb(24, 32, 46); font-size: 12px; }
+QPushButton#smallBtn:hover { background: rgba(255, 255, 255, 240); border-color: rgba(10, 122, 255, 135); color: rgb(10, 122, 255); }
+QPushButton#smallBtn:disabled { color: rgb(154, 166, 184); border-color: rgba(130, 152, 188, 42); background: rgba(255, 255, 255, 100); }
+QPushButton#primary { border: 1px solid rgb(10, 122, 255); border-radius: 10px; padding: 4px 10px; background-color: rgb(10, 122, 255); color: white; font-size: 12px; font-weight: 700; }
+QPushButton#primary:hover { background-color: rgb(0, 108, 236); border-color: rgb(0, 108, 236); }
+QPushButton#primary:disabled { background-color: rgba(10, 122, 255, 90); border-color: transparent; color: white; }
+QLineEdit, QPlainTextEdit, QComboBox, QDoubleSpinBox { background: rgba(255, 255, 255, 215); color: rgb(24, 32, 46); border: 1px solid rgba(130, 152, 188, 86); border-radius: 9px; padding: 3px 6px; }
+QLineEdit:focus, QPlainTextEdit:focus { border-color: rgb(10, 122, 255); }
+QComboBox QAbstractItemView { background: rgb(248, 250, 255); color: rgb(24, 32, 46); selection-background-color: rgba(10, 122, 255, 34); }
+QCheckBox { color: rgb(32, 42, 58); }
+QPushButton#soft { border: 1px solid rgba(130, 152, 188, 80); border-radius: 10px; padding: 4px 12px; background: rgba(255, 255, 255, 190); color: rgb(10, 122, 255); }
+QPushButton#soft:hover { background: rgba(10, 122, 255, 22); }
+QFrame#navSide { background: rgba(255, 255, 255, 165); border: 1px solid rgba(255, 255, 255, 225); border-radius: 14px; }
+QPushButton#navBtn { border: none; border-radius: 10px; padding: 8px 11px; text-align: left; background: transparent; color: rgb(82, 98, 122); font-size: 13px; font-weight: 600; }
+QPushButton#navBtn:hover:!checked { background: rgba(255, 255, 255, 180); color: rgb(24, 32, 46); }
+QPushButton#navBtn:checked { background: rgba(10, 122, 255, 26); color: rgb(10, 122, 255); font-weight: 700; }
+QPushButton#navPill { border: 1px solid rgba(130, 152, 188, 66); border-radius: 10px; padding: 3px 8px; background: rgba(255, 255, 255, 160); color: rgb(82, 98, 122); font-size: 12px; font-weight: 600; }
+QPushButton#navPill:hover:!checked { background: rgba(255, 255, 255, 220); color: rgb(24, 32, 46); }
+QPushButton#navPill:checked { background: rgba(255, 255, 255, 240); border-color: rgba(10, 122, 255, 135); color: rgb(10, 122, 255); font-weight: 700; }
+QScrollArea { background: transparent; border: none; }
+#holder { background: transparent; }
+QStackedWidget { background: transparent; }
+QScrollBar:vertical { width: 6px; background: transparent; margin: 4px 0; }
+QScrollBar::handle:vertical { background: rgba(100, 122, 158, 92); border-radius: 3px; min-height: 24px; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+QToolTip { color: rgb(24, 32, 46); background: rgba(248, 250, 255, 245); border: 1px solid rgba(130, 152, 188, 100); border-radius: 8px; padding: 5px 7px; }
+"""
+
+
 def panel_qss(theme=None):
-    return QSS_DARK if (theme or get_theme()) == "dark" else QSS
+    t = theme or get_theme()
+    if t == "glass_dark":
+        return QSS_GLASS_DARK
+    if t == "glass_light":
+        return QSS_GLASS_LIGHT
+    return QSS_DARK if t == "dark" else QSS
 
 
 # ---------------------------------------------------------------------------
@@ -368,29 +509,32 @@ class BarChart(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setFont(self._font)
+        pal = palette()
         n = len(self.values)
         if not n or max(self.values) <= 0:
-            p.setPen(QColor(*MUTED))
-            p.drawText(self.rect(), Qt.AlignCenter, "这段时间还没有记录")
+            p.setPen(QColor(*pal["muted"]))
+            p.drawText(self.rect(), Qt.AlignCenter, "暂无记录")
             return
         plot = self._plot()
         vmax = max(self.values)
         slot = plot.width() / n
         bw = max(2.0, slot * 0.64)
-        p.setPen(QColor(170, 150, 160))
-        p.drawText(QRectF(plot.x(), 0, plot.width(), 14), Qt.AlignLeft | Qt.AlignVCenter, f"最高 {self.formatter(vmax)}")
-        p.setPen(QColor(240, 222, 230))
+        p.setPen(QColor(*pal["muted"]))
+        p.drawText(QRectF(plot.x(), 0, plot.width(), 14), Qt.AlignLeft | Qt.AlignVCenter, f"峰值 {self.formatter(vmax)}")
+        p.setPen(QColor(*pal["grid_line"]))
         p.drawLine(plot.bottomLeft(), plot.bottomRight())
         p.setPen(Qt.NoPen)
+        bar_c = QColor(*pal["chart_bar"])
+        hl_c = QColor(*pal["chart_hl"])
         for i, v in enumerate(self.values):
             h = plot.height() * (v / vmax)
             if v > 0:
                 h = max(h, 2.0)
             x = plot.x() + i * slot + (slot - bw) / 2
-            p.setBrush(QColor(*ROSE) if i == self.hl else QColor(240, 176, 202))
+            p.setBrush(hl_c if i == self.hl else bar_c)
             rad = min(3.0, bw / 2, h / 2)
             p.drawRoundedRect(QRectF(x, plot.bottom() - h, bw, h), rad, rad)
-        p.setPen(QColor(*MUTED))
+        p.setPen(QColor(*pal["muted"]))
         for i in sorted(self.ticks):
             if 0 <= i < n:
                 cx = plot.x() + i * slot + slot / 2
@@ -443,18 +587,25 @@ class Heatmap(QWidget):
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
+        pal = palette()
         offset, cell, _ = self._layout()
         if not self.days:
             return
         top = max([t for _, t in self.days] + [1])
+        empty_c = QColor(*pal["heat_empty"])
+        lo, hi = pal["heat_low"], pal["heat_high"]
         for i, (_day, tok) in enumerate(self.days):
             pos = i + offset
             x, y = 2 + (pos // 7) * cell, 2 + (pos % 7) * cell
             if tok <= 0:
-                c = QColor(246, 230, 237)
+                c = empty_c
             else:
                 k = min(1.0, (tok / top) ** 0.5)
-                c = QColor(int(248 - 34 * k), int(200 - 108 * k), int(220 - 80 * k))
+                c = QColor(
+                    int(lo[0] + (hi[0] - lo[0]) * k),
+                    int(lo[1] + (hi[1] - lo[1]) * k),
+                    int(lo[2] + (hi[2] - lo[2]) * k),
+                )
             p.setPen(Qt.NoPen)
             p.setBrush(c)
             p.drawRoundedRect(QRectF(x, y, cell - 2, cell - 2), 2, 2)
@@ -468,7 +619,7 @@ class Heatmap(QWidget):
         i = col * 7 + row - offset
         if 0 <= row < 7 and 0 <= i < len(self.days):
             day, tok = self.days[i]
-            QToolTip.showText(e.globalPosition().toPoint(), f"{day}   {fmt_tokens(tok)} tokens", self)
+            QToolTip.showText(e.globalPosition().toPoint(), f"{day} · {fmt_tokens(tok)} tok", self)
 
 
 def fmt_cny(usd, rate):
@@ -582,7 +733,7 @@ class QuotaPage(QWidget):
         lay.addWidget(self.week_box)
 
         self.trend_box, b = make_box()
-        b.addWidget(make_label("最近两周每天本周额度用到多少（最高）", "h"))
+        b.addWidget(make_label("14 天周额度峰值", "h"))
         self.trend = BarChart(lambda v: f"{v:.0f}%")
         b.addWidget(self.trend)
         lay.addWidget(self.trend_box)
@@ -599,7 +750,7 @@ class QuotaPage(QWidget):
         lay.addWidget(self.money_box)
 
         self.mix_box, b = make_box()
-        b.addWidget(make_label("本周额度花在哪", "h"))
+        b.addWidget(make_label("本周分布", "h"))
         self.mix_bar = Bar(10)
         b.addWidget(self.mix_bar)
         self.mix_text = make_label("", "sub", wrap=True)
@@ -843,14 +994,20 @@ class StatsPage(QWidget):
             self.group.addButton(btn, i)
             row.addWidget(btn)
         row.addStretch(1)
+        self.unified_btn = QPushButton("📊 统一")
+        self.unified_btn.setObjectName("smallBtn")
+        self.unified_btn.setToolTip("打开跨平台统一统计看板")
+        self.unified_btn.setCursor(Qt.PointingHandCursor)
+        self.unified_btn.clicked.connect(self._open_unified)
+        row.addWidget(self.unified_btn)
         self.group.idClicked.connect(self._pick)
         lay.addLayout(row)
 
-        self.loading = make_label("正在读本机的对话记录……第一次要几秒钟", "sub", wrap=True)
+        self.loading = make_label("正在扫描对话记录…", "sub", wrap=True)
         lay.addWidget(self.loading)
 
         self.head, b = make_box()
-        b.addWidget(make_label("按 API 标价，相当于", "sub"))
+        b.addWidget(make_label("API 估值", "sub"))
         self.money = RollLabel(fmt_money, "big")
         b.addWidget(self.money)
         self.extra = make_label("", "sub", wrap=True)      # 人民币、未计价、订阅回本
@@ -861,7 +1018,7 @@ class StatsPage(QWidget):
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(0)
         self.tok = {}
-        for col, (key, text) in enumerate((("in", "输入"), ("out", "输出"), ("cw", "缓存写入"), ("cr", "缓存读取"))):
+        for col, (key, text) in enumerate((("in", "输入"), ("out", "输出"), ("cw", "缓存写"), ("cr", "缓存读"))):
             v = make_label("0", "h")
             v.setAlignment(Qt.AlignCenter)
             t = make_label(text, "tiny")
@@ -880,7 +1037,7 @@ class StatsPage(QWidget):
         lay.addWidget(self.chart_box)
 
         self.heat_box, b = make_box()
-        self.heat_title = make_label("一年里哪天在用", "h")
+        self.heat_title = make_label("年活跃度", "h")
         b.addWidget(self.heat_title)
         self.heat = Heatmap()
         b.addWidget(self.heat)
@@ -897,10 +1054,10 @@ class StatsPage(QWidget):
         lay.addWidget(self.price_box)
 
         self.money_box, b = make_box()
-        b.addWidget(make_label("订阅和换算（可不填）", "h"))
+        b.addWidget(make_label("订阅与汇率", "h"))
         st = getattr(pet, "settings", None)
         row2 = QHBoxLayout()
-        row2.addWidget(make_label("每月订阅费 $", "sub"))
+        row2.addWidget(make_label("月费 $", "sub"))
         self.fee = QDoubleSpinBox()
         self.fee.setRange(0, 10000)
         self.fee.setDecimals(0)
@@ -908,7 +1065,7 @@ class StatsPage(QWidget):
         self.fee.setValue(float(st.value("sub_fee_usd", 0) or 0) if st else 0)
         row2.addWidget(self.fee)
         row2.addSpacing(8)
-        row2.addWidget(make_label("1 美元 = ¥", "sub"))
+        row2.addWidget(make_label("1 USD = ¥", "sub"))
         self.rate = QDoubleSpinBox()
         self.rate.setRange(0, 100)
         self.rate.setDecimals(2)
@@ -926,14 +1083,18 @@ class StatsPage(QWidget):
         lay.addWidget(self.keep_hint)
 
         self.local_box, b = make_box()
-        b.addWidget(make_label("今天桌宠记下的", "h"))
+        b.addWidget(make_label("今日桌宠记录", "h"))
         self.local_text = make_label("", "sub", wrap=True)
         b.addWidget(self.local_text)
         lay.addWidget(self.local_box)
 
-        lay.addWidget(make_label("订阅不按这个扣钱。这里是按 API 标价估出来的，让你知道这些对话值多少；"
-                                 "价格不对可以在上面的价格表里改。", "tiny", wrap=True))
+        lay.addWidget(make_label("按 API 标价估算（非实际扣费）· 价格表支持自定义", "tiny", wrap=True))
         lay.addStretch(1)
+
+    def _open_unified(self):
+        panel = getattr(self.pet, "panel", None)
+        if panel is not None and hasattr(panel, "show_dashboard"):
+            panel.show_dashboard()
 
     def _pick(self, idx):
         self.range = self.RANGES[idx][0]
@@ -1019,13 +1180,10 @@ class StatsPage(QWidget):
         self._fill_sessions(s.get("sessions") or [])
         act = snap.get("activity") or {}
         self.heat.set_days(act.get("days") or [])
-        self.heat_title.setText(f"一年里哪天在用 · 连续 {act.get('streak', 0)} 天 · 最长 {act.get('best', 0)} 天 · "
-                                f"共 {act.get('active', 0)} 天")
+        self.heat_title.setText(f"年活跃度 · 连 {act.get('streak', 0)} 天 · 最长 {act.get('best', 0)} 天 · 共 {act.get('active', 0)} 天")
         self._fill_prices(snap.get("prices") or [])
         keep = int(snap.get("cleanup_days") or 30)
-        self.keep_hint.setText(f"Claude Code 会把 {keep} 天前的对话记录删掉。桌宠已把每天的用量汇总永久存下，"
-                               "删了统计也不丢；想留更久的原始记录，可以自己在 ~/.claude/settings.json 里把 "
-                               "cleanupPeriodDays 调大（桌宠不会替你改这个文件）。")
+        self.keep_hint.setText(f"日汇总已永久归档 · Claude 原始日志保留 {keep} 天")
 
     def _fill_models(self, models, total):
         clear_layout(self.model_lay)
@@ -1252,39 +1410,37 @@ class CodexPage(QWidget):
             lay.addWidget(box)
             self.rows[key] = value, bar, note
         box, col = make_box()
-        col.addWidget(make_label("当前 Codex 会话用量", "h"))
+        col.addWidget(make_label("活跃会话", "h"))
         self.tokens = make_label("", "sub", wrap=True)
         col.addWidget(self.tokens)
         lay.addWidget(box)
-        lay.addWidget(make_label("每 2 分钟向 Codex 查询账户额度，也会读取本机用量记录。"
-                                "点击右上角 ↻ 可以立即查询；失败时保留上次数据并显示提示。\n"
-                                "这里显示实际 token 数，不把订阅额度换算成美元。", "tiny", wrap=True))
+        lay.addWidget(make_label("2 分钟轮询账户额度 · 显示实际 Token 数", "tiny", wrap=True))
         lay.addStretch(1)
 
     def refresh(self):
         hub = self.pet.codex
         plan = (hub.quota or {}).get('plan')
-        self.info.setText(('Codex · ' + plan.capitalize() if plan else 'Codex') + '\n' +
+        self.info.setText(('Codex · ' + plan.capitalize() if plan else 'Codex') + '  ·  ' +
                           (hub.error or hub.quota_status()))
         for key, (value, bar, note) in self.rows.items():
             w = hub.window(key)
             if not w:
-                value.setText('等待 Codex 用量记录')
+                value.setText('等待数据')
                 bar.set(0, MUTED)
-                note.setText(hub.quota_error or '正在查询账户额度，也可以点右上角 ↻ 重试。')
+                note.setText(hub.quota_error or '查询中，可点 ↻ 刷新')
                 continue
             remain = max(0., 100. - w['used'])
             cached = '（缓存）' if w.get('expired') or w.get('stale') else ''
             value.setText(f"剩 {remain:.0f}% · 已用 {w['used']:.0f}%{cached}")
             bar.set(remain / 100., remain_rgb(remain))
             reset = w.get('resets_at')
-            text = f'{fmt_clock(reset)} 重置' if reset else '没有重置时间'
+            text = f'⏱ {fmt_clock(reset)}' if reset else '无重置时间'
             if w.get('expired'):
-                text += ' · 已过重置时间，等待 Codex 新数据'
+                text += ' · 已过期，等刷新'
             elif w.get('stale'):
-                text += ' · 数据较旧，请刷新'
+                text += ' · 数据较旧'
             elif reset:
-                text += f' · 还有 {fmt_span(reset - time.time())}'
+                text += f' · 剩 {fmt_span(reset - time.time())}'
             note.setText(text)
         lines = []
         for s in self.pet.tracker.ordered():
@@ -1292,14 +1448,15 @@ class CodexPage(QWidget):
                 continue
             title = '会话' if self.pet.privacy else clip(s.name(), 22)
             total = s.tokens.get('total_tokens') or 0
+            inp = s.tokens.get('input_tokens') or 0
             cached = s.tokens.get('cached_input_tokens') or 0
-            lines.append(f'{title}\n累计 {fmt_tokens(total)} tokens · 缓存命中 {fmt_tokens(cached)}'
-                         f' · 本轮 {fmt_tokens(s.turn_tokens)}')
-        self.tokens.setText('\n\n'.join(lines) or '当前没有活跃的 Codex 会话。')
+            hit = f" ({cached / inp * 100:.0f}%)" if inp > 0 else ""
+            lines.append(f'{title} · {fmt_tokens(total)} tok\n缓存 {fmt_tokens(cached)}{hit} · 本轮 {fmt_tokens(s.turn_tokens)}')
+        self.tokens.setText('\n\n'.join(lines) or '无活跃 Codex 会话')
 
 
 class CodexStatsPage(QWidget):
-    RANGES = (("r1", "今天"), ("r7", "近 7 天"), ("r30", "近 30 天"))
+    RANGES = (("r1", "今日"), ("r7", "7天"), ("r30", "30天"), ("rmonth", "本月"), ("rall", "全部"))
 
     def __init__(self, hub, pet):
         super().__init__()
@@ -1311,31 +1468,39 @@ class CodexStatsPage(QWidget):
         lay.setContentsMargins(0,0,0,0)
         lay.setSpacing(10)
         row=QHBoxLayout()
+        row.setSpacing(4)
         self.group=QButtonGroup(self)
         for i,(_,text) in enumerate(self.RANGES):
             b=QPushButton(text)
             b.setObjectName('tab')
             b.setCheckable(True)
             b.setChecked(i==0)
+            b.setCursor(Qt.PointingHandCursor)
             self.group.addButton(b,i)
             row.addWidget(b)
         row.addStretch(1)
+        self.unified_btn = QPushButton("📊 统一")
+        self.unified_btn.setObjectName("smallBtn")
+        self.unified_btn.setToolTip("打开跨平台统一统计看板")
+        self.unified_btn.setCursor(Qt.PointingHandCursor)
+        self.unified_btn.clicked.connect(self._open_unified)
+        row.addWidget(self.unified_btn)
         self.group.idClicked.connect(self._pick)
         lay.addLayout(row)
-        self.loading=make_label('正在整理 Codex 本机用量记录…','sub',wrap=True)
+        self.loading=make_label('正在整理 Codex 记录…','sub',wrap=True)
         lay.addWidget(self.loading)
         self.head,col=make_box()
-        col.addWidget(make_label('Codex 实际 token 用量','sub'))
+        col.addWidget(make_label('Codex Token 用量','sub'))
         self.total=RollLabel(fmt_tokens,'big')
         col.addWidget(self.total)
         self.details=make_label('','sub',wrap=True)
-        self.details.setMinimumHeight(48)
+        self.details.setMinimumHeight(42)
         col.addWidget(self.details)
         lay.addWidget(self.head)
         self.chart_box,col=make_box()
         self.chart_title=make_label('','h')
         col.addWidget(self.chart_title)
-        self.chart=BarChart(lambda n:fmt_tokens(n)+' tokens')
+        self.chart=BarChart(lambda n:fmt_tokens(n)+' tok')
         col.addWidget(self.chart)
         self.chart_box.setMinimumHeight(165)
         lay.addWidget(self.chart_box)
@@ -1343,8 +1508,13 @@ class CodexStatsPage(QWidget):
         lay.addWidget(self.models)
         self.sessions,self.sessions_lay=make_box()
         lay.addWidget(self.sessions)
-        lay.addWidget(make_label('只统计 Codex 本机记录（含子任务），不混入 Claude。输入已包含缓存读取，输出已包含思考 token；不把这些子项重复加到总数。','tiny',wrap=True))
+        lay.addWidget(make_label('仅统计 Codex 本机记录 · 输入含缓存 · 输出含思考（不重复计数）','tiny',wrap=True))
         lay.addStretch(1)
+
+    def _open_unified(self):
+        panel = getattr(self.pet, "panel", None)
+        if panel is not None and hasattr(panel, "show_dashboard"):
+            panel.show_dashboard()
 
     def _pick(self,idx):
         self.range=self.RANGES[idx][0]
@@ -2613,7 +2783,7 @@ class _FitScrollArea(QScrollArea):
 
 
 class _OverviewCard(QFrame):
-    """总览页单个 AI 来源卡片：展示剩余额度/余额、进度条与状态，点击直接跳转详情页。"""
+    """总览页单个 AI 来源卡片：展示剩余额度/余额、双窗口进度条与重置倒计时，点击直接跳转详情页。"""
 
     def __init__(self, pid, panel_kind, st, on_open, on_action=None):
         super().__init__()
@@ -2627,11 +2797,15 @@ class _OverviewCard(QFrame):
         wins = st.get("windows") or []
         main = wins[0] if wins else None
         from .providers import win_value_text
+        from .strip import short_age
 
         head = QHBoxLayout()
         head.setSpacing(6)
         name = (st.get("name") or pid).replace(" (AG)", "").strip()
         head.addWidget(make_label(f"{st.get('icon') or '◈'} {name}", "h"))
+        age = short_age(st.get("age"))
+        if age:
+            head.addWidget(make_label(age, "tiny"))
         head.addStretch(1)
         if main is not None:
             val_lab = make_label(win_value_text(main), "h")
@@ -2644,22 +2818,45 @@ class _OverviewCard(QFrame):
             head.addWidget(make_label(st.get("error") or "等待数据", "sub"))
         lay.addLayout(head)
 
-        if main is not None and main.get("frac") is not None:
+        now = time.time()
+        p_rgb = provider_rgb(st.get("kind") or pid)
+        if len(wins) >= 2 and wins[0].get("frac") is not None and wins[1].get("frac") is not None:
+            # 双窗口并排进度条（如 5小时 | 本周），信息更全且紧凑
+            dual = QHBoxLayout()
+            dual.setContentsMargins(0, 1, 0, 0)
+            dual.setSpacing(10)
+            for w in wins[:2]:
+                col = QVBoxLayout()
+                col.setSpacing(3)
+                top_w = QHBoxLayout()
+                top_w.setSpacing(4)
+                lbl = (w.get("label") or "").replace(" · 全部模型", "")
+                top_w.addWidget(make_label(lbl, "tiny"))
+                top_w.addStretch(1)
+                top_w.addWidget(make_label(win_value_text(w), "tiny"))
+                col.addLayout(top_w)
+                bar = Bar(5)
+                lv = w.get("level") or "none"
+                rgb = BAD if lv == "bad" else (WARN if lv == "warn" else p_rgb)
+                bar.set(w["frac"], rgb)
+                col.addWidget(bar)
+                if w.get("resets_at") and w["resets_at"] > now:
+                    col.addWidget(make_label(f"⏱ {fmt_hm(w['resets_at'] - now)}", "tiny"))
+                dual.addLayout(col, 1)
+            lay.addLayout(dual)
+        elif main is not None and main.get("frac") is not None:
             bar = Bar(6)
             lv = main.get("level") or "none"
-            rgb = {"good": GOOD, "warn": WARN, "bad": BAD}.get(lv, ROSE)
+            rgb = BAD if lv == "bad" else (WARN if lv == "warn" else p_rgb)
             bar.set(main["frac"], rgb)
             lay.addWidget(bar)
-
-        foot_bits = []
-        now = time.time()
-        if main is not None and main.get("resets_at") and main["resets_at"] > now:
-            foot_bits.append(f"⏱ {fmt_span(main['resets_at'] - now)} 后重置")
-        if len(wins) > 1:
-            w2 = wins[1]
-            foot_bits.append(f"{w2.get('label') or ''} {win_value_text(w2)}".strip())
-        if foot_bits:
-            lay.addWidget(make_label(" · ".join(foot_bits), "tiny", wrap=True))
+            foot_bits = []
+            if main.get("resets_at") and main["resets_at"] > now:
+                foot_bits.append(f"⏱ {fmt_hm(main['resets_at'] - now)} 后重置")
+            if main.get("detail"):
+                foot_bits.append(str(main["detail"]))
+            if foot_bits:
+                lay.addWidget(make_label(" · ".join(foot_bits), "tiny", wrap=True))
         elif main is None and on_action is not None:
             act_row = QHBoxLayout()
             act_row.setSpacing(6)
@@ -2681,11 +2878,12 @@ class _OverviewCard(QFrame):
 class OverviewPage(QWidget):
     """一屏总览页：按顶部额度条顺序汇总全部已启用的 AI 余额与剩余额度，宽屏自动切双列并附近期用量摘要。"""
 
-    def __init__(self, pet, on_open, on_manage=None):
+    def __init__(self, pet, on_open, on_manage=None, on_dashboard=None):
         super().__init__()
         self.pet = pet
         self._on_open = on_open
         self._on_manage = on_manage
+        self._on_dashboard = on_dashboard
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self._sig = None
         self._wide = False
@@ -2700,15 +2898,32 @@ class OverviewPage(QWidget):
         lay.addLayout(self.grid_lay)
 
         self.spend_box, sb = make_box()
-        sb.addWidget(make_label("📈 近期用量摘要", "h"))
+        sh = QHBoxLayout()
+        sh.setSpacing(6)
+        sh.addWidget(make_label("📈 用量摘要", "h"))
+        sh.addStretch(1)
+        self.dashboard_btn = QPushButton("📊 统一统计 →")
+        self.dashboard_btn.setObjectName("smallBtn")
+        self.dashboard_btn.setCursor(Qt.PointingHandCursor)
+        self.dashboard_btn.clicked.connect(self._open_dashboard)
+        sh.addWidget(self.dashboard_btn)
+        sb.addLayout(sh)
         self.spend_label = make_label("", "sub", wrap=True)
         sb.addWidget(self.spend_label)
         self.spend_box.hide()
         lay.addWidget(self.spend_box)
 
-        self.tip = make_label("点任意卡片查看详情 · 可在 ⚙ 设置 → 📊 顶部余额栏 或右键顶部栏调整顺序", "tiny", wrap=True)
+        self.tip = make_label("点卡片进详情 · 右键顶部栏调序与切换停靠位置", "tiny", wrap=True)
         lay.addWidget(self.tip)
         lay.addStretch(1)
+
+    def _open_dashboard(self):
+        if callable(self._on_dashboard):
+            self._on_dashboard()
+        else:
+            panel = getattr(self.pet, "panel", None)
+            if panel is not None and hasattr(panel, "show_dashboard"):
+                panel.show_dashboard()
 
     def set_wide(self, wide):
         w = bool(wide)
@@ -2749,20 +2964,28 @@ class OverviewPage(QWidget):
         usage = getattr(self.pet, "usage", None)
         loc = getattr(usage, "local", None) if usage is not None else None
         if isinstance(loc, dict) and loc.get("ready"):
-            td = loc.get("today") or {}
-            wk = loc.get("week") or {}
+            td = loc.get("r1") or loc.get("today") or {}
+            wk = loc.get("r7") or loc.get("week") or {}
+            mo = loc.get("rmonth") or {}
             c_today = float(td.get("cost") or 0.0)
+            t_today = int(td.get("tokens") or 0)
             c_week = float(wk.get("cost") or 0.0)
             t_week = int(wk.get("tokens") or 0)
-            if c_today > 0 or c_week > 0 or t_week > 0:
-                bits.append(f"Claude 今日 ≈{fmt_money(c_today)} · 近 7 天 ≈{fmt_money(c_week)}（{fmt_tokens(t_week)} tok）")
+            c_mo = float(mo.get("cost") or 0.0)
+            if c_today > 0 or t_today > 0 or c_week > 0 or t_week > 0:
+                line = f"Claude  今日 {fmt_money(c_today)} ({fmt_tokens(t_today)}) · 7天 {fmt_money(c_week)} ({fmt_tokens(t_week)})"
+                if c_mo > 0:
+                    line += f" · 本月 {fmt_money(c_mo)}"
+                bits.append(line)
         codex = getattr(self.pet, "codex", None)
         cloc = getattr(codex, "local", None) if codex is not None else None
         if isinstance(cloc, dict) and cloc.get("ready"):
-            cwk = cloc.get("week") or {}
-            ct = int(cwk.get("tokens") or 0)
-            if ct > 0:
-                bits.append(f"Codex 近 7 天 {fmt_tokens(ct)} tok")
+            ctd = cloc.get("r1") or {}
+            cwk = cloc.get("r7") or cloc.get("week") or {}
+            t1 = int(ctd.get("tokens") or 0)
+            t7 = int(cwk.get("tokens") or 0)
+            if t1 > 0 or t7 > 0:
+                bits.append(f"Codex  今日 {fmt_tokens(t1)} · 7天 {fmt_tokens(t7)}")
         if bits:
             self.spend_label.setText("\n".join(bits))
             self.spend_box.show()
@@ -2792,7 +3015,7 @@ class OverviewPage(QWidget):
         if not items:
             box, bl = make_box()
             bl.addWidget(make_label("暂无已启用的 AI 来源", "h"))
-            bl.addWidget(make_label("点击下方按钮添加 Antigravity / DeepSeek / 自定义接口，或在 ⚙ 设置中连接 Claude Code。", "sub", wrap=True))
+            bl.addWidget(make_label("点击下方添加来源，或在设置中连接 Claude Code。", "sub", wrap=True))
             if self._on_manage:
                 btn = QPushButton("＋ 添加额度来源")
                 btn.setObjectName("primary")
@@ -2940,31 +3163,38 @@ class SettingsPage(QWidget):
         lay = self._add_section_page("look")
 
         theme_box, tb = make_box()
-        tb.addWidget(make_label("☀ 主题与窗口样式", "h"))
-        row_theme = QHBoxLayout()
-        row_theme.setSpacing(6)
+        tb.addWidget(make_label("☀ 主题与玻璃风格", "h"))
+        tg = QGridLayout()
+        tg.setContentsMargins(0, 2, 0, 2)
+        tg.setHorizontalSpacing(6)
+        tg.setVerticalSpacing(6)
         self.theme_light = self._btn("☀ 浅粉", lambda: self._set_theme("light"))
         self.theme_dark = self._btn("☾ 暗夜", lambda: self._set_theme("dark"))
-        row_theme.addWidget(self.theme_light)
-        row_theme.addWidget(self.theme_dark)
-        row_theme.addStretch(1)
-        row_theme.addWidget(make_label("缩放", "sub"))
-        self.scale_cb = QComboBox()
-        self.scale_cb.setMinimumWidth(0)
-        for s in (0.35, 0.5, 0.7, 0.9, 1.15):
-            self.scale_cb.addItem(f"{int(s * 100)}%", s)
-        self.scale_cb.currentIndexChanged.connect(self._on_scale)
-        row_theme.addWidget(self.scale_cb)
-        tb.addLayout(row_theme)
+        self.theme_glass_dark = self._btn("✦ 玻璃深", lambda: self._set_theme("glass_dark"))
+        self.theme_glass_light = self._btn("✧ 玻璃浅", lambda: self._set_theme("glass_light"))
+        self.theme_glass_dark.setToolTip("Apple iOS / macOS 磨砂液态玻璃（深色）")
+        self.theme_glass_light.setToolTip("Apple iOS / macOS 磨砂液态玻璃（浅色）")
+        tg.addWidget(self.theme_light, 0, 0)
+        tg.addWidget(self.theme_dark, 0, 1)
+        tg.addWidget(self.theme_glass_dark, 1, 0)
+        tg.addWidget(self.theme_glass_light, 1, 1)
+        tb.addLayout(tg)
 
         row_mode = QHBoxLayout()
         row_mode.setSpacing(6)
-        row_mode.addWidget(make_label("面板尺寸", "sub"))
+        row_mode.addWidget(make_label("窗口", "sub"))
         self.mode_compact_btn = self._btn("🃏 小卡片", lambda: self._set_panel_mode("compact"))
         self.mode_wide_btn = self._btn("🖥 大窗口", lambda: self._set_panel_mode("wide"))
         row_mode.addWidget(self.mode_compact_btn)
         row_mode.addWidget(self.mode_wide_btn)
         row_mode.addStretch(1)
+        row_mode.addWidget(make_label("缩放", "sub"))
+        self.scale_cb = QComboBox()
+        self.scale_cb.setMinimumWidth(0)
+        for s in (0.35, 0.5, 0.7, 0.9, 1.15):
+            self.scale_cb.addItem(f"{int(s * 100)}%", s)
+        self.scale_cb.currentIndexChanged.connect(self._on_scale)
+        row_mode.addWidget(self.scale_cb)
         tb.addLayout(row_mode)
 
         self.chk_sharp = self._chk("像素锐利缩放（像素画更清晰）", lambda on: self._call("set_pixel_sharp", on))
@@ -3106,23 +3336,49 @@ class SettingsPage(QWidget):
         lay = self._add_section_page("strip")
 
         sw_box, sb = make_box()
-        sb.addWidget(make_label("📊 顶部余额栏开关", "h"))
+        sb.addWidget(make_label("📊 顶部 / 边缘额度栏", "h"))
         sg = QGridLayout()
         sg.setContentsMargins(0, 2, 0, 2)
         sg.setHorizontalSpacing(10)
         sg.setVerticalSpacing(6)
-        self.chk_strip = self._chk("开启顶部额度条", lambda on: self._call("set_strip_on", on))
+        self.chk_strip = self._chk("开启额度栏", lambda on: self._call("set_strip_on", on))
         self.chk_strip_hide = self._chk("贴边自动收起", self._on_strip_auto_hide)
-        self.chk_strip_cd = self._chk("显示重置倒计时", self._on_strip_countdown)
+        self.chk_strip_cd = self._chk("重置倒计时", self._on_strip_countdown)
+        self.chk_strip_today = self._chk("今日用量", self._on_strip_today)
+        self.chk_strip_sess = self._chk("活跃会话", self._on_strip_sessions)
         sg.addWidget(self.chk_strip, 0, 0)
         sg.addWidget(self.chk_strip_hide, 0, 1)
         sg.addWidget(self.chk_strip_cd, 1, 0)
+        sg.addWidget(self.chk_strip_today, 1, 1)
+        sg.addWidget(self.chk_strip_sess, 2, 0)
         sb.addLayout(sg)
+
+        style_row = QHBoxLayout()
+        style_row.setSpacing(6)
+        style_row.addWidget(make_label("样式", "sub"))
+        self.strip_ring_btn = self._btn("◎ 灵动圆环", lambda: self._on_strip_style("ring"))
+        self.strip_classic_btn = self._btn("▬ 经典细条", lambda: self._on_strip_style("classic"))
+        style_row.addWidget(self.strip_ring_btn)
+        style_row.addWidget(self.strip_classic_btn)
+        style_row.addStretch(1)
+        sb.addLayout(style_row)
+
+        dock_row = QHBoxLayout()
+        dock_row.setSpacing(6)
+        dock_row.addWidget(make_label("停靠", "sub"))
+        self.strip_dock_top = self._btn("顶部", lambda: self._on_strip_dock("top"))
+        self.strip_dock_right = self._btn("右侧边缘", lambda: self._on_strip_dock("right"))
+        self.strip_dock_left = self._btn("左侧边缘", lambda: self._on_strip_dock("left"))
+        dock_row.addWidget(self.strip_dock_top)
+        dock_row.addWidget(self.strip_dock_right)
+        dock_row.addWidget(self.strip_dock_left)
+        dock_row.addStretch(1)
+        sb.addLayout(dock_row)
         lay.addWidget(sw_box)
 
         ord_box, ob = make_box()
-        ob.addWidget(make_label("↕ 显示顺序与平台显隐", "h"))
-        self.strip_order_hint = make_label("勾选要显示的平台，点 ↑↓ 自由调整顶部余额栏从左到右的顺序", "tiny", wrap=True)
+        ob.addWidget(make_label("↕ 排序与显隐", "h"))
+        self.strip_order_hint = make_label("勾选显示的平台，↑↓ 调整顺序", "tiny", wrap=True)
         ob.addWidget(self.strip_order_hint)
         self.strip_order_wrap = QWidget()
         self.strip_order_wrap.setAutoFillBackground(False)
@@ -3420,6 +3676,28 @@ class SettingsPage(QWidget):
         if strip is not None:
             strip._toggle_countdown(on)
 
+    def _on_strip_today(self, on):
+        strip = getattr(self.pet, "strip", None)
+        if strip is not None and hasattr(strip, "_toggle_show_today"):
+            strip._toggle_show_today(on)
+
+    def _on_strip_sessions(self, on):
+        strip = getattr(self.pet, "strip", None)
+        if strip is not None and hasattr(strip, "_toggle_show_sessions"):
+            strip._toggle_show_sessions(on)
+
+    def _on_strip_style(self, style):
+        strip = getattr(self.pet, "strip", None)
+        if strip is not None and hasattr(strip, "set_style"):
+            strip.set_style(style)
+        self.refresh()
+
+    def _on_strip_dock(self, dock):
+        strip = getattr(self.pet, "strip", None)
+        if strip is not None and hasattr(strip, "set_dock"):
+            strip.set_dock(dock)
+        self.refresh()
+
     def _on_focus(self, _idx):
         mins = int(self.focus_cb.currentData() or 0)
         if mins <= 0:
@@ -3483,6 +3761,8 @@ class SettingsPage(QWidget):
         t = get_theme()
         self.theme_light.setEnabled(t != "light")
         self.theme_dark.setEnabled(t != "dark")
+        self.theme_glass_dark.setEnabled(t != "glass_dark")
+        self.theme_glass_light.setEnabled(t != "glass_light")
         self.mode_compact_btn.setEnabled(self._wide)
         self.mode_wide_btn.setEnabled(not self._wide)
 
@@ -3530,6 +3810,16 @@ class SettingsPage(QWidget):
             self._sync_chk(self.chk_strip, strip.prefs.enabled)
             self._sync_chk(self.chk_strip_hide, strip.prefs.auto_hide)
             self._sync_chk(self.chk_strip_cd, strip.prefs.countdown)
+            self._sync_chk(self.chk_strip_today, getattr(strip.prefs, "show_today", True))
+            self._sync_chk(self.chk_strip_sess, getattr(strip.prefs, "show_sessions", True))
+            st_style = getattr(strip.prefs, "style", "ring")
+            st_dock = getattr(strip.prefs, "dock", "top")
+            self.strip_ring_btn.setEnabled(st_style != "ring")
+            self.strip_classic_btn.setEnabled(st_style != "classic")
+            is_ring = st_style == "ring"
+            self.strip_dock_top.setEnabled(is_ring and st_dock != "top")
+            self.strip_dock_right.setEnabled(is_ring and st_dock != "right")
+            self.strip_dock_left.setEnabled(is_ring and st_dock != "left")
         self._refresh_strip_order(strip)
 
         self._sync_chk(self.chk_wander, getattr(pet, "wander_on", True))
@@ -3754,17 +4044,19 @@ class UsagePanel(QWidget):
             b.clicked.connect(lambda _=False: slot())
             return b
 
-        self.overview_button = _nav_icon("❖", "一屏总览所有 AI 额度与余额", self.show_overview)
+        self.overview_button = _nav_icon("❖", "全部 AI 额度总览", self.show_overview)
         top.addWidget(self.overview_button)
+        self.dashboard_button = _nav_icon("📊", "跨平台统一统计看板", self.show_dashboard)
+        top.addWidget(self.dashboard_button)
         self.system_button = _nav_icon("🖥", "电脑状态", self.show_system)
         top.addWidget(self.system_button)
         self.devices_button = _nav_icon("⇄", "多设备同步", self.show_devices)
         top.addWidget(self.devices_button)
         self.settings_button = _nav_icon("⚙", "设置与更新", self.show_settings)
         top.addWidget(self.settings_button)
-        self.theme_button = self._icon_button("☀" if get_theme() == "dark" else "☾", "切换浅粉 / 暗夜主题", self._toggle_theme)
+        self.theme_button = self._icon_button(self._theme_glyph(get_theme()), "切换主题风格（浅粉 / 暗夜 / 玻璃深 / 玻璃浅）", self._toggle_theme)
         top.addWidget(self.theme_button)
-        self.mode_button = self._icon_button("⤢", "切换大窗口（宽屏设置）/ 小卡片", self.toggle_panel_mode)
+        self.mode_button = self._icon_button("⤢", "切换大窗口 / 小卡片", self.toggle_panel_mode)
         top.addWidget(self.mode_button)
         top.addWidget(self._icon_button("↻", "刷新", self._refresh_now))
         top.addWidget(self._icon_button("×", "关闭（Esc）", self.hide))
@@ -3803,13 +4095,19 @@ class UsagePanel(QWidget):
         self.page_keys = [('claude', 'quota'), ('claude', 'sessions'), ('claude', 'stats'),
                           ('codex', 'quota'), ('codex', 'sessions'), ('codex', 'stats'), ('system', 'system'),
                           ('devices', 'devices'), ('providers', 'providers'), ('settings', 'settings'),
-                          ('overview', 'overview')]
+                          ('overview', 'overview'), ('dashboard', 'dashboard')]
         self.settings_page = SettingsPage(pet, on_toggle_mode=self.set_panel_mode)
         self.devices_page = DevicesPage(hub, pet)
-        self.overview_page = OverviewPage(pet, self.open_provider_from_overview, on_manage=lambda: self.show_providers(""))
+        self.overview_page = OverviewPage(
+            pet, self.open_provider_from_overview,
+            on_manage=lambda: self.show_providers(""),
+            on_dashboard=self.show_dashboard,
+        )
+        self.dashboard_page = UnifiedStatsPage(hub, pet)
         self.pages = [QuotaPage(hub, pet), SessionsPage(pet, 'claude'), StatsPage(hub, pet),
                       CodexPage(pet), SessionsPage(pet, 'codex'), CodexStatsPage(pet.codex, pet), SystemPage(self.info),
-                      self.devices_page, ProvidersPage(pet), self.settings_page, self.overview_page]
+                      self.devices_page, ProvidersPage(pet), self.settings_page, self.overview_page,
+                      self.dashboard_page]
         for page in self.pages:
             if page is self.settings_page:
                 # SettingsPage 自带左侧固定导航/顶部胶囊 + 右侧独立滚动区，直接放进 stack 避免双层滚动条
@@ -3936,6 +4234,8 @@ class UsagePanel(QWidget):
         wide = self.width() >= 680
         self.settings_page.set_wide(wide)
         self.overview_page.set_wide(wide)
+        if hasattr(self, "dashboard_page"):
+            self.dashboard_page.set_wide(wide)
         self._sync_scroll_widths()
 
     def set_panel_mode(self, mode):
@@ -3964,18 +4264,43 @@ class UsagePanel(QWidget):
         self.settings_button.style().unpolish(self.settings_button)
         self.settings_button.style().polish(self.settings_button)
 
+    @staticmethod
+    def _theme_glyph(theme):
+        return {"light": "☀", "dark": "☾", "glass_dark": "✦", "glass_light": "✧"}.get(theme, "☾")
+
+    def _sync_win_glass(self):
+        if not self.isVisible():
+            return
+        try:
+            t = get_theme()
+            if is_glass_theme(t):
+                dpr = self.devicePixelRatioF() or 1.0
+                g = self.card.geometry()
+                rect = (int(g.x() * dpr), int(g.y() * dpr), int(g.width() * dpr), int(g.height() * dpr))
+                winutil.apply_glass_effect(int(self.winId()), t, rect=rect, radius=int(18 * dpr))
+            else:
+                winutil.apply_glass_effect(int(self.winId()), "none")
+        except Exception:
+            pass
+
     def apply_theme(self, theme=None):
         t = theme or get_theme()
         self.setStyleSheet(panel_qss(t))
-        self.theme_button.setText("☀" if t == "dark" else "☾")
+        self.theme_button.setText(self._theme_glyph(t))
+        self.theme_button.setToolTip(f"当前：{THEME_LABELS.get(t, t)} · 点击切换风格")
         if hasattr(self, "settings_page"):
             self.settings_page.refresh()
+        if hasattr(self, "dashboard_page"):
+            self.dashboard_page._sig = None
+            if self.section == "dashboard":
+                self.dashboard_page.refresh()
         self._sync_scroll_widths()
         QTimer.singleShot(0, self._sync_scroll_widths)
+        self._sync_win_glass()
         self.update()
 
     def _toggle_theme(self):
-        nxt = "light" if get_theme() == "dark" else "dark"
+        nxt = next_theme(get_theme())
         if hasattr(self.pet, "set_theme_mode"):
             self.pet.set_theme_mode(nxt)
         else:
@@ -4080,6 +4405,11 @@ class UsagePanel(QWidget):
             self.settings_page.refresh()
             self.status.setText("设置已同步")
             return
+        if self.section == "dashboard":
+            self.dashboard_page._sig = None
+            self.dashboard_page.refresh()
+            self.status.setText("统计已刷新")
+            return
         if self.section == "overview":
             for p in getattr(self.pet, "providers", {}).values():
                 try:
@@ -4088,22 +4418,22 @@ class UsagePanel(QWidget):
                     pass
             self.overview_page._sig = None
             self.overview_page.refresh()
-            self.status.setText("正在刷新全部 AI 额度……")
+            self.status.setText("正在刷新全部 AI 额度…")
             return
         if self.section == "providers":
             if self._provider_pid and self._provider_pid in getattr(self.pet, "providers", {}):
                 self.pet.providers[self._provider_pid].refresh(force=True)
-                self.status.setText("正在刷新……")
+                self.status.setText("正在刷新…")
                 return
             count = 0
             for p in getattr(self.pet, "providers", {}).values():
                 if p.kind not in ("claude", "codex"):
                     p.refresh(force=True)
                     count += 1
-            self.status.setText(f"正在刷新 {count} 个来源……" if count else "暂无其它来源")
+            self.status.setText(f"正在刷新 {count} 个来源…" if count else "暂无其它来源")
             return
         (self.pet.codex if self.provider == 'codex' else self.hub).refresh_quota(force=True)
-        self.status.setText("正在刷新……")
+        self.status.setText("正在刷新…")
 
     def _switch(self, idx):
         self.navigate(self.provider, ('quota', 'sessions', 'stats')[idx])
@@ -4127,6 +4457,7 @@ class UsagePanel(QWidget):
         self.tabs_bar.show()
         self.extra_header.hide()
         self.overview_button.setChecked(False)
+        self.dashboard_button.setChecked(False)
         self.system_button.setChecked(False)
         self.devices_button.setChecked(False)
         self.settings_button.setChecked(False)
@@ -4136,6 +4467,7 @@ class UsagePanel(QWidget):
 
     _EXTRA_TITLES = {
         "overview": "❖ 全部 AI 额度总览",
+        "dashboard": "📊 统一用量统计",
         "system": "🖥 电脑状态",
         "devices": "⇄ 多设备同步",
         "providers": "＋ 来源管理与代理",
@@ -4157,6 +4489,7 @@ class UsagePanel(QWidget):
             self.extra_header.hide()
         self.stack.setCurrentIndex(self.page_keys.index((key, key)))
         self.overview_button.setChecked(key == 'overview')
+        self.dashboard_button.setChecked(key == 'dashboard')
         self.system_button.setChecked(key == 'system')
         self.devices_button.setChecked(key == 'devices')
         self.settings_button.setChecked(key == 'settings')
@@ -4167,6 +4500,11 @@ class UsagePanel(QWidget):
         self._provider_pid = ""
         self.overview_page._sig = None
         self._show_extra('overview')
+
+    def show_dashboard(self):
+        self._provider_pid = ""
+        self.dashboard_page._sig = None
+        self._show_extra('dashboard')
 
     def open_provider_from_overview(self, pid, panel_kind):
         if panel_kind in ("claude", "codex"):
@@ -4194,7 +4532,7 @@ class UsagePanel(QWidget):
         self._show_extra('settings')
 
     def show_tab(self, idx):
-        # 保留老版本命令行里 pet.bat panel <数字> 的页码，也支持字符串名（如 'settings' / 'overview'）。
+        # 保留老版本命令行里 pet.bat panel <数字> 的页码，也支持字符串名（如 'settings' / 'overview' / 'dashboard'）。
         routes = {0: ('claude', 'quota'), 1: ('claude', 'stats'), 2: ('claude', 'sessions'),
                   4: ('codex', 'quota'), 5: ('codex', 'sessions'), 6: ('codex', 'stats')}
         if idx in (3, 'system'):
@@ -4207,6 +4545,8 @@ class UsagePanel(QWidget):
             self.show_settings()
         elif idx in (10, 'overview'):
             self.show_overview()
+        elif idx in (11, 'dashboard', 'all_stats'):
+            self.show_dashboard()
         elif idx in routes:
             self.navigate(*routes[idx])
 
@@ -4225,13 +4565,15 @@ class UsagePanel(QWidget):
         q = (self.pet.codex.quota if self.provider == 'codex' else self.hub.quota) or {}
         plan = str(q.get("plan") or "").strip()
         self.plan.setText(plan.capitalize())
-        self.plan.setVisible(bool(plan) and self.section not in ('overview', 'system', 'devices', 'providers', 'settings'))
+        self.plan.setVisible(bool(plan) and self.section not in ('overview', 'dashboard', 'system', 'devices', 'providers', 'settings'))
         self.pages[self.stack.currentIndex()].refresh()
         self.status.setText(self._status_text())
 
     def _status_text(self):
         if self.section == 'overview':
-            return '汇总全部已启用的 AI 额度与余额'
+            return '全平台额度与余额总览'
+        if self.section == 'dashboard':
+            return '跨平台用量聚合 · Claude + Codex + 同步设备'
         if self.section=='system':
             return '实时硬件监控'
         if self.section=='devices':
@@ -4243,16 +4585,17 @@ class UsagePanel(QWidget):
         if self.provider == 'codex':
             local=self.pet.codex.local or {}
             return self.pet.codex.error or (self.pet.codex.quota_status() +
-                                           ' · 本机统计 ' + fmt_ago(local.get('at'))+'整理')
+                                           ' · 统计 ' + fmt_ago(local.get('at')))
         bits = []
         q = self.hub.quota
         if q:
-            bits.append(f"额度来自 {self.hub.source_text()}，{fmt_ago(q.get('fetched_at'))}更新")
+            src = str(self.hub.source_text() or "Anthropic").split("（")[0].strip()
+            bits.append(f"{src} · {fmt_ago(q.get('fetched_at'))}")
         if self.hub.quota_error:
             bits.append(f"{self.hub.error_short()}：{self.hub.quota_error}")
         loc = self.hub.local or {}
         if loc.get("ready"):
-            bits.append(f"本机记录 {fmt_ago(loc.get('at'))}扫过")
+            bits.append(f"记录 {fmt_ago(loc.get('at'))}")
         return " · ".join(bits)
 
     def show_near(self, rect):
@@ -4288,6 +4631,7 @@ class UsagePanel(QWidget):
         self.activateWindow()
         self.info.set_active(self.section == 'system')
         self._sync_responsive()
+        self._sync_win_glass()
         self.refresh()
 
     def resizeEvent(self, event):
@@ -4300,6 +4644,7 @@ class UsagePanel(QWidget):
                 self.pet.settings.setValue("panel_w", self.width())
                 self.pet.settings.setValue("panel_h", self.height())
         self._sync_responsive()
+        self._sync_win_glass()
 
     def hideEvent(self, event):
         self.info.set_active(False)
@@ -4310,10 +4655,30 @@ class UsagePanel(QWidget):
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setPen(Qt.NoPen)
         r = QRectF(self.card.geometry())
-        sh = palette()["shadow"]
+        pal = palette()
+        sh = pal["shadow"]
         for i in range(12, 0, -1):
             p.setBrush(QColor(*sh))
-            p.drawRoundedRect(r.adjusted(-i, -i + 4, i, i + 4), 16 + i, 16 + i)
+            p.drawRoundedRect(r.adjusted(-i, -i + 4, i, i + 4), 18 + i, 18 + i)
+        if pal.get("glass"):
+            # iOS 液态玻璃顶部折射高光与微妙环境光泽
+            path = QPainterPath()
+            path.addRoundedRect(r, 18, 18)
+            p.save()
+            p.setClipPath(path)
+            sheen = QLinearGradient(r.topLeft(), QPoint(int(r.left() + r.width() * 0.45), int(r.top() + min(180, r.height() * 0.4))))
+            if pal.get("dark"):
+                sheen.setColorAt(0.0, QColor(148, 198, 255, 34))
+                sheen.setColorAt(0.45, QColor(255, 255, 255, 14))
+                sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+            else:
+                sheen.setColorAt(0.0, QColor(255, 255, 255, 130))
+                sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p.fillRect(r, sheen)
+            p.restore()
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(*pal["border_hi"]), 1.0))
+            p.drawLine(QPoint(int(r.left() + 18), int(r.top() + 1)), QPoint(int(r.right() - 18), int(r.top() + 1)))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and event.position().y() < 64:

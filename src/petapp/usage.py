@@ -702,11 +702,28 @@ class TranscriptScanner:
                          normalize_model(raw) in self.overrides])
         return rows
 
+    def _days_compact(self):
+        out = {}
+        for k, d in self.days.items():
+            inp = int(d.get("in", 0))
+            out_t = int(d.get("out", 0))
+            cr = int(d.get("cr", 0))
+            cw = int(d.get("cw", 0))
+            out[k] = {
+                "tokens": inp + out_t + cr + cw,
+                "cost": float(d.get("cost", 0.0)),
+                "in": inp, "out": out_t, "cr": cr, "cw": cw,
+                "msgs": int(d.get("msgs", 0)),
+                "models": {m: [float(v[0]), int(v[1]), int(v[2])] for m, v in (d.get("models") or {}).items()},
+            }
+        return out
+
     def build_snapshot(self):
         snap = {"ready": self.ready, "at": time.time(),
                 "r1": self.summary(1), "r7": self.summary(7), "r30": self.summary(30),
                 "rmonth": self.summary_month(), "rall": self.summary_all(),
-                "activity": self.activity(), "win": {}, "prices": self.price_rows()}
+                "activity": self.activity(), "days": self._days_compact(),
+                "win": {}, "prices": self.price_rows()}
         try:
             snap["cleanup_days"] = cleanup_period_days()
         except Exception:
