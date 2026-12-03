@@ -305,8 +305,9 @@ class Pet(QWidget):
         self.secrets = SecretStore()
         self.providers = {}
         self.rebuild_providers()
-        self.strip = QuotaStrip(lambda: self.providers, self.settings)
+        self.strip = QuotaStrip(lambda: self.providers, self.settings, stats_fn=self._strip_stats_snapshot)
         self.strip.open_page.connect(self.open_provider_page)
+        self.strip.open_dashboard.connect(lambda: self.open_panel(force_show=True, tab="dashboard"))
         self.strip.order_changed.connect(self._on_strip_order_changed)
         QTimer.singleShot(500, self.strip.apply_visibility)
         self.sync = None
@@ -931,6 +932,118 @@ class Pet(QWidget):
             self.panel.navigate(page, "quota")
         else:
             self.panel.show_providers(pid)
+
+    def _strip_stats_snapshot(self):
+        """给顶部 / 边缘额度栏提供今日与本月汇总、运行中会话、速率、套餐与耗尽预测。"""
+        from .unified_stats import build_unified_stats
+        now = time.time()
+        c_loc = getattr(self.usage, "local", None)
+        x_loc = getattr(self.codex, "local", None) if getattr(self, "codex", None) is not None else None
+        sync_st = getattr(self, "sync_store", None)
+        uni = build_unified_stats(claude_local=c_loc, codex_local=x_loc, sync_store=sync_st, range_key="r1", trend_days=7)
+        today_tok, today_cost = uni["today_totals"]
+        month_tok, month_cost = uni["month_totals"]
+
+        sessions = []
+        running = 0
+        active_icons = []
+        tok_s = 0.0
+        privacy = bool(getattr(self, "privacy", False))
+        tracker = getattr(self, "tracker", None)
+        if tracker is not None:
+            for s in tracker.ordered():
+                active = s.state in ("working", "thinking", "waiting", "compacting")
+                if active:
+                    running += 1
+                    ico = "◎" if s.provider == "codex" else "✳"
+                    if ico not in active_icons:
+                        active_icons.append(ico)
+                ico = "◎" if s.provider == "codex" else "✳"
+                title = ("Codex 会话" if s.provider == "codex" else "Claude 会话") if privacy else (s.name() or "会话")
+                meta_bits = []
+                if getattr(s, "model", ""):
+                    meta_bits.append(str(s.model))
+                if getattr(s, "subagents", 0):
+                    meta_bits.append(f"{s.subagents} 子代理")
+                age_s = max(0.0, now - float(getattr(s, "last_event_at", now) or now))
+                meta_bits.append("刚刚" if age_s < 90 else (f"{int(age_s // 60)}m前" if age_s < 3600 else f"{int(age_s // 3600)}h前"))
+                if s.provider == "codex":
+                    stok = int((s.tokens or {}).get("total_tokens") or 0)
+                else:
+                    stok = int((getattr(self.usage.scanner, "sess", {}).get(s.id) or [0])[0]) if hasattr(self.usage, "scanner") else 0
+                ctx = getattr(s, "context_pct", None)
+                if active and getattr(s, "turn_started_at", None):
+                    dt = max(1.0, now - s.turn_started_at)
+                    turn_t = int(getattr(s, "turn_tokens", 0) or 0)
+                    if turn_t > 0:
+                        tok_s += turn_t / dt
+                sessions.append({
+                    "id": s.id,
+                    "provider": s.provider,
+                    "icon": ico,
+                    "title": title,
+                    "meta": " · ".join(meta_bits),
+                    "tokens": stok,
+                    "ctx_pct": ctx,
+                    "active": active,
+                })
+        # 若没有活跃会话，补上今日最近高耗会话便于参考
+        if not sessions:
+            for s in (uni.get("sessions") or [])[:3]:
+                sessions.append({
+                    "id": s["id"],
+                    "provider": s["provider"],
+                    "icon": s["icon"],
+                    "title": "会话" if privacy else s["title"],
+                    "meta": "今日记录",
+                    "tokens": s["tokens"],
+                    "ctx_pct": None,
+                    "active": False,
+                })
+
+        plans = {}
+        c_plan = str((getattr(self.usage, "quota", None) or {}).get("plan") or "").strip()
+        if c_plan:
+            plans["claude"] = c_plan.capitalize()
+        x_plan = str((getattr(getattr(self, "codex", None), "quota", None) or {}).get("plan") or "").strip()
+        if x_plan:
+            plans["codex"] = x_plan.capitalize()
+
+        forecasts = {}
+        try:
+            five = self.usage.window("five_hour")
+            week = self.usage.window("seven_day")
+            if week is not None:
+                weta = self.usage.predict("seven_day")
+                wreset = week.get("resets_at")
+                if week.get("used", 0) >= 100:
+                    forecasts["claude"] = "⚠ 本周额度已耗尽"
+                elif weta and wreset and weta < wreset - now:
+                    forecasts["claude"] = f"⚠ 预计 {fmt_span(weta)} 用完"
+                elif weta:
+                    forecasts["claude"] = "✓ 够用到重置"
+            elif five is not None:
+                eta = self.usage.predict("five_hour")
+                freset = five.get("resets_at")
+                if eta and freset and eta < freset - now:
+                    forecasts["claude"] = f"⚠ 预计 {fmt_span(eta)} 用完"
+                elif eta:
+                    forecasts["claude"] = "✓ 够用到重置"
+        except Exception:
+            pass
+
+        return {
+            "today_tokens": today_tok,
+            "today_cost": today_cost,
+            "month_tokens": month_tok,
+            "month_cost": month_cost,
+            "running_count": running,
+            "active_icons": active_icons,
+            "tok_s": tok_s,
+            "sessions": sessions[:3],
+            "plans": plans,
+            "forecasts": forecasts,
+        }
 
     def set_strip_on(self, on):
         self.strip.set_enabled(on)
@@ -1868,9 +1981,23 @@ class Pet(QWidget):
         act = QAction("用量面板", menu)
         act.triggered.connect(lambda: self.open_panel(force_show=True))
         menu.addAction(act)
+        act = QAction("统一统计看板", menu)
+        act.triggered.connect(lambda: self.open_panel(force_show=True, tab="dashboard"))
+        menu.addAction(act)
         act = QAction("今日摘要", menu)
         act.triggered.connect(self.show_stats)
         menu.addAction(act)
+        from .common import THEME_LABELS, THEME_ORDER
+        theme_menu = menu.addMenu("主题风格")
+        t_grp = QActionGroup(theme_menu)
+        t_grp.setExclusive(True)
+        for tk in THEME_ORDER:
+            ta = QAction(THEME_LABELS[tk], theme_menu)
+            ta.setCheckable(True)
+            ta.setChecked(get_theme() == tk)
+            ta.triggered.connect(lambda _=False, k=tk: self.set_theme_mode(k))
+            t_grp.addAction(ta)
+            theme_menu.addAction(ta)
         menu.addSeparator()
 
         act_menu = menu.addMenu("切换动作")

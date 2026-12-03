@@ -120,9 +120,14 @@ class QuotaHud(QWidget):
         p.setRenderHint(QPainter.Antialiasing, True)
         w, h = self.width(), self.height()
         body = QRectF(0.5, 0.5, w - 1, h - 1)
-        p.setPen(QPen(QColor(*pal["border"]), 1.2))
-        p.setBrush(QColor(*pal["card"], 236))
-        p.drawRoundedRect(body, 9, 9)
+        rad = 12 if pal.get("glass") else 9
+        alpha = int(pal.get("card_alpha", 236))
+        p.setPen(QPen(QColor(*pal["border"]), 1.1))
+        p.setBrush(QColor(*pal["card"], alpha))
+        p.drawRoundedRect(body, rad, rad)
+        if pal.get("glass"):
+            p.setPen(QPen(QColor(*pal["border_hi"]), 0.8))
+            p.drawLine(int(rad), 1, int(w - rad), 1)
 
         y = 1
         self._draw_row(p, y, "Claude", self.five, self.five_reset, self.week, self.stale, self.note,

@@ -70,9 +70,61 @@ QTextBrowser { border: 1px solid rgb(68, 72, 90); border-radius: 8px; background
 """
 
 
+QSS_GLASS_DARK = """
+QWidget { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"; font-size: 13px; color: rgb(242, 246, 252); }
+#card { background: rgba(18, 24, 38, 224); border: 1.2px solid rgba(255, 255, 255, 48); border-radius: 16px; }
+QLabel { background: transparent; }
+QLabel[role="chip"] { color: rgb(118, 200, 255); background: rgba(108, 190, 255, 34); border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 700; }
+QLabel[role="title"] { font-size: 14px; font-weight: 700; }
+QLabel[role="sub"] { color: rgb(156, 170, 192); font-size: 12px; }
+QLabel[role="code"] { font-family: Consolas, "Cascadia Mono", "Microsoft YaHei UI", monospace; font-size: 12px; background: rgba(255, 255, 255, 14); border: 1px solid rgba(255, 255, 255, 28); border-radius: 10px; padding: 6px 8px; }
+QPushButton { border-radius: 10px; padding: 6px 12px; font-weight: 700; border: 1px solid rgba(255, 255, 255, 36); background: rgba(255, 255, 255, 18); color: rgb(242, 246, 252); }
+QPushButton:hover { background: rgba(255, 255, 255, 32); }
+QPushButton:disabled { color: rgb(118, 130, 150); border-color: rgba(255, 255, 255, 18); }
+QPushButton[role="allow"] { background: rgb(62, 186, 126); color: white; border: none; }
+QPushButton[role="allow"]:hover { background: rgb(74, 200, 140); }
+QPushButton[role="allow"]:disabled { background: rgba(62, 186, 126, 70); color: rgba(255, 255, 255, 160); }
+QPushButton[role="deny"] { color: rgb(248, 120, 126); }
+QPushButton[role="link"] { border: none; background: transparent; color: rgb(156, 170, 192); font-weight: 400; padding: 2px 2px; }
+QPushButton[role="link"]:hover { color: rgb(118, 200, 255); }
+QPushButton[role="option"] { text-align: left; font-weight: 400; padding: 7px 10px; }
+QPushButton[role="option"]:checked { background: rgba(108, 190, 255, 36); border: 1.5px solid rgb(108, 190, 255); }
+QLineEdit { border: 1px solid rgba(255, 255, 255, 36); border-radius: 9px; padding: 5px 8px; background: rgba(255, 255, 255, 14); color: rgb(242, 246, 252); }
+QTextBrowser { border: 1px solid rgba(255, 255, 255, 28); border-radius: 10px; background: rgba(12, 16, 26, 180); color: rgb(242, 246, 252); padding: 2px; }
+"""
+
+QSS_GLASS_LIGHT = """
+QWidget { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"; font-size: 13px; color: rgb(24, 32, 46); }
+#card { background: rgba(246, 249, 255, 228); border: 1.2px solid rgba(130, 152, 188, 110); border-radius: 16px; }
+QLabel { background: transparent; }
+QLabel[role="chip"] { color: rgb(10, 122, 255); background: rgba(10, 122, 255, 26); border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 700; }
+QLabel[role="title"] { font-size: 14px; font-weight: 700; }
+QLabel[role="sub"] { color: rgb(96, 112, 136); font-size: 12px; }
+QLabel[role="code"] { font-family: Consolas, "Cascadia Mono", "Microsoft YaHei UI", monospace; font-size: 12px; background: rgba(255, 255, 255, 170); border: 1px solid rgba(130, 152, 188, 68); border-radius: 10px; padding: 6px 8px; }
+QPushButton { border-radius: 10px; padding: 6px 12px; font-weight: 700; border: 1px solid rgba(130, 152, 188, 84); background: rgba(255, 255, 255, 185); color: rgb(24, 32, 46); }
+QPushButton:hover { background: rgba(255, 255, 255, 235); }
+QPushButton:disabled { color: rgb(156, 168, 186); border-color: rgba(130, 152, 188, 45); }
+QPushButton[role="allow"] { background: rgb(42, 174, 112); color: white; border: none; }
+QPushButton[role="allow"]:hover { background: rgb(34, 160, 102); }
+QPushButton[role="allow"]:disabled { background: rgba(42, 174, 112, 95); color: white; }
+QPushButton[role="deny"] { color: rgb(220, 68, 76); }
+QPushButton[role="link"] { border: none; background: transparent; color: rgb(96, 112, 136); font-weight: 400; padding: 2px 2px; }
+QPushButton[role="link"]:hover { color: rgb(10, 122, 255); }
+QPushButton[role="option"] { text-align: left; font-weight: 400; padding: 7px 10px; }
+QPushButton[role="option"]:checked { background: rgba(10, 122, 255, 26); border: 1.5px solid rgb(10, 122, 255); }
+QLineEdit { border: 1px solid rgba(130, 152, 188, 84); border-radius: 9px; padding: 5px 8px; background: rgba(255, 255, 255, 210); color: rgb(24, 32, 46); }
+QTextBrowser { border: 1px solid rgba(130, 152, 188, 68); border-radius: 10px; background: rgba(255, 255, 255, 185); color: rgb(24, 32, 46); padding: 2px; }
+"""
+
+
 def theme_qss(theme=None):
     from .common import get_theme
-    return QSS_DARK if (theme or get_theme()) == "dark" else QSS
+    t = theme or get_theme()
+    if t == "glass_dark":
+        return QSS_GLASS_DARK
+    if t == "glass_light":
+        return QSS_GLASS_LIGHT
+    return QSS_DARK if t == "dark" else QSS
 
 
 DEST_TEXT = {"session": "这次会话里", "localSettings": "这个项目（只在本机）", "projectSettings": "这个项目",

@@ -1,31 +1,42 @@
 # -*- coding: utf-8 -*-
-"""屏幕顶部的额度条：每个额度来源一格，一眼看到还剩多少、多久重置。
+"""屏幕顶部 / 边缘的额度条与液态玻璃浮层（参考 Token Monitor）。
 
-- 平时是一条细条；鼠标放上去（或点一下）展开，显示 5 小时、本周、余额、数据是多久前的。
-- 展开时点某一格，打开那个提供方的面板页。
-- 可以拖到别处（记住位置），右键选显示哪些、顺序、要不要倒计时、放在哪块屏幕。
-- 前台是全屏程序（游戏、全屏视频）时自动藏起来。
-- 拿不到数据的格子是灰的，写原因（需要登录 / 登录过期 / 密钥不对……），不显示旧数字。
+支持两种外观与三种停靠位置：
+- 灵动圆环（默认）：
+  - 顶部居中胶囊 / 左右屏幕边缘竖条（Edge Dock），展示今日用量、各平台圆环进度、活跃会话与实时 tok/s；
+  - 鼠标悬停或点击展开磨砂玻璃浮层：各平台双列额度条、重置倒计时、耗尽预测、运行中会话、今日/本月汇总卡。
+- 经典细条：
+  - 保留原有紧凑单行细条样式。
 
-数据和头顶血条是同一份（都来自 providers 里的提供方）。
+行为：
+- 展开时点任意平台打开对应详情页，点底部今日/本月汇总打开统一统计看板；
+- 可拖动并记住位置，右键切换样式、停靠位置、显示项、排序、倒计时、自动收起与显示器；
+- 前台全屏程序（游戏、全屏视频）自动隐藏；
+- 无数据的平台显灰并标短原因，不用旧数字冒充。
 """
 
 import json
 import time
 
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import (QAction, QColor, QFont, QFontMetrics, QLinearGradient,
+                           QPainter, QPainterPath, QPen)
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
 from . import winutil
-from .common import BAD, GOOD, WARN, fmt_hm, palette
+from .common import (BAD, GOOD, WARN, fmt_hm, fmt_money, fmt_tokens,
+                     get_theme, is_dark_theme, is_glass_theme, palette, provider_rgb)
 from .providers import win_value_text
 
-LEVEL_RGB = {"good": GOOD, "warn": WARN, "bad": BAD, "none": (200, 186, 194)}
-COLLAPSED_H = 26
+LEVEL_RGB = {"good": GOOD, "warn": WARN, "bad": BAD, "none": (168, 174, 190)}
+COLLAPSED_H = 38
+CLASSIC_H = 26
 AUTO_HIDE_H = 6
 AUTO_HIDE_W = 140
-PAD = 10
+EDGE_DOCK_W = 68
+POPOVER_W = 336
+POPOVER_GAP = 8
+PAD = 12
 GAP = 14
 ROW_H = 42
 
@@ -42,33 +53,87 @@ def age_text(age):
     return f"{int(age // 86400)} 天前"
 
 
+def short_age(age):
+    if age is None:
+        return ""
+    if age < 90:
+        return "刚刚"
+    if age < 3600:
+        return f"{int(age // 60)}m前"
+    if age < 86400:
+        return f"{int(age // 3600)}h前"
+    return f"{int(age // 86400)}d前"
+
+
+def short_win_value(win):
+    """圆环下/旁用的超短主值：88% 或 ¥110 / $12。"""
+    if win.get("balance") is not None:
+        val = float(win["balance"])
+        unit = (win.get("unit") or "").upper()
+        if unit == "CNY":
+            return f"¥{val:.0f}" if abs(val) >= 100 else f"¥{val:.1f}"
+        if unit == "USD":
+            return f"${val:.0f}" if abs(val) >= 100 else f"${val:.1f}"
+        return win_value_text(win)
+    if win.get("used") is not None:
+        return f"{max(0.0, 100.0 - float(win['used'])):.0f}%"
+    return "?"
+
+
 def cell_model(state, now=None, countdown=True):
     """一个提供方的状态 -> 格子里要画的东西。纯函数，方便测。"""
     now = time.time() if now is None else now
     wins = state.get("windows") or []
     main = wins[0] if wins else None
-    cell = {"id": state["id"], "name": state.get("name") or state["id"], "icon": state.get("icon") or "•",
-            "panel": state.get("panel") or "providers", "grey": main is None,
-            "reason": state.get("error") or "等数据", "value": "", "frac": None, "level": "none",
-            "countdown": "", "rows": [], "age": age_text(state.get("age"))}
+    raw_name = (state.get("name") or state["id"]).replace(" (AG)", "").strip()
+    cell = {
+        "id": state["id"],
+        "kind": state.get("kind") or state["id"],
+        "name": state.get("name") or state["id"],
+        "short_name": raw_name,
+        "icon": state.get("icon") or "•",
+        "panel": state.get("panel") or "providers",
+        "grey": main is None,
+        "reason": state.get("error") or "等数据",
+        "value": "",
+        "short_value": "",
+        "frac": None,
+        "level": "none",
+        "countdown": "",
+        "rows": [],
+        "age": age_text(state.get("age")),
+        "short_age": short_age(state.get("age")),
+    }
     if main is not None:
         cell["value"] = win_value_text(main)
+        cell["short_value"] = short_win_value(main)
         cell["frac"] = main.get("frac")
         cell["level"] = main.get("level") or "none"
         reset = main.get("resets_at")
         if countdown and reset and reset > now:
             cell["countdown"] = fmt_hm(reset - now)
     for w in wins:
-        line = {"label": w.get("label") or "", "value": win_value_text(w), "frac": w.get("frac"),
-                "level": w.get("level") or "none", "reset": "", "detail": w.get("detail") or ""}
+        line = {
+            "key": w.get("key") or "",
+            "label": w.get("label") or "",
+            "value": win_value_text(w),
+            "short_value": short_win_value(w),
+            "frac": w.get("frac"),
+            "level": w.get("level") or "none",
+            "reset": "",
+            "reset_short": "",
+            "detail": w.get("detail") or "",
+        }
         if w.get("resets_at") and w["resets_at"] > now:
-            line["reset"] = fmt_hm(w["resets_at"] - now) + " 后重置"
+            hm = fmt_hm(w["resets_at"] - now)
+            line["reset"] = hm + " 后重置"
+            line["reset_short"] = "重置 " + hm
         cell["rows"].append(line)
     return cell
 
 
 class StripPrefs:
-    """顶部额度条的设置：开关、显示项、顺序、倒计时、贴边自动收起、显示器、位置。"""
+    """顶部/边缘额度条设置：开关、样式、停靠位置、显示项、顺序、倒计时、自动收起、显示器、位置。"""
 
     def __init__(self, settings):
         self.s = settings
@@ -76,6 +141,12 @@ class StripPrefs:
         self.countdown = _bool(settings.value("strip_countdown", True))
         self.auto_hide = _bool(settings.value("strip_auto_hide", False))
         self.screen = str(settings.value("strip_screen", "") or "")
+        style = str(settings.value("strip_style", "ring") or "ring").lower()
+        self.style = style if style in ("ring", "classic") else "ring"
+        dock = str(settings.value("strip_dock", "top") or "top").lower()
+        self.dock = dock if dock in ("top", "right", "left") else "top"
+        self.show_today = _bool(settings.value("strip_show_today", True))
+        self.show_sessions = _bool(settings.value("strip_show_sessions", True))
         try:
             raw = json.loads(settings.value("strip_layout", "") or "{}")
         except (TypeError, ValueError):
@@ -110,6 +181,10 @@ class StripPrefs:
         self.s.setValue("strip_countdown", self.countdown)
         self.s.setValue("strip_auto_hide", self.auto_hide)
         self.s.setValue("strip_screen", self.screen)
+        self.s.setValue("strip_style", self.style)
+        self.s.setValue("strip_dock", self.dock)
+        self.s.setValue("strip_show_today", self.show_today)
+        self.s.setValue("strip_show_sessions", self.show_sessions)
         self.s.setValue("strip_layout", json.dumps({"order": self.order, "hidden": sorted(self.hidden),
                                                     "offset": self.offset}))
 
@@ -120,12 +195,24 @@ def _bool(v):
     return bool(v)
 
 
+def _accent_for_cell(cell):
+    if cell["grey"]:
+        return palette()["grey"]
+    lv = cell.get("level") or "none"
+    if lv == "bad":
+        return BAD
+    if lv == "warn":
+        return WARN
+    return provider_rgb(cell.get("kind"))
+
+
 class QuotaStrip(QWidget):
     open_page = Signal(str, str)        # (面板页 claude / codex / providers, 提供方 id)
+    open_dashboard = Signal()           # 点击底部今日/本月汇总 -> 打开统一统计页
     closed = Signal()                   # 右键"关掉顶部额度条"
     order_changed = Signal()            # 排序或显示项变化时通知设置页/总览同步
 
-    def __init__(self, providers, settings, fullscreen_check=None):
+    def __init__(self, providers, settings, fullscreen_check=None, stats_fn=None):
         super().__init__(None)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
                             | Qt.WindowDoesNotAcceptFocus | Qt.NoDropShadowWindowHint)
@@ -133,30 +220,46 @@ class QuotaStrip(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.setMouseTracking(True)
         self.providers = providers          # 可调用：返回 {id: Provider}
+        self.stats_fn = stats_fn            # 可选：返回今日/本月/会话/速率/预测快照
         self.prefs = StripPrefs(settings)
         self.fullscreen_check = fullscreen_check or winutil.foreground_fullscreen
         self.expanded = False
         self.cells = []
+        self._meta = {}                     # stats_fn 快照
         self._rects = []                    # [(QRectF, cell)]
+        self._summary_rect = None           # 点击底部汇总卡区域
+        self._dock_rect = None              # 竖向边缘栏自身区域
+        self._pop_rect = None               # 浮层卡片区域
+        self._hover_id = None
         self._press = None
         self._press_pos = None
         self._dragged = False
         self._fs_hidden = False
         self._bound = []
         self._render_sig = None
+
         self._font = QFont()
         self._font.setFamilies(["Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI"])
         self._font.setPixelSize(12)
         self._bold = QFont(self._font)
         self._bold.setBold(True)
         self._small = QFont(self._font)
-        self._small.setPixelSize(11)
+        self._small.setPixelSize(10)
+        self._tiny = QFont(self._font)
+        self._tiny.setPixelSize(9)
+        self._big = QFont(self._font)
+        self._big.setPixelSize(15)
+        self._big.setBold(True)
+        self._icon_font = QFont(self._font)
+        self._icon_font.setPixelSize(14)
+        self._icon_font.setBold(True)
+
         self._collapse_timer = QTimer(self)
         self._collapse_timer.setSingleShot(True)
         self._collapse_timer.timeout.connect(lambda: self.set_expanded(False))
         self._tick = QTimer(self)
         self._tick.timeout.connect(self._on_tick)
-        self._tick.start(10000)             # 倒计时只精确到分钟，10 秒核一次即可，省电不空转
+        self._tick.start(10000)             # 10 秒核一次倒计时与用量摘要
         self._fs_timer = QTimer(self)
         self._fs_timer.timeout.connect(self._check_fullscreen)
         self._fs_timer.start(1500)
@@ -191,6 +294,15 @@ class QuotaStrip(QWidget):
     def provider_ids(self):
         return list(self.providers().keys())
 
+    def _fetch_meta(self):
+        if not callable(self.stats_fn):
+            return {}
+        try:
+            data = self.stats_fn()
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
     @staticmethod
     def _cell_sig(cell):
         return (
@@ -216,9 +328,26 @@ class QuotaStrip(QWidget):
         active = self._active_providers(now)
         cells = [cell_model(active[i][1], now, self.prefs.countdown)
                  for i in self.prefs.visible(list(active)) if i in active]
-        sig = (self.expanded, tuple(self._cell_sig(c) for c in cells))
+        meta = self._fetch_meta()
+        meta_sig = (
+            int(meta.get("today_tokens") or 0),
+            round(float(meta.get("today_cost") or 0.0), 2),
+            int(meta.get("month_tokens") or 0),
+            round(float(meta.get("month_cost") or 0.0), 2),
+            int(meta.get("running_count") or 0),
+            int(round(float(meta.get("tok_s") or 0.0))),
+            len(meta.get("sessions") or []),
+            tuple(sorted((meta.get("plans") or {}).items())),
+            tuple(sorted((meta.get("forecasts") or {}).items())),
+        )
+        sig = (
+            self.expanded, self.prefs.style, self.prefs.dock, self.prefs.auto_hide,
+            self.prefs.show_today, self.prefs.show_sessions, get_theme(),
+            tuple(self._cell_sig(c) for c in cells), meta_sig,
+        )
         had_cells = bool(self.cells)
         self.cells = cells
+        self._meta = meta
         if not force and sig == self._render_sig:
             return
         self._render_sig = sig
@@ -243,9 +372,42 @@ class QuotaStrip(QWidget):
         self.refresh(force=True)
         self.apply_visibility()
 
+    def set_style(self, style):
+        target = style if style in ("ring", "classic") else "ring"
+        if target != self.prefs.style:
+            self.prefs.style = target
+            self.prefs.save()
+            self.refresh(force=True)
+            self.order_changed.emit()
+
+    def set_dock(self, dock):
+        target = dock if dock in ("top", "right", "left") else "top"
+        if target != self.prefs.dock:
+            self.prefs.dock = target
+            self.prefs.offset = [0, 0]
+            self.prefs.save()
+            self.refresh(force=True)
+            self.order_changed.emit()
+
     # ---------------- 尺寸和位置 ----------------
 
-    def _cell_width(self, cell):
+    def _is_edge_dock(self):
+        return self.prefs.style == "ring" and self.prefs.dock in ("right", "left")
+
+    def _is_slim_hidden(self):
+        return self.prefs.auto_hide and not self.expanded
+
+    def _has_today_chip(self):
+        if not self.prefs.show_today:
+            return False
+        return bool((self._meta.get("today_tokens") or 0) > 0 or (self._meta.get("today_cost") or 0) > 0)
+
+    def _has_session_chip(self):
+        if not self.prefs.show_sessions:
+            return False
+        return bool((self._meta.get("running_count") or 0) > 0 or (self._meta.get("tok_s") or 0) > 0)
+
+    def _classic_cell_width(self, cell):
         fm, fb, fs = QFontMetrics(self._font), QFontMetrics(self._bold), QFontMetrics(self._small)
         if not self.expanded:
             w = fb.horizontalAdvance(f"{cell['icon']} {cell['name']}") + 6
@@ -262,33 +424,185 @@ class QuotaStrip(QWidget):
         w = max(w, fs.horizontalAdvance(cell["age"] or cell["reason"]), fm.horizontalAdvance(cell["reason"]))
         return min(260, w + 4)
 
-    def _expanded_height(self):
+    def _ring_top_cell_width(self, cell):
+        fb, fs = QFontMetrics(self._bold), QFontMetrics(self._small)
+        ring_d = 24
+        if cell["grey"]:
+            return ring_d + 6 + max(fs.horizontalAdvance(cell["short_name"]), fs.horizontalAdvance(cell["reason"]))
+        main_w = fb.horizontalAdvance(cell["short_value"] or cell["value"])
+        sub = cell["countdown"] or cell["short_name"]
+        sub_w = fs.horizontalAdvance(sub)
+        return ring_d + 7 + max(main_w, sub_w)
+
+    def _popover_provider_height(self, cell):
+        plans = self._meta.get("plans") or {}
+        forecasts = self._meta.get("forecasts") or {}
+        h = 24  # header row
+        if cell["grey"]:
+            h += 22
+        else:
+            rows = cell["rows"]
+            if len(rows) >= 2:
+                # 前两个窗口并排显示（Session | Weekly），其余逐行
+                extra = max(0, len(rows) - 2)
+                h += 42 + extra * 36
+            else:
+                h += 40
+            if forecasts.get(cell["id"]):
+                h += 18
+        if plans.get(cell["id"]):
+            pass  # plan 放在 header 右侧，不占额外高度
+        return h + 8
+
+    def _popover_height(self):
+        h = 12
+        for i, cell in enumerate(self.cells):
+            if i:
+                h += 8
+            h += self._popover_provider_height(cell)
+        sessions = (self._meta.get("sessions") or [])[:3] if self.prefs.show_sessions else []
+        if sessions:
+            h += 10 + 20 + len(sessions) * 38
+        if self.prefs.show_today and (
+            (self._meta.get("today_tokens") or 0) > 0
+            or (self._meta.get("month_tokens") or 0) > 0
+            or (self._meta.get("today_cost") or 0) > 0
+            or (self._meta.get("month_cost") or 0) > 0
+        ):
+            h += 12 + 56
+        return h + 12
+
+    def _edge_dock_height(self):
+        h = 14
+        if self._has_today_chip():
+            h += 46
+        h += len(self.cells) * 58
+        if self._has_session_chip() or (self._meta.get("sessions") or []):
+            h += 46
+        if (self._meta.get("tok_s") or 0) > 0:
+            h += 32
+        return max(96, h + 10)
+
+    def _classic_expanded_height(self):
         rows = max([len(c["rows"]) for c in self.cells] + [1])
         return 30 + rows * ROW_H + 22
 
-    def _is_slim_hidden(self):
-        return self.prefs.auto_hide and not self.expanded
-
     def _relayout(self):
+        self._summary_rect = None
+        self._dock_rect = None
+        self._pop_rect = None
+        self._rects = []
+
         if self._is_slim_hidden():
-            w, h = AUTO_HIDE_W, AUTO_HIDE_H
+            if self._is_edge_dock():
+                w, h = AUTO_HIDE_H, AUTO_HIDE_W
+            else:
+                w, h = AUTO_HIDE_W, AUTO_HIDE_H
             if (w, h) != (self.width(), self.height()):
                 self.resize(int(w), int(h))
-            self._rects = []
             self.place()
             return
-        widths = [self._cell_width(c) for c in self.cells]
-        w = PAD * 2 + sum(widths) + GAP * max(0, len(widths) - 1)
-        h = self._expanded_height() if self.expanded else COLLAPSED_H
-        w = max(w, 80)
+
+        # --- 模式 1：经典细条 ---
+        if self.prefs.style == "classic":
+            widths = [self._classic_cell_width(c) for c in self.cells]
+            w = max(80, PAD * 2 + sum(widths) + GAP * max(0, len(widths) - 1))
+            h = self._classic_expanded_height() if self.expanded else CLASSIC_H
+            if (w, h) != (self.width(), self.height()):
+                self.resize(int(w), int(h))
+            x = PAD
+            for cell, cw in zip(self.cells, widths):
+                self._rects.append((QRectF(x - GAP / 2, 0, cw + GAP, h), cell))
+                x += cw + GAP
+            self.place()
+            return
+
+        # --- 模式 2：灵动圆环 · 左右边缘竖条 (Edge Dock) ---
+        if self._is_edge_dock():
+            dock_h = self._edge_dock_height()
+            if not self.expanded:
+                w, h = EDGE_DOCK_W, dock_h
+                self._dock_rect = QRectF(0, 0, EDGE_DOCK_W, dock_h)
+                y = 14 + (46 if self._has_today_chip() else 0)
+                for cell in self.cells:
+                    self._rects.append((QRectF(0, y, EDGE_DOCK_W, 56), cell))
+                    y += 58
+            else:
+                pop_h = self._popover_height()
+                h = max(dock_h, pop_h)
+                w = POPOVER_W + POPOVER_GAP + EDGE_DOCK_W
+                dock_y = (h - dock_h) / 2
+                pop_y = (h - pop_h) / 2
+                if self.prefs.dock == "right":
+                    self._pop_rect = QRectF(0, pop_y, POPOVER_W, pop_h)
+                    self._dock_rect = QRectF(POPOVER_W + POPOVER_GAP, dock_y, EDGE_DOCK_W, dock_h)
+                else:
+                    self._dock_rect = QRectF(0, dock_y, EDGE_DOCK_W, dock_h)
+                    self._pop_rect = QRectF(EDGE_DOCK_W + POPOVER_GAP, pop_y, POPOVER_W, pop_h)
+                self._layout_popover_hitboxes()
+            if (w, h) != (self.width(), self.height()):
+                self.resize(int(w), int(h))
+            self.place()
+            return
+
+        # --- 模式 3：灵动圆环 · 顶部居中胶囊 + 展开玻璃浮层 ---
+        if not self.expanded:
+            fb, fs = QFontMetrics(self._bold), QFontMetrics(self._small)
+            x = PAD
+            if self._has_today_chip():
+                t_tok = fmt_tokens(self._meta.get("today_tokens") or 0)
+                t_cost = fmt_money(self._meta.get("today_cost") or 0.0)
+                x += max(fb.horizontalAdvance(t_tok), fs.horizontalAdvance(f"今日 {t_cost}")) + 16
+            widths = [self._ring_top_cell_width(c) for c in self.cells]
+            for cell, cw in zip(self.cells, widths):
+                self._rects.append((QRectF(x - 6, 0, cw + 12, COLLAPSED_H), cell))
+                x += cw + 14
+            if self._has_session_chip():
+                run_n = int(self._meta.get("running_count") or 0)
+                ts = float(self._meta.get("tok_s") or 0.0)
+                chip = f"● {run_n}" if run_n else ""
+                if ts > 0:
+                    chip = (chip + " · " if chip else "") + f"{ts:.0f}/s"
+                x += fs.horizontalAdvance(chip) + 18
+            w = max(110, x + PAD - 10)
+            h = COLLAPSED_H
+            if (w, h) != (self.width(), self.height()):
+                self.resize(int(w), int(h))
+            self.place()
+            return
+
+        # 顶部展开：上方保留紧凑圆环胶囊提示 + 下方磨砂玻璃详情浮层
+        pop_h = self._popover_height()
+        w = POPOVER_W
+        h = pop_h
+        self._pop_rect = QRectF(0, 0, POPOVER_W, pop_h)
+        self._layout_popover_hitboxes()
         if (w, h) != (self.width(), self.height()):
             self.resize(int(w), int(h))
-        self._rects = []
-        x = PAD
-        for cell, cw in zip(self.cells, widths):
-            self._rects.append((QRectF(x - GAP / 2, 0, cw + GAP, h), cell))
-            x += cw + GAP
         self.place()
+
+    def _layout_popover_hitboxes(self):
+        pr = self._pop_rect
+        if pr is None:
+            return
+        y = pr.top() + 12
+        for i, cell in enumerate(self.cells):
+            if i:
+                y += 8
+            bh = self._popover_provider_height(cell)
+            self._rects.append((QRectF(pr.left() + 8, y, pr.width() - 16, bh), cell))
+            y += bh
+        sessions = (self._meta.get("sessions") or [])[:3] if self.prefs.show_sessions else []
+        if sessions:
+            y += 10 + 20 + len(sessions) * 38
+        if self.prefs.show_today and (
+            (self._meta.get("today_tokens") or 0) > 0
+            or (self._meta.get("month_tokens") or 0) > 0
+            or (self._meta.get("today_cost") or 0) > 0
+            or (self._meta.get("month_cost") or 0) > 0
+        ):
+            y += 12
+            self._summary_rect = QRectF(pr.left() + 12, y, pr.width() - 24, 56)
 
     def target_screen(self):
         for sc in QApplication.screens():
@@ -301,9 +615,35 @@ class QuotaStrip(QWidget):
         if sc is None:
             return
         geo = sc.geometry()
-        pt = strip_pos_for((geo.x(), geo.y(), geo.width(), geo.height()), self.width(), self.prefs.offset)
+        pt = strip_pos_for(
+            (geo.x(), geo.y(), geo.width(), geo.height()),
+            self.width(),
+            self.prefs.offset,
+            dock=self.prefs.dock if self.prefs.style == "ring" else "top",
+            height=self.height(),
+        )
         if pt != self.pos():
             self.move(pt)
+        self._sync_win_glass()
+
+    def _sync_win_glass(self):
+        if not self.isVisible():
+            return
+        try:
+            dpr = self.devicePixelRatioF() or 1.0
+            mode = get_theme() if is_glass_theme() else "none"
+            if mode in ("glass_dark", "glass_light") and not self._is_slim_hidden():
+                # 边缘展开时由左右两块拼成，关闭整窗 blur 靠自绘液态玻璃防中间缝隙模糊
+                if self._is_edge_dock() and self.expanded:
+                    winutil.apply_glass_effect(int(self.winId()), "none")
+                else:
+                    rad = int((16 if self.expanded or self._is_edge_dock() else self.height() / 2) * dpr)
+                    rect = (0, 0, int(self.width() * dpr), int(self.height() * dpr))
+                    winutil.apply_glass_effect(int(self.winId()), mode, rect=rect, radius=rad)
+            else:
+                winutil.apply_glass_effect(int(self.winId()), "none")
+        except Exception:
+            pass
 
     # ---------------- 展开 / 收起 ----------------
 
@@ -319,8 +659,10 @@ class QuotaStrip(QWidget):
         self.set_expanded(True)
 
     def leaveEvent(self, event):
+        self._hover_id = None
         if self._press is None:
-            self._collapse_timer.start(500)
+            self._collapse_timer.start(480)
+        self.update()
 
     # ---------------- 鼠标 ----------------
 
@@ -331,13 +673,19 @@ class QuotaStrip(QWidget):
             self._dragged = False
 
     def mouseMoveEvent(self, event):
-        if self._press is None:
+        if self._press is not None:
+            delta = event.globalPosition().toPoint() - self._press
+            if not self._dragged and delta.manhattanLength() < 6:
+                return
+            self._dragged = True
+            self.move(self._press_pos + delta)
             return
-        delta = event.globalPosition().toPoint() - self._press
-        if not self._dragged and delta.manhattanLength() < 6:
-            return
-        self._dragged = True
-        self.move(self._press_pos + delta)
+        cell = self.cell_at(event.position())
+        hid = cell["id"] if cell else ("__summary__" if (self._summary_rect and self._summary_rect.contains(event.position())) else None)
+        if hid != self._hover_id:
+            self._hover_id = hid
+            self.setCursor(Qt.PointingHandCursor if hid else Qt.ArrowCursor)
+            self.update()
 
     def mouseReleaseEvent(self, event):
         if event.button() != Qt.LeftButton or self._press is None:
@@ -348,6 +696,9 @@ class QuotaStrip(QWidget):
             return
         if not self.expanded:
             self.set_expanded(True)
+            return
+        if self._summary_rect and self._summary_rect.contains(event.position()):
+            self.open_dashboard.emit()
             return
         cell = self.cell_at(event.position())
         if cell is not None:
@@ -360,14 +711,17 @@ class QuotaStrip(QWidget):
         return None
 
     def _remember_position(self):
-        """拖完记住在哪块屏幕、离顶边正中间偏了多少。"""
+        """拖完记住在哪块屏幕和相对偏移；拖到左右边缘自动吸附。"""
         center = self.frameGeometry().center()
         sc = QApplication.screenAt(center) or self.target_screen()
         if sc is None:
             return
         geo = sc.geometry()
         self.prefs.screen = sc.name()
-        self.prefs.offset = [self.x() + self.width() // 2 - geo.center().x(), self.y() - geo.top()]
+        if self._is_edge_dock():
+            self.prefs.offset = [0, self.y() + self.height() // 2 - geo.center().y()]
+        else:
+            self.prefs.offset = [self.x() + self.width() // 2 - geo.center().x(), self.y() - geo.top()]
         self.prefs.save()
         self.place()
 
@@ -406,6 +760,23 @@ class QuotaStrip(QWidget):
             act_hide.triggered.connect(lambda _=False, p=cid: self._toggle_provider(p, False))
             menu.addAction(act_hide)
             menu.addSeparator()
+
+        style_menu = menu.addMenu("外观样式")
+        for key, label in (("ring", "灵动圆环（Token Monitor）"), ("classic", "经典细条")):
+            act = QAction(label, style_menu)
+            act.setCheckable(True)
+            act.setChecked(self.prefs.style == key)
+            act.triggered.connect(lambda _=False, k=key: self.set_style(k))
+            style_menu.addAction(act)
+
+        dock_menu = menu.addMenu("停靠位置")
+        for key, label in (("top", "顶部居中"), ("right", "右侧边缘"), ("left", "左侧边缘")):
+            act = QAction(label, dock_menu)
+            act.setCheckable(True)
+            act.setChecked(self.prefs.dock == key)
+            act.triggered.connect(lambda _=False, k=key: self.set_dock(k))
+            dock_menu.addAction(act)
+
         show = menu.addMenu("显示项")
         for pid in ids:
             act = QAction(active[pid][0].name, show)
@@ -433,6 +804,16 @@ class QuotaStrip(QWidget):
         act.setCheckable(True)
         act.setChecked(self.prefs.auto_hide)
         act.triggered.connect(self._toggle_auto_hide)
+        menu.addAction(act)
+        act = QAction("显示今日用量", menu)
+        act.setCheckable(True)
+        act.setChecked(self.prefs.show_today)
+        act.triggered.connect(self._toggle_show_today)
+        menu.addAction(act)
+        act = QAction("显示活跃会话", menu)
+        act.setCheckable(True)
+        act.setChecked(self.prefs.show_sessions)
+        act.triggered.connect(self._toggle_show_sessions)
         menu.addAction(act)
         screens = QApplication.screens()
         if len(screens) > 1:
@@ -499,6 +880,16 @@ class QuotaStrip(QWidget):
         self.prefs.save()
         self.refresh(force=True)
 
+    def _toggle_show_today(self, on):
+        self.prefs.show_today = bool(on)
+        self.prefs.save()
+        self.refresh(force=True)
+
+    def _toggle_show_sessions(self, on):
+        self.prefs.show_sessions = bool(on)
+        self.prefs.save()
+        self.refresh(force=True)
+
     def _use_screen(self, name):
         self.prefs.screen = name
         self.prefs.offset = [0, 0]
@@ -524,7 +915,6 @@ class QuotaStrip(QWidget):
             if sc is not None:
                 g = sc.geometry()
                 ratio = sc.devicePixelRatio() or 1.0
-                # 全屏窗口在这条所在的屏幕上才藏（坐标按物理像素给，换算一下）
                 cx, cy = (rect[0] + rect[2]) / 2 / ratio, (rect[1] + rect[3]) / 2 / ratio
                 hidden = g.left() <= cx <= g.right() + 1 and g.top() <= cy <= g.bottom() + 1
             else:
@@ -533,7 +923,7 @@ class QuotaStrip(QWidget):
             self._fs_hidden = hidden
         self.apply_visibility()
 
-    # ---------------- 画 ----------------
+    # ---------------- 绘制工具 ----------------
 
     def _worst_level_rgb(self):
         rank = {"bad": 0, "warn": 1, "good": 2, "none": 3}
@@ -544,34 +934,413 @@ class QuotaStrip(QWidget):
                 best = lv
         return LEVEL_RGB.get(best, LEVEL_RGB["none"])
 
+    @staticmethod
+    def _paint_surface(p, rect, radius, pal):
+        """绘制面板外壳：iOS 液态玻璃主题自带通透渐变与顶部镜面高光边。"""
+        glass = bool(pal.get("glass"))
+        dark = bool(pal.get("dark"))
+        alpha = int(pal.get("card_alpha", 238))
+        r = rect.adjusted(0.5, 0.5, -0.5, -0.5)
+        path = QPainterPath()
+        path.addRoundedRect(r, radius, radius)
+
+        if glass:
+            grad = QLinearGradient(r.topLeft(), r.bottomLeft())
+            if dark:
+                grad.setColorAt(0.0, QColor(28, 36, 52, min(232, alpha + 12)))
+                grad.setColorAt(0.45, QColor(18, 24, 38, alpha))
+                grad.setColorAt(1.0, QColor(12, 17, 28, min(240, alpha + 16)))
+            else:
+                grad.setColorAt(0.0, QColor(255, 255, 255, min(236, alpha + 14)))
+                grad.setColorAt(0.5, QColor(242, 247, 255, alpha))
+                grad.setColorAt(1.0, QColor(232, 239, 252, min(234, alpha + 10)))
+            p.setPen(Qt.NoPen)
+            p.setBrush(grad)
+            p.drawPath(path)
+
+            # 顶部液态玻璃折射高光
+            p.save()
+            p.setClipPath(path)
+            sheen = QLinearGradient(r.topLeft(), QPoint(int(r.left()), int(r.top() + min(42, r.height() * 0.4))))
+            sheen.setColorAt(0.0, QColor(255, 255, 255, 36 if dark else 145))
+            sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p.fillRect(r, sheen)
+            p.restore()
+
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(*pal["border"]), 1.1))
+            p.drawPath(path)
+            # 内层顶部 1px 亮高光（完整避开左右圆角）
+            hi = r.adjusted(1.0, 1.0, -1.0, -1.0)
+            inset_x = min(hi.width() * 0.45, radius + 1.0)
+            p.setPen(QPen(QColor(*pal["border_hi"]), 0.8))
+            p.drawLine(QPoint(int(hi.left() + inset_x), int(hi.top())),
+                       QPoint(int(hi.right() - inset_x), int(hi.top())))
+        else:
+            p.setPen(QPen(QColor(*pal["border"]), 1))
+            p.setBrush(QColor(*pal["bg"], 240))
+            p.drawPath(path)
+
+    def _draw_ring(self, p, rect, frac, rgb, icon, grey=False, stroke=3.0, icon_px=12):
+        pal = palette()
+        inset = stroke / 2.0 + 0.5
+        arc_r = rect.adjusted(inset, inset, -inset, -inset)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(*pal["bar_bg"]), stroke, Qt.SolidLine, Qt.RoundCap))
+        p.drawEllipse(arc_r)
+        if not grey and frac is not None and frac > 0.005:
+            p.setPen(QPen(QColor(*rgb), stroke, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(arc_r, 90 * 16, int(-round(360 * 16 * max(0.0, min(1.0, frac)))))
+        f = QFont(self._font)
+        f.setPixelSize(icon_px)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor(*(pal["grey"] if grey else pal["ink"])))
+        p.drawText(rect, Qt.AlignCenter, icon)
+
+    def _bar(self, p, rect, frac, level, rgb_override=None):
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(*palette()["bar_bg"]))
+        rad = rect.height() / 2
+        p.drawRoundedRect(rect, rad, rad)
+        if frac is None or frac <= 0:
+            return
+        fill = QRectF(rect.left(), rect.top(), max(rect.height(), rect.width() * min(1.0, frac)), rect.height())
+        col = rgb_override if rgb_override is not None else LEVEL_RGB.get(level, LEVEL_RGB["none"])
+        p.setBrush(QColor(*col))
+        p.drawRoundedRect(fill, rad, rad)
+
+    # ---------------- Paint 分发 ----------------
+
     def paintEvent(self, event):
         pal = palette()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
+
         if self._is_slim_hidden():
             r = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(*self._worst_level_rgb(), 220))
-            p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+            rad = min(r.width(), r.height()) / 2
+            p.drawRoundedRect(r, rad, rad)
             p.end()
             return
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setPen(QPen(QColor(*pal["border"]), 1))
-        p.setBrush(QColor(*pal["bg"], 240))
-        radius = 9 if self.expanded else COLLAPSED_H / 2
-        p.drawRoundedRect(r, radius, radius)
+
+        if self.prefs.style == "classic":
+            self._paint_classic(p, pal)
+            p.end()
+            return
+
+        if self._is_edge_dock():
+            if self._dock_rect is not None:
+                self._paint_edge_dock(p, self._dock_rect, pal)
+            if self.expanded and self._pop_rect is not None:
+                self._paint_glass_popover(p, self._pop_rect, pal)
+            p.end()
+            return
+
+        if not self.expanded:
+            self._paint_ring_top_pill(p, pal)
+        elif self._pop_rect is not None:
+            self._paint_glass_popover(p, self._pop_rect, pal)
+        p.end()
+
+    # ---------------- 顶部灵动圆环胶囊 ----------------
+
+    def _paint_ring_top_pill(self, p, pal):
+        r = QRectF(self.rect())
+        self._paint_surface(p, r, COLLAPSED_H / 2, pal)
+        h = self.height()
+        x = float(PAD)
+
+        if self._has_today_chip():
+            t_tok = fmt_tokens(self._meta.get("today_tokens") or 0)
+            t_cost = fmt_money(self._meta.get("today_cost") or 0.0)
+            fb, fs = QFontMetrics(self._bold), QFontMetrics(self._small)
+            cw = max(fb.horizontalAdvance(t_tok), fs.horizontalAdvance(f"今日 {t_cost}"))
+            p.setFont(self._bold)
+            p.setPen(QColor(*pal["ink"]))
+            p.drawText(QRectF(x, 3, cw + 4, 17), Qt.AlignLeft | Qt.AlignVCenter, t_tok)
+            p.setFont(self._small)
+            p.setPen(QColor(*pal["muted"]))
+            p.drawText(QRectF(x, 19, cw + 4, 15), Qt.AlignLeft | Qt.AlignVCenter, f"今日 {t_cost}")
+            x += cw + 10
+            p.setPen(QPen(QColor(*pal["sep"]), 1))
+            p.drawLine(int(x), 8, int(x), h - 8)
+            x += 8
+
+        for i, (rect, cell) in enumerate(self._rects):
+            if i:
+                p.setPen(QPen(QColor(*pal["sep"]), 1))
+                p.drawLine(int(rect.left()), 9, int(rect.left()), h - 9)
+            cx = rect.left() + 6
+            ring_rect = QRectF(cx, (h - 24) / 2, 24, 24)
+            rgb = _accent_for_cell(cell)
+            self._draw_ring(p, ring_rect, cell["frac"], rgb, cell["icon"], grey=cell["grey"], stroke=2.6, icon_px=11)
+            tx = cx + 30
+            tw = max(10, rect.right() - tx - 4)
+            if cell["grey"]:
+                p.setFont(self._small)
+                p.setPen(QColor(*pal["grey"]))
+                p.drawText(QRectF(tx, 4, tw, 15), Qt.AlignLeft | Qt.AlignVCenter, cell["short_name"])
+                p.drawText(QRectF(tx, 19, tw, 14), Qt.AlignLeft | Qt.AlignVCenter, cell["reason"])
+            else:
+                p.setFont(self._bold)
+                p.setPen(QColor(*pal["ink"]))
+                p.drawText(QRectF(tx, 3, tw, 17), Qt.AlignLeft | Qt.AlignVCenter, cell["short_value"] or cell["value"])
+                p.setFont(self._small)
+                p.setPen(QColor(*pal["muted"]))
+                sub = cell["countdown"] or cell["short_name"]
+                p.drawText(QRectF(tx, 19, tw, 15), Qt.AlignLeft | Qt.AlignVCenter, sub)
+
+        if self._has_session_chip():
+            run_n = int(self._meta.get("running_count") or 0)
+            ts = float(self._meta.get("tok_s") or 0.0)
+            sx = (self._rects[-1][0].right() + 4) if self._rects else x
+            p.setPen(QPen(QColor(*pal["sep"]), 1))
+            p.drawLine(int(sx), 9, int(sx), h - 9)
+            sx += 8
+            chip = f"● {run_n}" if run_n else ""
+            if ts > 0:
+                chip = (chip + " · " if chip else "") + f"{ts:.0f}/s"
+            p.setFont(self._small)
+            p.setPen(QColor(*(GOOD if run_n else pal["muted"])))
+            p.drawText(QRectF(sx, 0, self.width() - sx - PAD + 4, h), Qt.AlignLeft | Qt.AlignVCenter, chip)
+
+    # ---------------- 左右屏幕边缘竖条 (Token Monitor Edge Dock) ----------------
+
+    def _paint_edge_dock(self, p, r, pal):
+        self._paint_surface(p, r, 20, pal)
+        x, y, w = r.left(), r.top() + 12, r.width()
+
+        if self._has_today_chip():
+            p.setFont(self._tiny)
+            p.setPen(QColor(*pal["muted"]))
+            p.drawText(QRectF(x, y, w, 12), Qt.AlignCenter, "TODAY")
+            p.setFont(self._bold)
+            p.setPen(QColor(*pal["ink"]))
+            p.drawText(QRectF(x, y + 12, w, 16), Qt.AlignCenter, fmt_tokens(self._meta.get("today_tokens") or 0))
+            p.setFont(self._small)
+            p.setPen(QColor(*pal["muted"]))
+            p.drawText(QRectF(x, y + 28, w, 14), Qt.AlignCenter, fmt_money(self._meta.get("today_cost") or 0.0))
+            y += 46
+
+        for cell in self.cells:
+            ring_d = 38
+            ring_r = QRectF(x + (w - ring_d) / 2, y, ring_d, ring_d)
+            rgb = _accent_for_cell(cell)
+            self._draw_ring(p, ring_r, cell["frac"], rgb, cell["icon"], grey=cell["grey"], stroke=3.4, icon_px=15)
+            p.setFont(self._bold if not cell["grey"] else self._tiny)
+            p.setPen(QColor(*(pal["grey"] if cell["grey"] else pal["ink"])))
+            val = cell["reason"] if cell["grey"] else (cell["short_value"] or cell["value"])
+            p.drawText(QRectF(x + 2, y + ring_d + 2, w - 4, 15), Qt.AlignCenter, val)
+            y += 58
+
+        run_n = int(self._meta.get("running_count") or 0)
+        sessions = self._meta.get("sessions") or []
+        if self._has_session_chip() or sessions:
+            p.setFont(self._tiny)
+            p.setPen(QColor(*pal["muted"]))
+            p.drawText(QRectF(x, y + 2, w, 12), Qt.AlignCenter, "SESSIONS")
+            p.setFont(self._bold)
+            p.setPen(QColor(*(GOOD if run_n else pal["ink"])))
+            p.drawText(QRectF(x, y + 14, w, 15), Qt.AlignCenter, str(run_n or len(sessions)))
+            icons = " ".join((self._meta.get("active_icons") or [])[:3])
+            if icons:
+                p.setFont(self._small)
+                p.setPen(QColor(*pal["muted"]))
+                p.drawText(QRectF(x, y + 29, w, 14), Qt.AlignCenter, icons)
+            y += 46
+
+        ts = float(self._meta.get("tok_s") or 0.0)
+        if ts > 0:
+            p.setFont(self._tiny)
+            p.setPen(QColor(*pal["muted"]))
+            p.drawText(QRectF(x, y, w, 12), Qt.AlignCenter, "tok/s")
+            p.setFont(self._bold)
+            p.setPen(QColor(*pal["ink"]))
+            p.drawText(QRectF(x, y + 12, w, 16), Qt.AlignCenter, f"{ts:.0f}")
+
+    # ---------------- 展开液态玻璃详情浮层 (Token Monitor Popover) ----------------
+
+    def _paint_glass_popover(self, p, pr, pal):
+        self._paint_surface(p, pr, 16, pal)
+        plans = self._meta.get("plans") or {}
+        forecasts = self._meta.get("forecasts") or {}
+        dark = bool(pal.get("dark"))
+
+        y = pr.top() + 12
+        for idx, cell in enumerate(self.cells):
+            if idx:
+                p.setPen(QPen(QColor(*pal["sep"]), 1))
+                p.drawLine(int(pr.left() + 14), int(y + 2), int(pr.right() - 14), int(y + 2))
+                y += 8
+
+            bh = self._popover_provider_height(cell)
+            box = QRectF(pr.left() + 10, y, pr.width() - 20, bh - 4)
+            if self._hover_id == cell["id"]:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(255, 255, 255, 16) if dark else QColor(10, 122, 255, 16))
+                p.drawRoundedRect(box, 10, 10)
+
+            lx, rw = pr.left() + 16, pr.width() - 32
+            rgb = pal["grey"] if cell["grey"] else provider_rgb(cell.get("kind"))
+            # 标题行：图标 名称 · 更新时间    [Plan]
+            p.setFont(self._bold)
+            p.setPen(QColor(*(pal["grey"] if cell["grey"] else pal["ink"])))
+            title = f"{cell['icon']}  {cell['short_name']}"
+            p.drawText(QRectF(lx, y + 2, rw, 18), Qt.AlignLeft | Qt.AlignVCenter, title)
+            right_bits = []
+            if plans.get(cell["id"]):
+                right_bits.append(str(plans[cell["id"]]))
+            if cell["short_age"]:
+                right_bits.append(cell["short_age"])
+            if right_bits:
+                p.setFont(self._small)
+                p.setPen(QColor(*pal["muted"]))
+                p.drawText(QRectF(lx, y + 2, rw, 18), Qt.AlignRight | Qt.AlignVCenter, " · ".join(right_bits))
+            cy = y + 24
+
+            if cell["grey"]:
+                p.setFont(self._small)
+                p.setPen(QColor(*pal["grey"]))
+                p.drawText(QRectF(lx, cy, rw, 16), Qt.AlignLeft | Qt.AlignVCenter, cell["reason"])
+                y += bh
+                continue
+
+            rows = cell["rows"]
+            if len(rows) >= 2:
+                # 双列并排画前 2 个核心窗口（如 5小时 | 本周），与 Token Monitor 保持一致
+                col_gap = 12
+                col_w = (rw - col_gap) / 2
+                for ci, row in enumerate(rows[:2]):
+                    cx = lx + ci * (col_w + col_gap)
+                    self._paint_pop_window(p, cx, cy, col_w, row, rgb, pal)
+                cy += 42
+                for row in rows[2:]:
+                    self._paint_pop_window(p, lx, cy, rw, row, rgb, pal, compact=True)
+                    cy += 36
+            elif rows:
+                self._paint_pop_window(p, lx, cy, rw, rows[0], rgb, pal)
+                cy += 40
+
+            fc = forecasts.get(cell["id"])
+            if fc:
+                p.setFont(self._small)
+                is_warn = "用完" in fc or "耗尽" in fc
+                p.setPen(QColor(*(WARN if is_warn else GOOD)))
+                p.drawText(QRectF(lx, cy - 2, rw, 16), Qt.AlignLeft | Qt.AlignVCenter, fc)
+
+            y += bh
+
+        # ---- 活跃 / 最近会话 ----
+        sessions = (self._meta.get("sessions") or [])[:3] if self.prefs.show_sessions else []
+        if sessions:
+            p.setPen(QPen(QColor(*pal["sep"]), 1))
+            p.drawLine(int(pr.left() + 14), int(y + 2), int(pr.right() - 14), int(y + 2))
+            y += 10
+            lx, rw = pr.left() + 16, pr.width() - 32
+            p.setFont(self._small)
+            p.setPen(QColor(*pal["muted"]))
+            p.drawText(QRectF(lx, y, rw, 16), Qt.AlignLeft | Qt.AlignVCenter, "会话")
+            run_n = int(self._meta.get("running_count") or 0)
+            if run_n:
+                p.setPen(QColor(*GOOD))
+                p.drawText(QRectF(lx, y, rw, 16), Qt.AlignRight | Qt.AlignVCenter, f"{run_n} 运行中")
+            y += 20
+            for s in sessions:
+                p.setFont(self._bold if s.get("active") else self._font)
+                p.setPen(QColor(*pal["ink"]))
+                ico = s.get("icon") or "•"
+                stitle = str(s.get("title") or "会话")
+                fm = QFontMetrics(self._font)
+                tok_txt = fmt_tokens(s.get("tokens") or 0) if (s.get("tokens") or 0) > 0 else ""
+                tok_w = fm.horizontalAdvance(tok_txt) + 8 if tok_txt else 0
+                elided = fm.elidedText(f"{ico} {stitle}", Qt.ElideRight, int(rw - tok_w))
+                p.drawText(QRectF(lx, y, rw - tok_w, 16), Qt.AlignLeft | Qt.AlignVCenter, elided)
+                if tok_txt:
+                    p.setFont(self._bold)
+                    p.drawText(QRectF(lx, y, rw, 16), Qt.AlignRight | Qt.AlignVCenter, tok_txt)
+
+                # 第二行：元信息 + 迷你上下文条
+                p.setFont(self._small)
+                p.setPen(QColor(*pal["muted"]))
+                ctx = s.get("ctx_pct")
+                right_w = 68 if ctx is not None else 0
+                meta_txt = QFontMetrics(self._small).elidedText(str(s.get("meta") or ""), Qt.ElideRight, int(rw - right_w))
+                p.drawText(QRectF(lx, y + 17, rw - right_w, 15), Qt.AlignLeft | Qt.AlignVCenter, meta_txt)
+                if ctx is not None:
+                    frac = max(0.0, min(1.0, float(ctx) / 100.0))
+                    bar_col = BAD if ctx >= 85 else (WARN if ctx >= 65 else pal["accent"])
+                    self._bar(p, QRectF(lx + rw - 64, y + 22, 32, 4), frac, "none", rgb_override=bar_col)
+                    p.setPen(QColor(*(bar_col if ctx >= 65 else pal["muted"])))
+                    p.drawText(QRectF(lx + rw - 30, y + 17, 30, 15), Qt.AlignRight | Qt.AlignVCenter, f"{ctx:.0f}%")
+                y += 38
+
+        # ---- 底部今日 / 本月双汇总玻璃卡 ----
+        if self._summary_rect is not None:
+            sr = self._summary_rect
+            gap = 8
+            tw = (sr.width() - gap) / 2
+            tiles = (
+                ("今日", self._meta.get("today_tokens") or 0, self._meta.get("today_cost") or 0.0),
+                ("本月", self._meta.get("month_tokens") or 0, self._meta.get("month_cost") or 0.0),
+            )
+            hovered = self._hover_id == "__summary__"
+            for i, (label, tok, cost) in enumerate(tiles):
+                tr = QRectF(sr.left() + i * (tw + gap), sr.top(), tw, sr.height())
+                p.setPen(QPen(QColor(*pal["border"]), 0.9))
+                if dark:
+                    p.setBrush(QColor(255, 255, 255, 22 if hovered else 14))
+                else:
+                    p.setBrush(QColor(255, 255, 255, 210 if hovered else 160))
+                p.drawRoundedRect(tr, 10, 10)
+                p.setFont(self._small)
+                p.setPen(QColor(*pal["muted"]))
+                p.drawText(QRectF(tr.left() + 10, tr.top() + 5, tr.width() - 20, 13), Qt.AlignLeft, label)
+                p.setFont(self._big)
+                p.setPen(QColor(*pal["ink"]))
+                p.drawText(QRectF(tr.left() + 10, tr.top() + 18, tr.width() - 20, 20), Qt.AlignLeft, fmt_tokens(tok))
+                p.setFont(self._small)
+                p.setPen(QColor(*pal["muted"]))
+                p.drawText(QRectF(tr.left() + 10, tr.top() + 39, tr.width() - 20, 13), Qt.AlignLeft, fmt_money(cost))
+
+    def _paint_pop_window(self, p, x, y, w, row, rgb, pal, compact=False):
+        p.setFont(self._small)
+        p.setPen(QColor(*pal["muted"]))
+        lbl = row["label"].replace(" · 全部模型", "").replace("（CNY）", "")
+        p.drawText(QRectF(x, y, w * 0.56, 15), Qt.AlignLeft | Qt.AlignVCenter, lbl)
+        p.setFont(self._bold)
+        p.setPen(QColor(*pal["ink"]))
+        p.drawText(QRectF(x + w * 0.42, y, w * 0.58, 15), Qt.AlignRight | Qt.AlignVCenter, row["value"])
+        bar_rgb = BAD if row["level"] == "bad" else (WARN if row["level"] == "warn" else rgb)
+        self._bar(p, QRectF(x, y + 18, w, 5), row["frac"], row["level"], rgb_override=bar_rgb)
+        sub = row["reset_short"] if self.prefs.countdown else ""
+        if row["detail"]:
+            sub = (sub + " · " if sub else "") + row["detail"]
+        if sub:
+            p.setFont(self._small)
+            p.setPen(QColor(*pal["muted"]))
+            elided = QFontMetrics(self._small).elidedText(sub, Qt.ElideRight, int(w))
+            p.drawText(QRectF(x, y + 25, w, 14), Qt.AlignLeft | Qt.AlignVCenter, elided)
+
+    # ---------------- 经典细条渲染（保持原有风格） ----------------
+
+    def _paint_classic(self, p, pal):
+        r = QRectF(self.rect())
+        radius = 9 if self.expanded else CLASSIC_H / 2
+        self._paint_surface(p, r, radius, pal)
         for i, (rect, cell) in enumerate(self._rects):
             if i:
                 p.setPen(QPen(QColor(*pal["sep"]), 1))
                 p.drawLine(int(rect.left()), 6, int(rect.left()), int(self.height() - 6))
             inner = rect.adjusted(GAP / 2, 0, -GAP / 2, 0)
             if self.expanded:
-                self._paint_expanded(p, inner, cell)
+                self._paint_classic_expanded(p, inner, cell)
             else:
-                self._paint_collapsed(p, inner, cell)
-        p.end()
+                self._paint_classic_collapsed(p, inner, cell)
 
-    def _paint_collapsed(self, p, r, cell):
+    def _paint_classic_collapsed(self, p, r, cell):
         pal = palette()
         h = self.height()
         x = r.left()
@@ -599,7 +1368,7 @@ class QuotaStrip(QWidget):
             p.setPen(QColor(*pal["muted"]))
             p.drawText(QRectF(x + 6, 0, r.right() - x, h), Qt.AlignVCenter | Qt.AlignLeft, cell["countdown"])
 
-    def _paint_expanded(self, p, r, cell):
+    def _paint_classic_expanded(self, p, r, cell):
         pal = palette()
         grey = cell["grey"]
         p.setFont(self._bold)
@@ -637,20 +1406,20 @@ class QuotaStrip(QWidget):
             p.drawText(QRectF(r.left(), self.height() - 18, r.width(), 14), Qt.AlignLeft | Qt.AlignVCenter,
                        cell["age"])
 
-    def _bar(self, p, rect, frac, level):
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(*palette()["bar_bg"]))
-        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-        if frac is None:
-            return
-        fill = QRectF(rect.left(), rect.top(), max(rect.height(), rect.width() * frac), rect.height())
-        p.setBrush(QColor(*LEVEL_RGB.get(level, LEVEL_RGB["none"])))
-        p.drawRoundedRect(fill, rect.height() / 2, rect.height() / 2)
 
-
-def strip_pos_for(screen_geo, width, offset):
-    """给定屏幕矩形 (左, 上, 宽, 高)、条宽和偏移，算条的左上角。方便测。"""
+def strip_pos_for(screen_geo, width, offset, dock="top", height=COLLAPSED_H):
+    """给定屏幕矩形 (左, 上, 宽, 高)、条宽/高、偏移与停靠位置，算窗口左上角。"""
     left, top, w, h = screen_geo
+    if dock == "right":
+        x = left + w - width
+        y = top + (h - height) // 2 + offset[1]
+        y = max(top, min(y, top + h - height))
+        return QPoint(int(x), int(y))
+    if dock == "left":
+        x = left
+        y = top + (h - height) // 2 + offset[1]
+        y = max(top, min(y, top + h - height))
+        return QPoint(int(x), int(y))
     x = left + w // 2 - width // 2 + offset[0]
     y = top + offset[1]
     x = max(left, min(x, left + w - width))

@@ -7,7 +7,7 @@ import os
 import sys
 import time
 
-APP_VERSION = "0.6.0"
+APP_VERSION = "0.7.0"
 GITHUB_REPO = "xShadowMoon/claude-pet"
 
 if getattr(sys, "frozen", False):
@@ -205,13 +205,32 @@ WARN = (238, 168, 58)
 BAD = (230, 88, 92)
 WEEK = (128, 148, 238)
 
+PROVIDER_RGB = {
+    "claude": (224, 126, 92),
+    "codex": (76, 184, 176),
+    "antigravity": (94, 154, 248),
+    "deepseek": (112, 132, 244),
+    "custom": (84, 196, 136),
+    "other": (160, 148, 224),
+}
+
+THEME_ORDER = ("light", "dark", "glass_dark", "glass_light")
+THEME_LABELS = {
+    "light": "☀ 浅粉",
+    "dark": "☾ 暗夜",
+    "glass_dark": "✦ 玻璃深",
+    "glass_light": "✧ 玻璃浅",
+}
+
 _THEME = "light"
 THEMES = {
     "light": {
         "bg": (255, 247, 250),
         "card": (255, 253, 254),
+        "card_alpha": 244,
         "box": (255, 247, 250),
         "border": PINK,
+        "border_hi": (255, 255, 255, 180),
         "sep": (236, 170, 196, 140),
         "ink": INK,
         "muted": MUTED,
@@ -219,12 +238,22 @@ THEMES = {
         "bar_bg": (243, 228, 235),
         "grey": (176, 164, 172),
         "shadow": (214, 92, 140, 4),
+        "chart_bar": (240, 176, 202),
+        "chart_hl": ROSE,
+        "grid_line": (240, 222, 230),
+        "heat_empty": (246, 230, 237),
+        "heat_low": (248, 200, 220),
+        "heat_high": ROSE,
+        "dark": False,
+        "glass": False,
     },
     "dark": {
         "bg": (32, 33, 40),
         "card": (26, 27, 34),
+        "card_alpha": 244,
         "box": (38, 40, 49),
         "border": (78, 82, 102),
+        "border_hi": (124, 130, 158, 90),
         "sep": (92, 96, 118, 150),
         "ink": (236, 238, 246),
         "muted": (158, 164, 184),
@@ -232,6 +261,60 @@ THEMES = {
         "bar_bg": (58, 62, 76),
         "grey": (132, 138, 156),
         "shadow": (0, 0, 0, 10),
+        "chart_bar": (172, 116, 156),
+        "chart_hl": (240, 132, 174),
+        "grid_line": (60, 64, 82),
+        "heat_empty": (44, 47, 60),
+        "heat_low": (118, 72, 104),
+        "heat_high": (240, 132, 174),
+        "dark": True,
+        "glass": False,
+    },
+    "glass_dark": {
+        "bg": (18, 22, 32),
+        "card": (16, 20, 30),
+        "card_alpha": 210,
+        "box": (255, 255, 255, 16),
+        "border": (255, 255, 255, 42),
+        "border_hi": (255, 255, 255, 76),
+        "sep": (255, 255, 255, 28),
+        "ink": (242, 246, 252),
+        "muted": (156, 170, 192),
+        "accent": (108, 190, 255),
+        "bar_bg": (255, 255, 255, 26),
+        "grey": (122, 134, 154),
+        "shadow": (0, 6, 18, 16),
+        "chart_bar": (92, 168, 214),
+        "chart_hl": (126, 212, 255),
+        "grid_line": (255, 255, 255, 24),
+        "heat_empty": (255, 255, 255, 18),
+        "heat_low": (48, 86, 138),
+        "heat_high": (182, 228, 255),
+        "dark": True,
+        "glass": True,
+    },
+    "glass_light": {
+        "bg": (242, 246, 253),
+        "card": (246, 249, 255),
+        "card_alpha": 216,
+        "box": (255, 255, 255, 168),
+        "border": (130, 152, 188, 92),
+        "border_hi": (255, 255, 255, 235),
+        "sep": (130, 152, 188, 56),
+        "ink": (24, 32, 46),
+        "muted": (96, 112, 136),
+        "accent": (10, 122, 255),
+        "bar_bg": (120, 142, 176, 46),
+        "grey": (136, 148, 166),
+        "shadow": (28, 48, 86, 8),
+        "chart_bar": (110, 172, 246),
+        "chart_hl": (10, 122, 255),
+        "grid_line": (140, 162, 196, 62),
+        "heat_empty": (222, 232, 246),
+        "heat_low": (146, 194, 252),
+        "heat_high": (10, 122, 255),
+        "dark": False,
+        "glass": True,
     },
 }
 
@@ -242,12 +325,34 @@ def get_theme():
 
 def set_theme(name):
     global _THEME
-    _THEME = "dark" if str(name or "").lower() == "dark" else "light"
+    key = str(name or "").strip().lower()
+    _THEME = key if key in THEMES else "light"
     return _THEME
+
+
+def is_dark_theme(name=None):
+    return bool(palette(name).get("dark", False))
+
+
+def is_glass_theme(name=None):
+    return bool(palette(name).get("glass", False))
+
+
+def next_theme(name=None):
+    cur = name or _THEME
+    try:
+        idx = THEME_ORDER.index(cur)
+    except ValueError:
+        return THEME_ORDER[0]
+    return THEME_ORDER[(idx + 1) % len(THEME_ORDER)]
 
 
 def palette(name=None):
     return THEMES.get(name or _THEME, THEMES["light"])
+
+
+def provider_rgb(kind):
+    return PROVIDER_RGB.get(str(kind or "").lower(), PROVIDER_RGB["other"])
 
 
 def remain_rgb(remain):
@@ -259,3 +364,4 @@ def remain_rgb(remain):
     if remain > 20:
         return WARN
     return BAD
+
