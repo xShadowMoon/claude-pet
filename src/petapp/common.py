@@ -7,7 +7,7 @@ import os
 import sys
 import time
 
-APP_VERSION = "0.8.9"
+APP_VERSION = "0.8.10"
 GITHUB_REPO = "xShadowMoon/claude-pet"
 
 if getattr(sys, "frozen", False):
@@ -223,9 +223,9 @@ THEME_LABELS = {
     "glass_light": "◇ 玻璃浅",
 }
 
-GLASS_OPACITY_MIN = 25
-GLASS_OPACITY_MAX = 85
-GLASS_OPACITY_DEFAULT = 52
+GLASS_OPACITY_MIN = 5
+GLASS_OPACITY_MAX = 95
+GLASS_OPACITY_DEFAULT = 38
 _GLASS_OPACITY = GLASS_OPACITY_DEFAULT
 
 _THEME = "light"
@@ -279,7 +279,7 @@ THEMES = {
     "glass_dark": {
         "bg": (18, 22, 34),
         "card": (16, 22, 36),
-        "card_alpha": 132,
+        "card_alpha": 97,
         "box": (255, 255, 255, 20),
         "border": (255, 255, 255, 74),
         "border_hi": (255, 255, 255, 136),
@@ -302,7 +302,7 @@ THEMES = {
     "glass_light": {
         "bg": (244, 248, 255),
         "card": (244, 248, 255),
-        "card_alpha": 144,
+        "card_alpha": 102,
         "box": (255, 255, 255, 110),
         "border": (255, 255, 255, 198),
         "border_hi": (255, 255, 255, 248),
@@ -337,7 +337,7 @@ def set_theme(name):
 
 
 def get_glass_opacity():
-    """当前玻璃主题卡片不透明度百分比（25~85，默认 52）。"""
+    """当前玻璃主题卡片不透明度百分比（5~95，默认 38）。"""
     return _GLASS_OPACITY
 
 
@@ -352,10 +352,10 @@ def set_glass_opacity(pct):
 
 
 def glass_card_alpha(theme=None):
-    """按当前玻璃透明度百分比换算卡片 Alpha（0~255）。"""
+    """按当前玻璃透明度百分比换算卡片 Alpha（0~255），支持低至 5% 的极清透玻璃。"""
     t = theme or _THEME
-    pct = _GLASS_OPACITY + (5 if t == "glass_light" else 0)
-    return max(52, min(232, int(round(255.0 * pct / 100.0))))
+    pct = _GLASS_OPACITY + (2 if t == "glass_light" and _GLASS_OPACITY >= 20 else 0)
+    return max(10, min(242, int(round(255.0 * pct / 100.0))))
 
 
 def is_dark_theme(name=None):

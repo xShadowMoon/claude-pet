@@ -395,7 +395,8 @@ class TestV085Milestone(unittest.TestCase):
         from petapp import updater
         with tempfile.TemporaryDirectory() as tmp_upd:
             ps1 = updater.write_windows_update_script(tmp_upd, app_dir=tmp_upd, pid=99999, updates_dir=tmp_upd)
-            txt = open(ps1, "r", encoding="utf-8").read()
+            with open(ps1, "r", encoding="utf-8") as fh:
+                txt = fh.read()
             self.assertIn("brands", txt)
 
         # 2. 顶部额度条支持小 / 中 / 大 3 档尺寸（默认小档 26px 扁平）
@@ -450,8 +451,36 @@ class TestV085Milestone(unittest.TestCase):
                     self.assertEqual(qs.height(), exp_h)
                     self.assertEqual(settings.value("strip_size"), sz_key)
                     self.assertFalse(qs.grab().isNull())
+                # 5. 上下半圆在健康状态下统一为同品牌色，仅低额时独立预警
+                self.assertEqual(S.QuotaStrip._week_ring_rgb(cell), common.provider_rgb("claude"))
+                warn_cell = dict(cell, week_level="warn")
+                self.assertEqual(S.QuotaStrip._week_ring_rgb(warn_cell), common.WARN)
             finally:
                 qs.close()
+
+        # 6. 玻璃不透明度支持 5%~95%（超通透模式 alpha 显著低于旧版下限）
+        self.assertEqual(common.GLASS_OPACITY_MIN, 5)
+        self.assertEqual(common.GLASS_OPACITY_MAX, 95)
+        old_op = common.get_glass_opacity()
+        try:
+            self.assertEqual(common.set_glass_opacity(5), 5)
+            self.assertLessEqual(common.glass_card_alpha("glass_dark"), 20)
+            self.assertEqual(common.set_glass_opacity(95), 95)
+            self.assertGreaterEqual(common.glass_card_alpha("glass_dark"), 235)
+        finally:
+            common.set_glass_opacity(old_op)
+
+        # 7. 宽窗响应式 2 列 Bento 布局（QuotaPage / CodexPage）
+        from petapp.panel import QuotaPage
+        qp = QuotaPage(None, None)
+        try:
+            qp.set_wide(True)
+            self.assertEqual(qp.top_grid.columnStretch(0), 1)
+            self.assertEqual(qp.top_grid.columnStretch(1), 1)
+            qp.set_wide(False)
+            self.assertEqual(qp.top_grid.columnStretch(1), 0)
+        finally:
+            qp.close()
 
 
 if __name__ == "__main__":

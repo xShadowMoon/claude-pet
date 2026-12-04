@@ -1060,22 +1060,23 @@ class QuotaStrip(QWidget):
         if glass:
             grad = QLinearGradient(r.topLeft(), r.bottomLeft())
             if dark:
-                grad.setColorAt(0.0, QColor(28, 36, 54, min(168, alpha + 12)))
+                grad.setColorAt(0.0, QColor(28, 36, 54, min(244, alpha + 8)))
                 grad.setColorAt(0.45, QColor(18, 24, 38, alpha))
-                grad.setColorAt(1.0, QColor(12, 17, 28, min(172, alpha + 14)))
+                grad.setColorAt(1.0, QColor(12, 17, 28, min(246, alpha + 10)))
             else:
-                grad.setColorAt(0.0, QColor(255, 255, 255, min(178, alpha + 16)))
+                grad.setColorAt(0.0, QColor(255, 255, 255, min(246, alpha + 10)))
                 grad.setColorAt(0.5, QColor(242, 247, 255, alpha))
-                grad.setColorAt(1.0, QColor(232, 239, 252, min(172, alpha + 10)))
+                grad.setColorAt(1.0, QColor(232, 239, 252, min(244, alpha + 8)))
             p.setPen(Qt.NoPen)
             p.setBrush(grad)
             p.drawPath(path)
 
-            # 顶部液态玻璃折射高光
+            # 顶部液态玻璃折射高光（随透明度等比柔和缩放，低透明度时保持清透）
             p.save()
             p.setClipPath(path)
+            sheen_a = max(10, min(42, int(alpha * 0.30))) if dark else max(18, min(115, int(alpha * 0.72)))
             sheen = QLinearGradient(r.topLeft(), QPoint(int(r.left()), int(r.top() + min(42, r.height() * 0.4))))
-            sheen.setColorAt(0.0, QColor(255, 255, 255, 44 if dark else 135))
+            sheen.setColorAt(0.0, QColor(255, 255, 255, sheen_a))
             sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
             p.fillRect(r, sheen)
             p.restore()
@@ -1096,12 +1097,13 @@ class QuotaStrip(QWidget):
 
     @staticmethod
     def _week_ring_rgb(cell):
+        """下半圆周额度颜色与上半圆保持同品牌色系，仅在预警/低额时独立切换黄/红提醒。"""
         lvl = cell.get("week_level") or "none"
         if lvl == "bad":
             return BAD
         if lvl == "warn":
             return WARN
-        return WEEK
+        return provider_rgb(cell.get("kind"))
 
     def _draw_ring(self, p, rect, frac, rgb, icon, grey=False, stroke=2.4, icon_px=10,
                    kind="", name="", inner_frac=None, inner_rgb=None):

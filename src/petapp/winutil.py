@@ -417,10 +417,10 @@ def apply_glass_effect(hwnd, mode="none", rect=None, radius=16):
             from .common import get_glass_opacity
             op = get_glass_opacity() / 100.0
             if mode == "glass_dark":
-                ta = max(10, min(88, int(round(op * 58))))
+                ta = max(1, min(92, int(round(op * 36))))
                 tint = (ta << 24) | 0x1C140E
             else:
-                ta = max(14, min(110, int(round(op * 84))))
+                ta = max(2, min(112, int(round(op * 52))))
                 tint = (ta << 24) | 0xFFF9F4
             dwm_round_ok = False
             try:

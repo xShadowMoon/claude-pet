@@ -328,8 +328,8 @@ def panel_qss(theme=None):
     t = theme or get_theme()
     if t == "glass_dark":
         ca = glass_card_alpha("glass_dark")
-        box_a = max(12, min(46, int(round(ca * 0.15))))
-        row_a = max(10, min(40, int(round(ca * 0.13))))
+        box_a = max(6, min(46, int(round(ca * 0.16))))
+        row_a = max(5, min(38, int(round(ca * 0.13))))
         qss = (
             QSS_GLASS_DARK
             .replace("rgba(16, 22, 36, 132)", f"rgba(16, 22, 36, {ca})")
@@ -346,8 +346,8 @@ def panel_qss(theme=None):
         )
     if t == "glass_light":
         ca = glass_card_alpha("glass_light")
-        box_a = max(56, min(195, int(round(ca * 0.72))))
-        row_a = max(50, min(182, int(round(ca * 0.66))))
+        box_a = max(16, min(195, int(round(ca * 0.62))))
+        row_a = max(14, min(180, int(round(ca * 0.56))))
         qss = (
             QSS_GLASS_LIGHT
             .replace("rgba(244, 248, 255, 144)", f"rgba(244, 248, 255, {ca})")
@@ -737,6 +737,7 @@ class QuotaPage(QWidget):
         self._other_keys = None
         self._other_rows = {}
         self._tints = {}
+        self._wide = False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
@@ -747,7 +748,7 @@ class QuotaPage(QWidget):
 
         self.empty_box, eb = make_box()
         eb.setSpacing(6)
-        self.empty_title = make_label("✳ 等待 Claude 额度数据", "h")
+        self.empty_title = make_label("等待 Claude 额度数据", "h")
         eb.addWidget(self.empty_title)
         self.empty = make_label("", "sub", wrap=True)
         eb.addWidget(self.empty)
@@ -766,6 +767,12 @@ class QuotaPage(QWidget):
         empty_acts.addStretch(1)
         eb.addLayout(empty_acts)
         lay.addWidget(self.empty_box)
+
+        # 响应式双栏 Bento 网格：宽窗时「5 小时窗口」与「本周 · 全部模型」并排，避免进度条被拉成超长细条
+        self.top_grid = QGridLayout()
+        self.top_grid.setContentsMargins(0, 0, 0, 0)
+        self.top_grid.setHorizontalSpacing(10)
+        self.top_grid.setVerticalSpacing(10)
 
         self.five_box, b = make_box()
         head = QHBoxLayout()
@@ -788,13 +795,13 @@ class QuotaPage(QWidget):
         col.addWidget(self.five_left)
         row.addLayout(col)
         b.addLayout(row)
-        self.five_bar = Bar(10)
+        self.five_bar = Bar(9)
         b.addWidget(self.five_bar)
         self.five_pred = make_label("", "sub", wrap=True)
         b.addWidget(self.five_pred)
         self.five_local = make_label("", "tiny", wrap=True)
         b.addWidget(self.five_local)
-        lay.addWidget(self.five_box)
+        b.addStretch(1)
 
         self.week_box, b = make_box()
         head = QHBoxLayout()
@@ -803,9 +810,9 @@ class QuotaPage(QWidget):
         self.week_used = make_label("", "sub")
         head.addWidget(self.week_used)
         b.addLayout(head)
-        self.week_big = RollLabel(lambda v: f"剩 {v:.0f}%", "mid")
+        self.week_big = RollLabel(lambda v: f"剩 {v:.0f}%", "big")
         b.addWidget(self.week_big)
-        self.week_bar = Bar(8)
+        self.week_bar = Bar(9)
         b.addWidget(self.week_bar)
         self.week_reset = make_label("", "sub", wrap=True)
         b.addWidget(self.week_reset)
@@ -813,7 +820,9 @@ class QuotaPage(QWidget):
         b.addWidget(self.week_local)
         self.week_pred = make_label("", "sub", wrap=True)
         b.addWidget(self.week_pred)
-        lay.addWidget(self.week_box)
+        b.addStretch(1)
+
+        lay.addLayout(self.top_grid)
 
         self.trend_box, b = make_box()
         b.addWidget(make_label("14 天周额度峰值", "h"))
@@ -826,20 +835,65 @@ class QuotaPage(QWidget):
         self.other_box.hide()
         lay.addWidget(self.other_box)
 
+        self.bottom_grid = QGridLayout()
+        self.bottom_grid.setContentsMargins(0, 0, 0, 0)
+        self.bottom_grid.setHorizontalSpacing(10)
+        self.bottom_grid.setVerticalSpacing(10)
+
         self.money_box, b = make_box()
         b.addWidget(make_label("钱包", "h"))
         self.money_text = make_label("", "sub", wrap=True)
         b.addWidget(self.money_text)
-        lay.addWidget(self.money_box)
+        b.addStretch(1)
 
         self.mix_box, b = make_box()
         b.addWidget(make_label("本周分布", "h"))
-        self.mix_bar = Bar(10)
+        self.mix_bar = Bar(9)
         b.addWidget(self.mix_bar)
         self.mix_text = make_label("", "sub", wrap=True)
         b.addWidget(self.mix_text)
-        lay.addWidget(self.mix_box)
+        b.addStretch(1)
+
+        lay.addLayout(self.bottom_grid)
         lay.addStretch(1)
+        self._apply_grid_layout()
+
+    def _apply_grid_layout(self):
+        for g in (self.top_grid, self.bottom_grid):
+            while g.count():
+                g.takeAt(0)
+        if self._wide:
+            self.top_grid.addWidget(self.five_box, 0, 0)
+            self.top_grid.addWidget(self.week_box, 0, 1)
+            self.top_grid.setColumnStretch(0, 1)
+            self.top_grid.setColumnStretch(1, 1)
+            both_bottom = (not self.money_box.isHidden()) and (not self.mix_box.isHidden())
+            if both_bottom:
+                self.bottom_grid.addWidget(self.money_box, 0, 0)
+                self.bottom_grid.addWidget(self.mix_box, 0, 1)
+                self.bottom_grid.setColumnStretch(0, 1)
+                self.bottom_grid.setColumnStretch(1, 1)
+            else:
+                self.bottom_grid.addWidget(self.money_box, 0, 0, 1, 2)
+                self.bottom_grid.addWidget(self.mix_box, 1, 0, 1, 2)
+                self.bottom_grid.setColumnStretch(0, 1)
+                self.bottom_grid.setColumnStretch(1, 1)
+        else:
+            self.top_grid.addWidget(self.five_box, 0, 0)
+            self.top_grid.addWidget(self.week_box, 1, 0)
+            self.top_grid.setColumnStretch(0, 1)
+            self.top_grid.setColumnStretch(1, 0)
+            self.bottom_grid.addWidget(self.money_box, 0, 0)
+            self.bottom_grid.addWidget(self.mix_box, 1, 0)
+            self.bottom_grid.setColumnStretch(0, 1)
+            self.bottom_grid.setColumnStretch(1, 0)
+
+    def set_wide(self, wide):
+        w = bool(wide)
+        if w != self._wide:
+            self._wide = w
+            self._apply_grid_layout()
+            _sync_parent_scroll(self)
 
     def _on_connect_claude(self):
         fn = getattr(self.pet, "connect_claude_hooks", None) if self.pet is not None else None
@@ -1016,6 +1070,8 @@ class QuotaPage(QWidget):
         if mix:
             self.mix_bar.set_segments([(pct / 100.0, MIX_RGB.get(name, (200, 180, 190))) for name, pct in mix])
             self.mix_text.setText("   ".join(f"{name} {pct:.0f}%" for name, pct in mix))
+        if self._wide:
+            self._apply_grid_layout()
 
     def _fill_others(self, wins):
         keys = tuple(w["key"] for w in wins)
@@ -1475,12 +1531,18 @@ class CodexPage(QWidget):
     def __init__(self, pet):
         super().__init__()
         self.pet = pet
+        self._wide = False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
         self.info = make_label("", "sub", wrap=True)
         lay.addWidget(self.info)
+        self.win_grid = QGridLayout()
+        self.win_grid.setContentsMargins(0, 0, 0, 0)
+        self.win_grid.setHorizontalSpacing(10)
+        self.win_grid.setVerticalSpacing(10)
         self.rows = {}
+        self._win_boxes = []
         for key, label in (("five_hour", "5 小时窗口"), ("seven_day", "每周额度")):
             box, col = make_box()
             col.addWidget(make_label(label, "h"))
@@ -1490,8 +1552,10 @@ class CodexPage(QWidget):
             col.addWidget(bar)
             note = make_label("", "tiny", wrap=True)
             col.addWidget(note)
-            lay.addWidget(box)
+            col.addStretch(1)
+            self._win_boxes.append(box)
             self.rows[key] = value, bar, note
+        lay.addLayout(self.win_grid)
         box, col = make_box()
         col.addWidget(make_label("活跃会话", "h"))
         self.tokens = make_label("", "sub", wrap=True)
@@ -1499,6 +1563,28 @@ class CodexPage(QWidget):
         lay.addWidget(box)
         lay.addWidget(make_label("2 分钟轮询账户额度 · 显示实际 Token 数", "tiny", wrap=True))
         lay.addStretch(1)
+        self._apply_grid_layout()
+
+    def _apply_grid_layout(self):
+        while self.win_grid.count():
+            self.win_grid.takeAt(0)
+        if self._wide and len(self._win_boxes) >= 2:
+            self.win_grid.addWidget(self._win_boxes[0], 0, 0)
+            self.win_grid.addWidget(self._win_boxes[1], 0, 1)
+            self.win_grid.setColumnStretch(0, 1)
+            self.win_grid.setColumnStretch(1, 1)
+        else:
+            for idx, box in enumerate(self._win_boxes):
+                self.win_grid.addWidget(box, idx, 0)
+            self.win_grid.setColumnStretch(0, 1)
+            self.win_grid.setColumnStretch(1, 0)
+
+    def set_wide(self, wide):
+        w = bool(wide)
+        if w != self._wide:
+            self._wide = w
+            self._apply_grid_layout()
+            _sync_parent_scroll(self)
 
     def refresh(self):
         hub = self.pet.codex
@@ -2366,6 +2452,7 @@ class ProvidersPage(QWidget):
 
         self._sig = None
         self._focus = ""
+        self._wide = False
 
         # ---- DeepSeek 密钥与低额配置 ----
         self.ds_box = CollapsibleBox("DeepSeek 密钥与提醒", expanded=False, icon=brand_icons.brand_qicon("deepseek", 14))
@@ -3202,6 +3289,14 @@ class ProvidersPage(QWidget):
         self._focus = pid or ""
         self._sig = None
 
+    def set_wide(self, wide):
+        w = bool(wide)
+        if w != self._wide:
+            self._wide = w
+            self._sig = None
+            if self.isVisible():
+                self.refresh()
+
     def _box(self, st):
         from . import brand_icons
         from .providers import win_value_text
@@ -3252,23 +3347,100 @@ class ProvidersPage(QWidget):
             if st["error_text"] and st["error_text"] != st["error"]:
                 b.addWidget(make_label(st["error_text"], "tiny", wrap=True))
         now = time.time()
-        for w in st["windows"]:
+        wins = st["windows"] or []
+
+        def _build_win_card(w):
+            cell = QFrame()
+            cell.setObjectName("row")
+            cl = QVBoxLayout(cell)
+            cl.setContentsMargins(10, 8, 10, 8)
+            cl.setSpacing(5)
             row = QHBoxLayout()
             row.addWidget(make_label(w.get("label") or "", "sub"))
             row.addStretch(1)
-            row.addWidget(make_label(win_value_text(w), "h"))
-            b.addLayout(row)
-            bar = Bar(6)
+            val_lab = make_label(win_value_text(w), "h")
+            rgb_txt = {"good": GOOD, "warn": WARN, "bad": BAD}.get(w.get("level"))
+            if rgb_txt is not None:
+                val_lab.setStyleSheet("color: rgb(%d, %d, %d); font-weight: 700;" % rgb_txt)
+            row.addWidget(val_lab)
+            cl.addLayout(row)
+            bar = Bar(7)
             rgb = {"good": GOOD, "warn": WARN, "bad": BAD}.get(w.get("level"), (220, 205, 212))
             bar.set(w.get("frac") or 0.0, rgb)
-            b.addWidget(bar)
+            cl.addWidget(bar)
             extra = []
             if w.get("resets_at") and w["resets_at"] > now:
                 extra.append(f"⏱ {fmt_clock(w['resets_at'])} · {fmt_span(w['resets_at'] - now)}")
             if w.get("detail"):
                 extra.append(w["detail"])
             if extra:
-                b.addWidget(make_label(" · ".join(extra), "tiny", wrap=True))
+                cl.addWidget(make_label(" · ".join(extra), "tiny", wrap=True))
+            cl.addStretch(1)
+            return cell
+
+        if self._wide and len(wins) >= 2:
+            # 宽窗多窗口（如 Gemini 多模型 / Copilot 双配额）采用双列卡片网格，进度条比例自然利落
+            grid = QGridLayout()
+            grid.setContentsMargins(0, 2, 0, 2)
+            grid.setHorizontalSpacing(10)
+            grid.setVerticalSpacing(8)
+            for idx, w in enumerate(wins):
+                grid.addWidget(_build_win_card(w), idx // 2, idx % 2)
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 1)
+            b.addLayout(grid)
+        elif self._wide and len(wins) == 1:
+            # 宽窗单窗口（如 DeepSeek 余额）：左大数字 + 右适中进度条，避免整行拉成 850px 超长细条
+            w = wins[0]
+            hrow = QHBoxLayout()
+            hrow.setSpacing(14)
+            left_col = QVBoxLayout()
+            left_col.setSpacing(2)
+            left_col.addWidget(make_label(w.get("label") or "", "sub"))
+            big_val = make_label(win_value_text(w), "big")
+            rgb_txt = {"good": GOOD, "warn": WARN, "bad": BAD}.get(w.get("level"))
+            if rgb_txt is not None:
+                big_val.setStyleSheet("color: rgb(%d, %d, %d);" % rgb_txt)
+            left_col.addWidget(big_val)
+            hrow.addLayout(left_col)
+
+            right_col = QVBoxLayout()
+            right_col.setSpacing(4)
+            right_col.addStretch(1)
+            if w.get("frac") is not None:
+                bar = Bar(8)
+                bar.setMaximumWidth(360)
+                rgb = {"good": GOOD, "warn": WARN, "bad": BAD}.get(w.get("level"), (220, 205, 212))
+                bar.set(w.get("frac") or 0.0, rgb)
+                right_col.addWidget(bar)
+            extra = []
+            if w.get("resets_at") and w["resets_at"] > now:
+                extra.append(f"⏱ {fmt_clock(w['resets_at'])} · {fmt_span(w['resets_at'] - now)}")
+            if w.get("detail"):
+                extra.append(w["detail"])
+            if extra:
+                right_col.addWidget(make_label(" · ".join(extra), "tiny", wrap=True))
+            right_col.addStretch(1)
+            hrow.addLayout(right_col, 1)
+            b.addLayout(hrow)
+        else:
+            for w in wins:
+                row = QHBoxLayout()
+                row.addWidget(make_label(w.get("label") or "", "sub"))
+                row.addStretch(1)
+                row.addWidget(make_label(win_value_text(w), "h"))
+                b.addLayout(row)
+                bar = Bar(6)
+                rgb = {"good": GOOD, "warn": WARN, "bad": BAD}.get(w.get("level"), (220, 205, 212))
+                bar.set(w.get("frac") or 0.0, rgb)
+                b.addWidget(bar)
+                extra = []
+                if w.get("resets_at") and w["resets_at"] > now:
+                    extra.append(f"⏱ {fmt_clock(w['resets_at'])} · {fmt_span(w['resets_at'] - now)}")
+                if w.get("detail"):
+                    extra.append(w["detail"])
+                if extra:
+                    b.addWidget(make_label(" · ".join(extra), "tiny", wrap=True))
         if st["windows"] and st.get("age") is not None:
             b.addWidget(make_label(f"{fmt_span(st['age'])}前" if st["age"] >= 60 else "刚刚更新", "tiny"))
         return box
@@ -4016,7 +4188,7 @@ class SettingsPage(QWidget):
         self.glass_opacity_slider.setPageStep(5)
         self.glass_opacity_slider.setValue(get_glass_opacity())
         self.glass_opacity_slider.setCursor(Qt.PointingHandCursor)
-        self.glass_opacity_slider.setToolTip("调节「玻璃深 / 玻璃浅」下所有浮窗的磨砂不透明度（越小越通透）")
+        self.glass_opacity_slider.setToolTip("调节「玻璃深 / 玻璃浅」下所有浮窗的磨砂不透明度（5%~95%，越小越清透，建议 15%~45%）")
         self.glass_opacity_slider.valueChanged.connect(self._on_glass_opacity)
         go_row.addWidget(self.glass_opacity_slider, 1)
         self.glass_opacity_lab = make_label(f"{get_glass_opacity()}%", "tiny")
@@ -5272,9 +5444,15 @@ class UsagePanel(QWidget):
         self._sync_responsive()
 
     def _sync_responsive(self):
-        wide = self.width() >= 680
-        self.settings_page.set_wide(wide)
-        self.overview_page.set_wide(wide)
+        wide = self.width() >= 640
+        for page in getattr(self, "pages", ()):
+            fn = getattr(page, "set_wide", None)
+            if callable(fn):
+                fn(wide)
+        if hasattr(self, "settings_page"):
+            self.settings_page.set_wide(wide)
+        if hasattr(self, "overview_page"):
+            self.overview_page.set_wide(wide)
         if hasattr(self, "dashboard_page"):
             self.dashboard_page.set_wide(wide)
         if hasattr(self, "provider_bar_lay"):
@@ -5435,6 +5613,7 @@ class UsagePanel(QWidget):
         plus = QPushButton("＋ 平台" if (wide or n <= 3) else "＋")
         plus.setObjectName("providerTab")
         plus.setProperty("kind", "manage")
+        plus.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         plus.setCheckable(True)
         plus.setToolTip("AI 平台总开关、密钥配置与自定义接口")
         plus.setCursor(Qt.PointingHandCursor)
