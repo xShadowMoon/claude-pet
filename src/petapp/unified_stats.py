@@ -185,19 +185,45 @@ def _compute_streaks(day_tokens_map, today):
     return cur, max(best, cur), active_371
 
 
+def _provider_state_map(providers):
+    """把 {pid: Provider | state_dict} 统一转成 {pid: state_dict}，不抛异常。"""
+    out = {}
+    if not isinstance(providers, dict):
+        return out
+    now = time.time()
+    for pid, p in providers.items():
+        try:
+            st = p.state(now) if hasattr(p, "state") else (dict(p) if isinstance(p, dict) else None)
+        except Exception:
+            st = None
+        if isinstance(st, dict):
+            out[str(pid)] = st
+    return out
+
+
 def build_unified_stats(claude_local=None, codex_local=None, sync_store=None,
-                        range_key="r30", trend_days=30, today=None):
-    """汇总全部平台的历史用量，输出统一看板数据结构。"""
+                        range_key="r30", trend_days=30, today=None,
+                        providers=None, gemini_local=None, webhook_usage=None):
+    """汇总全部平台的实时额度与历史用量，输出跨平台总览与按平台分块结构。"""
     today = today or datetime.date.today()
     c_snap = claude_local if isinstance(claude_local, dict) else {}
     x_snap = codex_local if isinstance(codex_local, dict) else {}
-    ready = bool(c_snap.get("ready") or x_snap.get("ready") or sync_store is not None)
+    g_snap = gemini_local if isinstance(gemini_local, dict) else {}
+    wh_map = webhook_usage if isinstance(webhook_usage, dict) else {}
+    prov_states = _provider_state_map(providers)
+    ready = bool(c_snap.get("ready") or x_snap.get("ready") or g_snap.get("ready") or prov_states or sync_store is not None)
 
     c_days = dict(c_snap.get("days") or _fallback_days_from_summary(c_snap, is_codex=False))
     x_days = dict(x_snap.get("days") or _fallback_days_from_summary(x_snap, is_codex=True))
+    g_days = dict(g_snap.get("days") or {})
     sc_days, sx_days, remote_devs = _extract_sync_days(sync_store)
 
-    all_dates = set(c_days) | set(x_days) | set(sc_days) | set(sx_days)
+    wh_dates = set()
+    for ag in wh_map.values():
+        if isinstance(ag, dict) and isinstance(ag.get("days"), dict):
+            wh_dates.update(ag["days"].keys())
+
+    all_dates = set(c_days) | set(x_days) | set(g_days) | set(sc_days) | set(sx_days) | wh_dates
     keys = _date_keys_for(range_key, all_dates, today=today)
     key_set = set(keys)
 
@@ -269,6 +295,30 @@ def build_unified_stats(claude_local=None, codex_local=None, sync_store=None,
             sx_cached += int(d["cached"])
             sx_reason += int(d["reasoning"])
 
+    # Gemini CLI 本地日志汇总（~/.gemini/tmp/*/chats/*.json）
+    from .agent_stats import AGENT_META, summarize_extra_days
+    g_sum = summarize_extra_days(g_days, range_key=range_key, today=today)
+    g_tok = int(g_sum["tokens"])
+    g_in = int(g_sum["in"])
+    g_out = int(g_sum["out"])
+    g_cached = int(g_sum["cached"])
+    g_msgs = int(g_sum["msgs"])
+
+    # 外部 Agent（通过 /agent/event 汇报的用量）
+    wh_summaries = {}
+    wh_tok_total = 0
+    wh_cost_total = 0.0
+    wh_msgs_total = 0
+    for aid, ag in wh_map.items():
+        if not isinstance(ag, dict):
+            continue
+        s_ag = summarize_extra_days(ag.get("days") or {}, range_key=range_key, today=today)
+        if s_ag["tokens"] > 0 or s_ag["cost"] > 0:
+            wh_summaries[aid] = (ag, s_ag)
+            wh_tok_total += int(s_ag["tokens"])
+            wh_cost_total += float(s_ag["cost"])
+            wh_msgs_total += int(s_ag["msgs"])
+
     claude_total_tok = c_tok + sc_tok
     claude_total_cost = c_cost + sc_cost
     claude_in = c_in + sc_in
@@ -283,14 +333,14 @@ def build_unified_stats(claude_local=None, codex_local=None, sync_store=None,
     codex_cached = x_cached + sx_cached
     codex_reason = x_reason + sx_reason
 
-    grand_tokens = claude_total_tok + codex_total_tok
-    grand_cost = claude_total_cost
-    grand_msgs = claude_msgs + x_msgs
-    grand_nsess = c_nsess + x_nsess
+    grand_tokens = claude_total_tok + codex_total_tok + g_tok + wh_tok_total
+    grand_cost = claude_total_cost + wh_cost_total
+    grand_msgs = claude_msgs + x_msgs + g_msgs + wh_msgs_total
+    grand_nsess = c_nsess + x_nsess + len(g_snap.get("sessions") or [])
 
-    # 缓存命中率：Claude (cr / (in+cr+cw)) + Codex (cached / in)
-    prompt_total = (claude_in + claude_cr + claude_cw) + codex_in
-    cached_total = claude_cr + codex_cached
+    # 缓存命中率：Claude (cr / (in+cr+cw)) + Codex (cached / in) + Gemini (cached / in)
+    prompt_total = (claude_in + claude_cr + claude_cw) + codex_in + g_in
+    cached_total = claude_cr + codex_cached + g_cached
     cache_hit = (cached_total / prompt_total) if prompt_total > 0 else None
 
     # --- 2. 按平台分布 ---
@@ -329,6 +379,41 @@ def build_unified_stats(claude_local=None, codex_local=None, sync_store=None,
             "cw": 0,
             "reasoning": codex_reason,
             "cache_hit": (codex_cached / codex_in) if codex_in > 0 else None,
+        })
+    if g_tok > 0:
+        tools.append({
+            "id": "antigravity",
+            "name": "Gemini",
+            "icon": "✦",
+            "color": PROVIDER_RGB["antigravity"],
+            "tokens": g_tok,
+            "cost": 0.0,
+            "share": g_tok / grand_tokens if grand_tokens > 0 else 0.0,
+            "msgs": g_msgs,
+            "in": max(0, g_in - g_cached),
+            "out": g_out,
+            "cr": g_cached,
+            "cw": 0,
+            "reasoning": 0,
+            "cache_hit": (g_cached / g_in) if g_in > 0 else None,
+        })
+    for aid, (ag, s_ag) in wh_summaries.items():
+        meta = AGENT_META.get(aid, (ag.get("name") or aid, "🔌", (184, 140, 242)))
+        tools.append({
+            "id": f"agent:{aid}",
+            "name": str(ag.get("name") or meta[0]),
+            "icon": meta[1],
+            "color": meta[2],
+            "tokens": int(s_ag["tokens"]),
+            "cost": float(s_ag["cost"]),
+            "share": int(s_ag["tokens"]) / grand_tokens if grand_tokens > 0 else 0.0,
+            "msgs": int(s_ag["msgs"]),
+            "in": 0,
+            "out": 0,
+            "cr": 0,
+            "cw": 0,
+            "reasoning": 0,
+            "cache_hit": None,
         })
     tools.sort(key=lambda r: -r["tokens"])
 
@@ -433,20 +518,37 @@ def build_unified_stats(claude_local=None, codex_local=None, sync_store=None,
     # --- 7. 一年 371 天活跃热力图（Tokens & Cost，跨平台合并） ---
     merged_day_tok = {}
     merged_day_cost = {}
+
+    def _wh_day_totals(d_str):
+        wt = 0
+        wc = 0.0
+        for ag in wh_map.values():
+            if not isinstance(ag, dict):
+                continue
+            rec = (ag.get("days") or {}).get(d_str)
+            if isinstance(rec, dict):
+                wt += int(rec.get("tokens") or 0)
+                wc += float(rec.get("cost") or 0.0)
+        return wt, wc
+
     for d in all_dates:
         ct = int((c_days.get(d) or {}).get("tokens", 0)) + int((sc_days.get(d) or {}).get("tokens", 0))
         xt = int((x_days.get(d) or {}).get("tokens", 0)) + int((sx_days.get(d) or {}).get("tokens", 0))
+        gt = int((g_days.get(d) or {}).get("tokens", 0))
+        wt, wc = _wh_day_totals(d)
         cc = float((c_days.get(d) or {}).get("cost", 0.0)) + float((sc_days.get(d) or {}).get("cost", 0.0))
-        merged_day_tok[d] = ct + xt
-        merged_day_cost[d] = cc
+        merged_day_tok[d] = ct + xt + gt + wt
+        merged_day_cost[d] = cc + wc
 
     act_days = []
     for i in range(370, -1, -1):
         d = (today - datetime.timedelta(days=i)).isoformat()
         ct = int((c_days.get(d) or {}).get("tokens", 0)) + int((sc_days.get(d) or {}).get("tokens", 0))
         xt = int((x_days.get(d) or {}).get("tokens", 0)) + int((sx_days.get(d) or {}).get("tokens", 0))
+        gt = int((g_days.get(d) or {}).get("tokens", 0))
+        wt, wc = _wh_day_totals(d)
         cc = float((c_days.get(d) or {}).get("cost", 0.0)) + float((sc_days.get(d) or {}).get("cost", 0.0))
-        act_days.append([d, ct + xt, cc, ct, xt])
+        act_days.append([d, ct + xt + gt + wt, cc + wc, ct, xt])
 
     streak, best_streak, active_days = _compute_streaks(merged_day_tok, today)
 
@@ -476,28 +578,51 @@ def build_unified_stats(claude_local=None, codex_local=None, sync_store=None,
         sc_d = sc_days.get(d) or {}
         x_d = x_days.get(d) or {}
         sx_d = sx_days.get(d) or {}
+        g_d = g_days.get(d) or {}
         ct = int(c_d.get("tokens", 0)) + int(sc_d.get("tokens", 0))
         cc = float(c_d.get("cost", 0.0)) + float(sc_d.get("cost", 0.0))
         xt = int(x_d.get("tokens", 0)) + int(sx_d.get("tokens", 0))
+        gt = int(g_d.get("tokens", 0))
         by_tool = {}
         if ct > 0 or cc > 0:
             by_tool["claude"] = [ct, cc]
         if xt > 0:
             by_tool["codex"] = [xt, 0.0]
+        if gt > 0:
+            by_tool["antigravity"] = [gt, 0.0]
+        wt_day = 0
+        wc_day = 0.0
         by_model = {}
         for src in (c_d, sc_d):
             for m, vals in (src.get("models") or {}).items():
                 row = by_model.setdefault(str(m), [0, 0.0])
                 row[1] += float(vals[0])
                 row[0] += int(vals[1])
-        for src in (x_d, sx_d):
+        for src in (x_d, sx_d, g_d):
             for m, vals in (src.get("models") or {}).items():
                 row = by_model.setdefault(str(m), [0, 0.0])
                 row[0] += int(vals[0])
+        for aid, ag in wh_map.items():
+            if not isinstance(ag, dict):
+                continue
+            rec = (ag.get("days") or {}).get(d)
+            if not isinstance(rec, dict):
+                continue
+            at = int(rec.get("tokens") or 0)
+            ac = float(rec.get("cost") or 0.0)
+            if at > 0 or ac > 0:
+                by_tool[f"agent:{aid}"] = [at, ac]
+                wt_day += at
+                wc_day += ac
+            for m, vals in (rec.get("models") or {}).items():
+                if isinstance(vals, (list, tuple)) and len(vals) >= 2:
+                    row = by_model.setdefault(str(m), [0, 0.0])
+                    row[0] += int(vals[0])
+                    row[1] += float(vals[1])
         daily_series.append({
             "date": d,
-            "tokens": ct + xt,
-            "cost": cc,
+            "tokens": ct + xt + gt + wt_day,
+            "cost": cc + wc_day,
             "by_tool": by_tool,
             "by_model": by_model,
         })
@@ -537,14 +662,202 @@ def build_unified_stats(claude_local=None, codex_local=None, sync_store=None,
             bt["codex"] = [xt, 0.0]
         hourly.append({"hour": h, "tokens": ct + xt, "cost": cc, "by_tool": bt})
 
+    # --- 11. 按平台独立整合区块（每个平台独占一区：实时额度/余额 + Token/缓存 + 模型/项目/设备/会话） ---
+    claude_models = [m for m in models if m["tool"] == "claude"]
+    codex_models = [m for m in models if m["tool"] == "codex"]
+    claude_sessions = [s for s in sessions if s["provider"] == "claude"]
+    codex_sessions = [s for s in sessions if s["provider"] == "codex"]
+
+    platform_sections = []
+
+    def _p_quota(pid):
+        st = prov_states.get(pid) or {}
+        return list(st.get("windows") or []), str(st.get("error") or ""), str(st.get("error_kind") or "")
+
+    # 1) Claude 区块
+    cl_wins, cl_err, cl_ekind = _p_quota("claude")
+    if "claude" in prov_states or claude_total_tok > 0 or claude_total_cost > 0:
+        c_prompt = claude_in + claude_cr + claude_cw
+        platform_sections.append({
+            "id": "claude",
+            "kind": "claude",
+            "name": "Claude",
+            "icon": "✳",
+            "color": PROVIDER_RGB["claude"],
+            "tokens": claude_total_tok,
+            "cost": claude_total_cost,
+            "share": (claude_total_tok / grand_tokens) if grand_tokens > 0 else 0.0,
+            "msgs": claude_msgs,
+            "nsessions": c_nsess,
+            "in": claude_in,
+            "out": claude_out,
+            "cr": claude_cr,
+            "cw": claude_cw,
+            "reasoning": 0,
+            "cache_hit": (claude_cr / c_prompt) if c_prompt > 0 else None,
+            "quota_windows": cl_wins,
+            "quota_error": cl_err,
+            "quota_error_kind": cl_ekind,
+            "models": claude_models[:6],
+            "projects": projects[:6],
+            "devices": devices if len(devices) > 1 else [],
+            "sessions": claude_sessions[:4],
+            "note": "" if (claude_total_tok > 0 or cl_wins) else "暂无 Claude 本地用量记录",
+        })
+
+    # 2) Codex 区块（只要已开启或有历史用量就展示独立区块）
+    cx_wins, cx_err, cx_ekind = _p_quota("codex")
+    cx_enabled = ("codex" in prov_states and cx_ekind != "off")
+    if cx_enabled or codex_total_tok > 0:
+        platform_sections.append({
+            "id": "codex",
+            "kind": "codex",
+            "name": "Codex",
+            "icon": "◎",
+            "color": PROVIDER_RGB["codex"],
+            "tokens": codex_total_tok,
+            "cost": 0.0,
+            "share": (codex_total_tok / grand_tokens) if grand_tokens > 0 else 0.0,
+            "msgs": x_msgs,
+            "nsessions": x_nsess,
+            "in": max(0, codex_in - codex_cached),
+            "out": codex_out,
+            "cr": codex_cached,
+            "cw": 0,
+            "reasoning": codex_reason,
+            "cache_hit": (codex_cached / codex_in) if codex_in > 0 else None,
+            "quota_windows": cx_wins,
+            "quota_error": cx_err,
+            "quota_error_kind": cx_ekind,
+            "models": codex_models[:6],
+            "projects": [],
+            "devices": [],
+            "sessions": codex_sessions[:4],
+            "note": "" if codex_total_tok > 0 else "该时段暂无 Codex 本地会话日志（~/.codex/sessions）",
+        })
+
+    # 3) Gemini (Antigravity + Gemini CLI) 区块
+    ag_wins, ag_err, ag_ekind = _p_quota("antigravity")
+    if "antigravity" in prov_states or g_tok > 0:
+        g_models = [
+            {
+                "name": m["name"], "tool": "antigravity", "color": PROVIDER_RGB["antigravity"],
+                "tokens": m["tokens"], "cost": 0.0, "msgs": m["msgs"],
+                "share": (m["tokens"] / g_tok) if g_tok > 0 else 0.0,
+            }
+            for m in g_sum["models"][:6]
+        ]
+        g_projs = [
+            {"name": p["name"], "tokens": p["tokens"], "cost": 0.0, "share": (p["tokens"] / g_tok) if g_tok > 0 else 0.0}
+            for p in g_sum["projects"][:4]
+        ]
+        platform_sections.append({
+            "id": "antigravity",
+            "kind": "antigravity",
+            "name": "Gemini",
+            "icon": "✦",
+            "color": PROVIDER_RGB["antigravity"],
+            "tokens": g_tok,
+            "cost": 0.0,
+            "share": (g_tok / grand_tokens) if grand_tokens > 0 else 0.0,
+            "msgs": g_msgs,
+            "nsessions": len(g_snap.get("sessions") or []),
+            "in": max(0, g_in - g_cached),
+            "out": g_out,
+            "cr": g_cached,
+            "cw": 0,
+            "reasoning": 0,
+            "cache_hit": (g_cached / g_in) if g_in > 0 else None,
+            "quota_windows": ag_wins,
+            "quota_error": ag_err,
+            "quota_error_kind": ag_ekind,
+            "models": g_models,
+            "projects": g_projs,
+            "devices": [],
+            "sessions": list(g_snap.get("sessions") or [])[:4],
+            "note": "" if g_tok > 0 else "已接入实时额度（使用 Gemini CLI 后会自动汇总本地 Token 明细）",
+        })
+
+    # 4) DeepSeek & 其它已启用的自定义余额接口区块
+    for pid, st in prov_states.items():
+        kind = str(st.get("kind") or "")
+        if pid in ("claude", "codex", "antigravity") or kind in ("claude", "codex", "antigravity"):
+            continue
+        pname = str(st.get("name") or pid).replace(" (AG)", "").strip()
+        platform_sections.append({
+            "id": pid,
+            "kind": kind or "custom",
+            "name": pname,
+            "icon": str(st.get("icon") or ("◆" if kind == "deepseek" else "▣")),
+            "color": provider_rgb(kind or pid),
+            "tokens": 0,
+            "cost": 0.0,
+            "share": 0.0,
+            "msgs": 0,
+            "nsessions": 0,
+            "in": 0,
+            "out": 0,
+            "cr": 0,
+            "cw": 0,
+            "reasoning": 0,
+            "cache_hit": None,
+            "quota_windows": list(st.get("windows") or []),
+            "quota_error": str(st.get("error") or ""),
+            "quota_error_kind": str(st.get("error_kind") or ""),
+            "models": [],
+            "projects": [],
+            "devices": [],
+            "sessions": [],
+            "note": "实时余额监控（接口不提供历史 Token 账单）",
+        })
+
+    # 5) 通用 Webhook / CLI 自助接入的外部 Agent 区块
+    for aid, (ag, s_ag) in wh_summaries.items():
+        meta = AGENT_META.get(aid, (ag.get("name") or aid, "🔌", (184, 140, 242)))
+        ag_tok = int(s_ag["tokens"])
+        platform_sections.append({
+            "id": f"agent:{aid}",
+            "kind": "agent",
+            "name": str(ag.get("name") or meta[0]),
+            "icon": meta[1],
+            "color": meta[2],
+            "tokens": ag_tok,
+            "cost": float(s_ag["cost"]),
+            "share": (ag_tok / grand_tokens) if grand_tokens > 0 else 0.0,
+            "msgs": int(s_ag["msgs"]),
+            "nsessions": 0,
+            "in": 0,
+            "out": 0,
+            "cr": 0,
+            "cw": 0,
+            "reasoning": 0,
+            "cache_hit": None,
+            "quota_windows": [],
+            "quota_error": "",
+            "quota_error_kind": "",
+            "models": [
+                {"name": m["name"], "tool": aid, "color": meta[2], "tokens": m["tokens"],
+                 "cost": m["cost"], "msgs": m["msgs"], "share": (m["tokens"] / ag_tok) if ag_tok > 0 else 0.0}
+                for m in s_ag["models"][:5]
+            ],
+            "projects": [
+                {"name": p["name"], "tokens": p["tokens"], "cost": p["cost"],
+                 "share": (p["tokens"] / ag_tok) if ag_tok > 0 else 0.0}
+                for p in s_ag["projects"][:4]
+            ],
+            "devices": [],
+            "sessions": [],
+            "note": "通过通用 Agent 接口汇报",
+        })
+
     return {
         "ready": ready,
         "range_key": range_key,
         "kpis": {
             "tokens": grand_tokens,
             "cost": grand_cost,
-            "in": claude_in + max(0, codex_in - codex_cached),
-            "out": claude_out + codex_out,
+            "in": claude_in + max(0, codex_in - codex_cached) + max(0, g_in - g_cached),
+            "out": claude_out + codex_out + g_out,
             "cr": cached_total,
             "cw": claude_cw,
             "reasoning": codex_reason,
@@ -560,6 +873,7 @@ def build_unified_stats(claude_local=None, codex_local=None, sync_store=None,
             "avg_daily": avg_daily,
         },
         "tools": tools,
+        "platform_sections": platform_sections,
         "models": models,
         "projects": projects,
         "devices": devices,

@@ -74,6 +74,30 @@ PRESETS = (
         "reset_path": "",
         "full": 50.0,
     }),
+    ("zhipu", "智谱 GLM 余额", {
+        "name": "智谱 GLM",
+        "method": "GET",
+        "url": "https://open.bigmodel.cn/api/paas/v4/billing/balance",
+        "headers": "Authorization: Bearer sk-...",
+        "body": "",
+        "path": "data.balance",
+        "unit": "CNY",
+        "mode": "balance",
+        "reset_path": "",
+        "full": 100.0,
+    }),
+    ("minimax", "MiniMax 余额", {
+        "name": "MiniMax",
+        "method": "GET",
+        "url": "https://api.minimax.chat/v1/user/balance",
+        "headers": "Authorization: Bearer sk-...",
+        "body": "",
+        "path": "data.balance",
+        "unit": "CNY",
+        "mode": "balance",
+        "reset_path": "",
+        "full": 100.0,
+    }),
 )
 
 

@@ -116,7 +116,7 @@ def check_assets():
         report(True, f"素材：使用自定义角色（{len(custom)} 个动作文件，缺失动作自动回退待机图）",
                detail="、".join(custom))
     else:
-        report(len(builtin) >= 9, f"素材：使用内置默认像素角色（{len(builtin)} 个动作文件）",
+        report(len(builtin) >= 9, f"素材：使用内置皮肤 Hanaki（{len(builtin)} 个动作文件）",
                detail="、".join(builtin),
                fix="重新解压压缩包，或参考 docs/ASSET-PROMPTS.md 用 AI 生成一套像素素材")
 

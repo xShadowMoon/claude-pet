@@ -47,26 +47,27 @@ QTextBrowser { border: 1px solid rgb(244, 220, 231); border-radius: 8px; backgro
 """
 
 QSS_DARK = """
-QWidget { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"; font-size: 13px; color: rgb(236, 238, 246); }
-#card { background: rgba(26, 27, 34, 250); border: 1.5px solid rgb(78, 82, 102); border-radius: 14px; }
+QWidget { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"; font-size: 13px; color: rgb(245, 236, 242); }
+#card { background: rgba(25, 21, 30, 250); border: 1.5px solid rgb(186, 108, 146); border-radius: 14px; }
 QLabel { background: transparent; }
-QLabel[role="chip"] { color: rgb(240, 132, 174); background: rgb(56, 40, 54); border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 700; }
+QLabel[role="chip"] { color: rgb(248, 146, 190); background: rgb(66, 38, 56); border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 700; }
 QLabel[role="title"] { font-size: 14px; font-weight: 700; }
-QLabel[role="sub"] { color: rgb(158, 164, 184); font-size: 12px; }
-QLabel[role="code"] { font-family: Consolas, "Cascadia Mono", "Microsoft YaHei UI", monospace; font-size: 12px; background: rgb(38, 40, 49); border: 1px solid rgb(68, 72, 90); border-radius: 8px; padding: 6px 8px; }
-QPushButton { border-radius: 9px; padding: 6px 12px; font-weight: 700; border: 1px solid rgb(78, 82, 102); background: rgb(38, 40, 49); color: rgb(236, 238, 246); }
-QPushButton:hover { background: rgb(50, 53, 66); }
-QPushButton:disabled { color: rgb(110, 114, 132); border-color: rgb(56, 60, 74); }
+QLabel[role="sub"] { color: rgb(180, 154, 172); font-size: 12px; }
+QLabel[role="code"] { font-family: Consolas, "Cascadia Mono", "Microsoft YaHei UI", monospace; font-size: 12px; background: rgb(38, 31, 44); border: 1px solid rgb(104, 68, 90); border-radius: 8px; padding: 6px 8px; }
+QPushButton { border-radius: 9px; padding: 6px 12px; font-weight: 700; border: 1px solid rgb(116, 76, 100); background: rgb(42, 33, 49); color: rgb(245, 236, 242); }
+QPushButton:hover { background: rgb(64, 38, 56); border-color: rgb(216, 122, 168); }
+QPushButton:disabled { color: rgb(118, 98, 112); border-color: rgb(66, 48, 60); }
 QPushButton[role="allow"] { background: rgb(66, 172, 116); color: white; border: none; }
 QPushButton[role="allow"]:hover { background: rgb(56, 156, 104); }
 QPushButton[role="allow"]:disabled { background: rgb(52, 86, 68); color: rgb(160, 176, 166); }
-QPushButton[role="deny"] { color: rgb(242, 116, 124); }
-QPushButton[role="link"] { border: none; background: transparent; color: rgb(158, 164, 184); font-weight: 400; padding: 2px 2px; }
-QPushButton[role="link"]:hover { color: rgb(240, 132, 174); }
+QPushButton[role="deny"] { color: rgb(248, 122, 134); }
+QPushButton[role="link"] { border: none; background: transparent; color: rgb(180, 154, 172); font-weight: 400; padding: 2px 2px; }
+QPushButton[role="link"]:hover { color: rgb(248, 146, 190); }
 QPushButton[role="option"] { text-align: left; font-weight: 400; padding: 7px 10px; }
-QPushButton[role="option"]:checked { background: rgb(56, 40, 54); border: 1.5px solid rgb(240, 132, 174); }
-QLineEdit { border: 1px solid rgb(78, 82, 102); border-radius: 8px; padding: 5px 8px; background: rgb(38, 40, 49); color: rgb(236, 238, 246); }
-QTextBrowser { border: 1px solid rgb(68, 72, 90); border-radius: 8px; background: rgb(32, 34, 42); color: rgb(236, 238, 246); padding: 2px; }
+QPushButton[role="option"]:checked { background: rgb(72, 40, 60); border: 1.5px solid rgb(246, 138, 184); }
+QLineEdit { border: 1px solid rgb(116, 76, 100); border-radius: 8px; padding: 5px 8px; background: rgb(34, 27, 40); color: rgb(245, 236, 242); }
+QLineEdit:focus { border-color: rgb(246, 138, 184); }
+QTextBrowser { border: 1px solid rgb(104, 68, 90); border-radius: 8px; background: rgb(32, 26, 38); color: rgb(245, 236, 242); padding: 2px; }
 """
 
 
