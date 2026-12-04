@@ -149,11 +149,11 @@ def _presets_root(asset_dir, default_dir=None):
 
 
 def list_skins(asset_dir, default_dir=None):
-    """枚举当前全部可用皮肤：内置默认 + 内置像素预设 + 根目录兼容皮肤（若有）+ assets/skins/*。"""
+    """枚举当前全部可用皮肤：Hanaki（内置默认）+ 内置像素预设 + 根目录兼容皮肤（若有）+ assets/skins/*。"""
     default_dir = default_dir or os.path.join(asset_dir, "default")
     skins = [{
         "id": SKIN_DEFAULT,
-        "label": "内置默认",
+        "label": "Hanaki",
         "dir": default_dir,
         "builtin": True,
         "count": len(_list_asset_files(default_dir)),

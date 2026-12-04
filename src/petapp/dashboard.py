@@ -43,6 +43,7 @@ def _clear(lay):
         w = item.widget()
         if w is not None:
             w.hide()
+            w.setParent(None)
             w.deleteLater()
         elif item.layout() is not None:
             _clear(item.layout())
@@ -405,8 +406,189 @@ class ExpandableBreakdownRow(QFrame):
         super().mousePressEvent(event)
 
 
+class PlatformSectionCard(QFrame):
+    """单个 AI 平台的独立整合区块：顶部平台标识 + 实时额度/余额 + 可展开 Token/缓存行 + 紧凑无杂条分组明细。"""
+
+    def __init__(self, sec, wide=False, privacy=False, usd_cny=0.0):
+        super().__init__()
+        self.setObjectName("box")
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(7)
+
+        color = tuple(sec.get("color") or GOOD)
+        # ---- 1. 区块标题行：图标 + 平台名 + 实时额度/余额徽章 ----
+        head = QHBoxLayout()
+        head.setSpacing(6)
+        ico = QLabel(str(sec.get("icon") or "◈"))
+        ico.setStyleSheet("color: rgb(%d, %d, %d); font-weight: 800; font-size: 14px;" % color)
+        head.addWidget(ico)
+        head.addWidget(_lab(str(sec.get("name") or sec.get("id") or ""), "h"))
+        head.addStretch(1)
+
+        from .providers import win_value_text
+        wins = sec.get("quota_windows") or []
+        q_err = str(sec.get("quota_error") or "")
+        q_ekind = str(sec.get("quota_error_kind") or "")
+        if wins:
+            badges = []
+            for w in wins[:2]:
+                lb = (w.get("label") or "").replace(" · 全部模型", "").strip()
+                val = win_value_text(w)
+                badges.append(f"{lb} {val}".strip() if lb and lb != "余额" else val)
+            blab = _lab(" · ".join(badges), "chip")
+            head.addWidget(blab)
+        elif q_err:
+            role = "warn" if q_ekind in ("key", "nokey", "login", "expired", "verify") else "tiny"
+            head.addWidget(_lab(q_err, role))
+        lay.addLayout(head)
+
+        # ---- 2. 实时额度 / 余额明细行（仅无 Token 账单或窗口多于 2 个时补充展开，避免与右上角胶囊重复） ----
+        if wins and (sec.get("tokens", 0) <= 0 or len(wins) > 2):
+            import time as _time
+            from .common import fmt_hm
+            now = _time.time()
+            q_grid = QGridLayout()
+            q_grid.setContentsMargins(2, 0, 2, 0)
+            q_grid.setHorizontalSpacing(12)
+            q_grid.setVerticalSpacing(4)
+            cols = 2 if (wide and len(wins) >= 2) else 1
+            for idx, w in enumerate(wins[:4]):
+                row = QHBoxLayout()
+                row.setContentsMargins(0, 0, 0, 0)
+                row.setSpacing(6)
+                lb = (w.get("label") or "额度").replace(" · 全部模型", "").strip()
+                row.addWidget(_lab(lb, "sub"))
+                row.addStretch(1)
+                val_bits = [win_value_text(w)]
+                if w.get("resets_at") and w["resets_at"] > now:
+                    val_bits.append(f"⏱ {fmt_hm(w['resets_at'] - now)}")
+                if w.get("detail"):
+                    val_bits.append(str(w["detail"]))
+                row.addWidget(_lab(" · ".join(val_bits), "tiny"))
+                wrap = QWidget()
+                wrap.setAutoFillBackground(False)
+                wrap.setLayout(row)
+                q_grid.addWidget(wrap, idx // cols, idx % cols)
+            lay.addLayout(q_grid)
+
+        # ---- 3. Token 与缓存汇总（单条可展开，不再满屏杂乱进度条） ----
+        tok = int(sec.get("tokens") or 0)
+        cost = float(sec.get("cost") or 0.0)
+        if tok > 0 or cost > 0:
+            detail = []
+            if sec.get("cache_hit") is not None:
+                hit_pct = sec["cache_hit"] * 100
+                detail.append((f"输入 · 缓存命中 ({hit_pct:.0f}%)", fmt_tokens(sec.get("cr", 0))))
+                detail.append((f"输入 · 未命中 ({max(0.0, 100 - hit_pct):.0f}%)", fmt_tokens(sec.get("in", 0))))
+            elif sec.get("in") or sec.get("out"):
+                detail.append(("输入", fmt_tokens(sec.get("in", 0))))
+            if sec.get("cw"):
+                detail.append(("缓存写入", fmt_tokens(sec["cw"])))
+            if sec.get("out"):
+                detail.append(("输出", fmt_tokens(sec["out"])))
+            if sec.get("reasoning"):
+                detail.append(("思考输出", fmt_tokens(sec["reasoning"])))
+            if sec.get("msgs"):
+                detail.append(("响应数", f"{sec['msgs']:,}"))
+            if usd_cny > 0 and cost > 0:
+                cny = cost * usd_cny
+                detail.append(("折合人民币", f"¥{cny:,.0f}" if cny >= 100 else f"¥{cny:.1f}"))
+            ns = int(sec.get("nsessions") or 0)
+            if wide:
+                sum_title = f"用量汇总（{ns} 会话）" if ns else "用量汇总"
+            else:
+                sum_title = f"{ns} 会话" if ns else "用量汇总"
+            lay.addWidget(ExpandableBreakdownRow(
+                sec["icon"], sum_title, color, tok, sec.get("share", 0.0), cost, detail_rows=detail
+            ))
+
+        # ---- 4. 该平台专属子明细（清爽文字列表：模型 / 项目 / 设备 / 高耗会话） ----
+        blocks = []
+        models = sec.get("models") or []
+        if models:
+            items = []
+            for idx, m in enumerate(models[:5]):
+                mc = tuple(m.get("color") or MODEL_COLORS[idx % len(MODEL_COLORS)])
+                rtxt = f"{fmt_tokens(m['tokens'])}  {m.get('share', 0.0) * 100:.0f}%"
+                if m.get("cost", 0) > 0:
+                    rtxt += f"  {fmt_money(m['cost'])}"
+                items.append((mc, clip(m["name"], 22), rtxt))
+            blocks.append(("主力模型", items))
+
+        projects = sec.get("projects") or []
+        if projects:
+            items = []
+            for idx, pr in enumerate(projects[:5]):
+                pname = f"项目 {idx + 1}" if privacy else clip(pr["name"], 22)
+                pc = MODEL_COLORS[(idx + 2) % len(MODEL_COLORS)]
+                rtxt = f"{fmt_tokens(pr['tokens'])}  {pr.get('share', 0.0) * 100:.0f}%"
+                if pr.get("cost", 0) > 0:
+                    rtxt += f"  {fmt_money(pr['cost'])}"
+                items.append((pc, pname, rtxt))
+            blocks.append(("高频项目", items))
+
+        devices = sec.get("devices") or []
+        if len(devices) > 1:
+            items = []
+            for idx, d in enumerate(devices[:4]):
+                tag = "本机" if d.get("is_local") else ("在线" if d.get("online") else "离线")
+                dc = MODEL_COLORS[idx % len(MODEL_COLORS)]
+                rtxt = f"{fmt_tokens(d['tokens'])}  {d.get('share', 0.0) * 100:.0f}%"
+                if d.get("cost", 0) > 0:
+                    rtxt += f"  {fmt_money(d['cost'])}"
+                items.append((dc, f"{clip(d['name'], 16)} · {tag}", rtxt))
+            blocks.append(("多设备分布", items))
+
+        sessions = sec.get("sessions") or []
+        if sessions:
+            items = []
+            for idx, s in enumerate(sessions[:4]):
+                stitle = f"会话 {idx + 1}" if privacy else clip(s["title"], 22)
+                rtxt = fmt_tokens(s["tokens"])
+                if s.get("cost", 0) > 0:
+                    rtxt += f"  {fmt_money(s['cost'])}"
+                items.append((color, stitle, rtxt))
+            blocks.append(("高耗会话", items))
+
+        if blocks:
+            sub_grid = QGridLayout()
+            sub_grid.setContentsMargins(2, 2, 2, 0)
+            sub_grid.setHorizontalSpacing(14)
+            sub_grid.setVerticalSpacing(8)
+            cols = 2 if (wide and len(blocks) >= 2) else 1
+            for b_idx, (title, items) in enumerate(blocks):
+                col_w = QWidget()
+                col_w.setAutoFillBackground(False)
+                col_l = QVBoxLayout(col_w)
+                col_l.setContentsMargins(0, 0, 0, 0)
+                col_l.setSpacing(3)
+                col_l.addWidget(_lab(title, "tiny"))
+                for dot_rgb, name_txt, val_txt in items:
+                    r = QHBoxLayout()
+                    r.setContentsMargins(0, 0, 0, 0)
+                    r.setSpacing(5)
+                    dot = QLabel("●")
+                    dot.setStyleSheet("color: rgb(%d, %d, %d); font-size: 9px;" % tuple(dot_rgb))
+                    r.addWidget(dot)
+                    r.addWidget(_lab(name_txt, "sub"), 1)
+                    r.addWidget(_lab(val_txt, "tiny"))
+                    col_l.addLayout(r)
+                col_l.addStretch(1)
+                sub_grid.addWidget(col_w, b_idx // cols, b_idx % cols)
+            for c in range(cols):
+                sub_grid.setColumnStretch(c, 1)
+            lay.addLayout(sub_grid)
+
+        # ---- 5. 简洁说明（例如仅实时额度/余额监控的平台） ----
+        note = str(sec.get("note") or "")
+        if note:
+            lay.addWidget(_lab(note, "tiny", wrap=True))
+
+
 class UnifiedStatsPage(QWidget):
-    """跨平台统一统计看板：整合 Claude + Codex + 多设备同步记录。"""
+    """跨平台统一统计看板：顶部总览 + 按平台独立整合区块（Claude / Codex / Gemini / DeepSeek / 自定义 / 外部 Agent）。"""
 
     PERIODS = (("r1", "今日"), ("r7", "7天"), ("r30", "30天"), ("rmonth", "本月"), ("rall", "全部"))
     TREND_RANGES = ((7, "7天"), (30, "30天"), (90, "90天"), (0, "全部"))
@@ -467,7 +649,7 @@ class UnifiedStatsPage(QWidget):
         self.stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         root.addWidget(self.stack, 1)
 
-        # ==================== 视图 1：总览 ====================
+        # ==================== 视图 1：总览（精简全局汇总 + 按平台分块整合） ====================
         ov = QWidget()
         ov.setAutoFillBackground(False)
         ov.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -475,22 +657,18 @@ class UnifiedStatsPage(QWidget):
         ov_lay.setContentsMargins(0, 0, 0, 0)
         ov_lay.setSpacing(8)
 
-        # 1. KPI 卡片条（宽屏 4×2 / 窄屏 2×4）
+        # 1. 精简全局 4 指标摘要条（宽屏 4 列 / 窄屏 2×2）+ 1 行辅助摘要
         self.kpi_box, kb = _box()
         self.kpi_grid = QGridLayout()
         self.kpi_grid.setContentsMargins(0, 0, 0, 0)
         self.kpi_grid.setHorizontalSpacing(10)
-        self.kpi_grid.setVerticalSpacing(8)
+        self.kpi_grid.setVerticalSpacing(6)
         self.kpi_cells = []
         self._kpi_meta = (
             ("tokens", "总 TOKENS"),
             ("cost", "估算费用"),
             ("cache_hit", "缓存命中"),
             ("streak", "活跃 · 连续"),
-            ("peak", "峰值日"),
-            ("top_model", "主力模型"),
-            ("msgs", "消息 · 会话"),
-            ("io", "输入 / 输出"),
         )
         for key, label in self._kpi_meta:
             cell = QWidget()
@@ -504,6 +682,8 @@ class UnifiedStatsPage(QWidget):
             cl.addWidget(cap)
             self.kpi_cells.append((key, cell, val, cap))
         kb.addLayout(self.kpi_grid)
+        self.kpi_sub_lab = _lab("", "tiny", wrap=True)
+        kb.addWidget(self.kpi_sub_lab)
         ov_lay.addWidget(self.kpi_box)
 
         # 2. 活跃热力图（Tokens / 费用 切换）
@@ -533,23 +713,14 @@ class UnifiedStatsPage(QWidget):
         hb.addWidget(self.heatmap)
         ov_lay.addWidget(self.heat_box)
 
-        # 3. 双栏容器：按平台 & 按模型（宽屏并排，窄屏堆叠）
-        self.split_grid = QGridLayout()
-        self.split_grid.setContentsMargins(0, 0, 0, 0)
-        self.split_grid.setHorizontalSpacing(8)
-        self.split_grid.setVerticalSpacing(8)
-        self.tool_box, self.tool_lay = _box()
-        self.model_box, self.model_lay = _box()
-        ov_lay.addLayout(self.split_grid)
-
-        # 4. 底部双栏：按项目 & 设备/最耗能会话
-        self.sub_grid = QGridLayout()
-        self.sub_grid.setContentsMargins(0, 0, 0, 0)
-        self.sub_grid.setHorizontalSpacing(8)
-        self.sub_grid.setVerticalSpacing(8)
-        self.proj_box, self.proj_lay = _box()
-        self.dev_sess_box, self.dev_sess_lay = _box()
-        ov_lay.addLayout(self.sub_grid)
+        # 3. 按平台独立整合区块容器（保留 tool_box 名称兼容测试）
+        self.tool_box = QWidget()
+        self.tool_box.setAutoFillBackground(False)
+        self.tool_box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.tool_lay = QVBoxLayout(self.tool_box)
+        self.tool_lay.setContentsMargins(0, 0, 0, 0)
+        self.tool_lay.setSpacing(8)
+        ov_lay.addWidget(self.tool_box)
         ov_lay.addStretch(1)
         self.stack.addWidget(ov)
 
@@ -643,22 +814,6 @@ class UnifiedStatsPage(QWidget):
         cols = 4 if self._wide else 2
         for idx, (_k, cell, _v, _c) in enumerate(self.kpi_cells):
             self.kpi_grid.addWidget(cell, idx // cols, idx % cols)
-        if self._wide:
-            self.split_grid.addWidget(self.tool_box, 0, 0)
-            self.split_grid.addWidget(self.model_box, 0, 1)
-            self.split_grid.setColumnStretch(0, 1)
-            self.split_grid.setColumnStretch(1, 1)
-            self.sub_grid.addWidget(self.proj_box, 0, 0)
-            self.sub_grid.addWidget(self.dev_sess_box, 0, 1)
-            self.sub_grid.setColumnStretch(0, 1)
-            self.sub_grid.setColumnStretch(1, 1)
-        else:
-            self.split_grid.addWidget(self.tool_box, 0, 0)
-            self.split_grid.addWidget(self.model_box, 1, 0)
-            self.split_grid.setColumnStretch(1, 0)
-            self.sub_grid.addWidget(self.proj_box, 0, 0)
-            self.sub_grid.addWidget(self.dev_sess_box, 1, 0)
-            self.sub_grid.setColumnStretch(1, 0)
 
     def _pick_view(self, idx):
         self._view = "trends" if idx == 1 else "overview"
@@ -690,25 +845,48 @@ class UnifiedStatsPage(QWidget):
         self.refresh()
 
     def _snapshot(self):
+        from .agent_stats import load_webhook_usage
         c_loc = getattr(self.hub, "local", None) if self.hub is not None else None
         codex = getattr(self.pet, "codex", None)
         x_loc = getattr(codex, "local", None) if codex is not None else None
+        g_loc = getattr(self.pet, "gemini_local", None)
         sync_store = getattr(self.pet, "sync_store", None)
+        provs = getattr(self.pet, "providers", None)
+        wh = getattr(self.pet, "webhook_usage", None)
+        if wh is None:
+            wh = load_webhook_usage()
         return build_unified_stats(
             claude_local=c_loc,
             codex_local=x_loc,
             sync_store=sync_store,
             range_key=self._period,
             trend_days=self._trend_days,
+            providers=provs,
+            gemini_local=g_loc,
+            webhook_usage=wh,
         )
+
+    def _prov_sig(self):
+        provs = getattr(self.pet, "providers", None) or {}
+        out = []
+        for pid, p in provs.items():
+            try:
+                st = p.state()
+            except Exception:
+                continue
+            wins = tuple((w.get("label"), w.get("used"), w.get("balance"), w.get("unit")) for w in (st.get("windows") or [])[:2])
+            out.append((pid, st.get("error_kind"), st.get("error"), wins))
+        return tuple(out)
 
     def refresh(self):
         c_at = (getattr(self.hub, "local", None) or {}).get("at")
         x_at = (getattr(getattr(self.pet, "codex", None), "local", None) or {}).get("at")
+        g_at = (getattr(self.pet, "gemini_local", None) or {}).get("at")
+        wh_at = getattr(self.pet, "_webhook_usage_at", None)
         privacy = bool(getattr(self.pet, "privacy", False))
         sig = (
-            c_at, x_at, privacy, self._wide, self._view, self._period, self._heat_mode,
-            self._trend_group, self._trend_mode, self._trend_metric, self._trend_days,
+            c_at, x_at, g_at, wh_at, self._prov_sig(), privacy, self._wide, self._view, self._period,
+            self._heat_mode, self._trend_group, self._trend_mode, self._trend_metric, self._trend_days,
         )
         if sig == self._sig:
             return
@@ -751,96 +929,39 @@ class UnifiedStatsPage(QWidget):
             "cost": cost_txt,
             "cache_hit": f"{k['cache_hit'] * 100:.0f}%" if k["cache_hit"] is not None else "—",
             "streak": f"{k['active_days']}天 · 连{k['streak']}天",
-            "peak": f"{fmt_tokens(peak_t)}" + (f" ({peak_d[5:]})" if peak_d else ""),
-            "top_model": clip(top_m, 14),
-            "msgs": f"{k['msgs']:,} · {k['nsessions']}",
-            "io": f"{fmt_tokens(k['in'])} / {fmt_tokens(k['out'])}",
         }
         for key, _cell, val_lab, _cap in self.kpi_cells:
             val_lab.setText(vals.get(key, "—"))
 
+        sub_bits = []
+        if top_m and top_m != "—":
+            sub_bits.append(f"主力 {clip(top_m, 16)}")
+        if peak_t > 0 and peak_d:
+            sub_bits.append(f"峰值 {fmt_tokens(peak_t)} ({peak_d[5:]})")
+        if k["msgs"] > 0:
+            sub_bits.append(f"{k['msgs']:,} 响应 · {k['nsessions']} 会话")
+        if k["in"] or k["out"]:
+            sub_bits.append(f"输入/输出 {fmt_tokens(k['in'])} / {fmt_tokens(k['out'])}")
+        self.kpi_sub_lab.setText(" · ".join(sub_bits) if sub_bits else "已接入多平台实时额度与本地统计")
+
         act = data["activity"]
-        self.heat_title.setText(f"活跃热力图 · {act['active']}天活跃 · 连{act['streak']}天 / 最长{act['best']}天")
+        if self._wide:
+            self.heat_title.setText(f"活跃热力图 · {act['active']}天活跃 · 连{act['streak']}天 / 最长{act['best']}天")
+        else:
+            self.heat_title.setText(f"活跃热力图 · {act['active']}天")
+        self.heat_title.setToolTip(f"{act['active']}天活跃 · 连续 {act['streak']}天 / 最长 {act['best']}天")
         self.heatmap.set_days(act["days"], mode=self._heat_mode)
 
-        # ---- 按平台（可点开查看缓存命中 / 输入输出） ----
+        # ---- 按平台独立整合区块：每个已启用/有数据的平台各占一个清晰区块 ----
         _clear(self.tool_lay)
-        self.tool_lay.addWidget(_lab("按平台（点击展开明细）", "h"))
-        tools = data["tools"]
-        if not tools:
-            self.tool_lay.addWidget(_lab("暂无记录", "sub"))
+        sections = data.get("platform_sections") or []
+        if not sections:
+            empty_box, eb = _box()
+            eb.addWidget(_lab("暂无已接入平台的统计或额度记录，可点上方「＋ 平台」启用。", "sub", wrap=True))
+            self.tool_lay.addWidget(empty_box)
         else:
-            for t in tools:
-                detail = []
-                if t["cache_hit"] is not None:
-                    hit_pct = t["cache_hit"] * 100
-                    detail.append((f"输入 · 缓存命中 ({hit_pct:.0f}%)", fmt_tokens(t["cr"])))
-                    detail.append((f"输入 · 未命中 ({max(0.0, 100 - hit_pct):.0f}%)", fmt_tokens(t["in"])))
-                else:
-                    detail.append(("输入", fmt_tokens(t["in"])))
-                if t.get("cw"):
-                    detail.append(("缓存写入", fmt_tokens(t["cw"])))
-                detail.append(("输出", fmt_tokens(t["out"])))
-                if t.get("reasoning"):
-                    detail.append(("思考输出", fmt_tokens(t["reasoning"])))
-                if t.get("msgs"):
-                    detail.append(("响应数", f"{t['msgs']:,}"))
-                self.tool_lay.addWidget(ExpandableBreakdownRow(
-                    t["icon"], t["name"], t["color"], t["tokens"], t["share"], t["cost"], detail_rows=detail
-                ))
-        self.tool_lay.addStretch(1)
-
-        # ---- 按模型 ----
-        _clear(self.model_lay)
-        self.model_lay.addWidget(_lab("按模型", "h"))
-        models = data["models"]
-        if not models:
-            self.model_lay.addWidget(_lab("暂无记录", "sub"))
-        else:
-            for m in models[:7]:
-                detail = [("响应数", f"{m['msgs']:,}"), ("平台", "Claude" if m["tool"] == "claude" else "Codex")] if m["msgs"] else None
-                self.model_lay.addWidget(ExpandableBreakdownRow(
-                    "●", m["name"], m["color"], m["tokens"], m["share"], m["cost"], detail_rows=detail
-                ))
-        self.model_lay.addStretch(1)
-
-        # ---- 按项目 ----
-        _clear(self.proj_lay)
-        self.proj_lay.addWidget(_lab("按项目", "h"))
-        projs = data["projects"]
-        if not projs:
-            self.proj_lay.addWidget(_lab("暂无项目记录", "sub"))
-        else:
-            for idx, pr in enumerate(projs[:6]):
-                pname = f"项目 {idx + 1}" if privacy else pr["name"]
-                self.proj_lay.addWidget(ExpandableBreakdownRow(
-                    "◆", pname, MODEL_COLORS[(idx + 2) % len(MODEL_COLORS)], pr["tokens"], pr["share"], pr["cost"]
-                ))
-        self.proj_lay.addStretch(1)
-
-        # ---- 设备 & 高耗会话 ----
-        _clear(self.dev_sess_lay)
-        devs = data["devices"]
-        if len(devs) > 1:
-            self.dev_sess_lay.addWidget(_lab("多设备分布", "h"))
-            for idx, d in enumerate(devs[:5]):
-                tag = "本机" if d["is_local"] else ("在线" if d["online"] else "离线")
-                self.dev_sess_lay.addWidget(ExpandableBreakdownRow(
-                    "●", f"{d['name']} · {tag}", MODEL_COLORS[idx % len(MODEL_COLORS)], d["tokens"], d["share"], d["cost"]
-                ))
-        self.dev_sess_lay.addWidget(_lab("高耗会话", "h"))
-        sess = data["sessions"]
-        if not sess:
-            self.dev_sess_lay.addWidget(_lab("暂无会话记录", "sub"))
-        else:
-            max_tok = max((s["tokens"] for s in sess), default=1) or 1
-            for s in sess[:5]:
-                stitle = "会话" if privacy else s["title"]
-                col = provider_rgb(s["provider"])
-                self.dev_sess_lay.addWidget(ExpandableBreakdownRow(
-                    s["icon"], stitle, col, s["tokens"], s["tokens"] / max_tok, s["cost"]
-                ))
-        self.dev_sess_lay.addStretch(1)
+            for sec in sections:
+                self.tool_lay.addWidget(PlatformSectionCard(sec, wide=self._wide, privacy=privacy, usd_cny=rate))
 
     def _render_trends(self, data):
         raw = data["daily_series"]
@@ -860,10 +981,17 @@ class UnifiedStatsPage(QWidget):
 
         color_map = {}
         label_map = {}
+        from .agent_stats import AGENT_META
         for idx, k in enumerate(top_keys):
             if self._trend_group == "tool":
-                color_map[k] = provider_rgb(k)
-                label_map[k] = "Claude" if k == "claude" else ("Codex" if k == "codex" else k)
+                if k.startswith("agent:"):
+                    aid = k.split(":", 1)[1]
+                    meta = AGENT_META.get(aid, (aid, "🔌", MODEL_COLORS[idx % len(MODEL_COLORS)]))
+                    color_map[k] = meta[2]
+                    label_map[k] = meta[0]
+                else:
+                    color_map[k] = provider_rgb(k)
+                    label_map[k] = {"claude": "Claude", "codex": "Codex", "antigravity": "Gemini"}.get(k, k)
             else:
                 color_map[k] = MODEL_COLORS[idx % len(MODEL_COLORS)]
                 label_map[k] = k

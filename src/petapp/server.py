@@ -51,6 +51,7 @@ class EventBridge(QObject):
     permission_gone = Signal(str, str)    # 请求 id, 原因（gone / timeout）
     statusline = Signal(dict)
     widget = Signal(dict)
+    agent_event = Signal(dict)
     debug = Signal(dict)
 
 
@@ -175,6 +176,16 @@ class _Handler(BaseHTTPRequestHandler):
             self._reply({"ok": True})
             return
 
+        if path == "/agent/event":
+            data = self._read_body()
+            if not data:
+                self._reply({"ok": False, "error": "empty agent event"}, 400)
+                return
+            BRIDGE.agent_event.emit(data)
+            self._reply({"ok": True, "agent": str(data.get("agent") or "custom_agent"),
+                         "state": str(data.get("state") or "working")})
+            return
+
         if path.startswith("/e/"):
             name = path[3:].strip("/")
             data = self._read_body()
@@ -246,14 +257,14 @@ class EventServer:
                 last_err = err
                 continue
             self.httpd.daemon_threads = True
-            self.port = port
+            self.port = self.httpd.server_address[1]
             self.thread = threading.Thread(
                 target=self.httpd.serve_forever,
                 kwargs={"poll_interval": 0.3},
                 daemon=True,
             )
             self.thread.start()
-            return port
+            return self.port
         print("端口都被占了，事件服务没起来：", last_err)
         return None
 

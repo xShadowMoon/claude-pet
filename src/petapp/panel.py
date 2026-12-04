@@ -103,74 +103,74 @@ QToolTip { color: rgb(72, 56, 66); background: rgb(255, 253, 254); border: 1px s
 """
 
 QSS_DARK = """
-QWidget { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"; font-size: 13px; color: rgb(236, 238, 246); }
-#card { background: rgb(24, 26, 33); border: 1px solid rgb(74, 78, 98); border-radius: 16px; }
+QWidget { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"; font-size: 13px; color: rgb(245, 236, 242); }
+#card { background: rgb(25, 21, 30); border: 1.5px solid rgb(186, 108, 146); border-radius: 16px; }
 QLabel { background: transparent; }
-QLabel[role="title"] { font-size: 14px; font-weight: 700; }
-QLabel[role="chip"] { color: rgb(240, 132, 174); background: rgb(56, 40, 54); border-radius: 8px; padding: 1px 7px; font-size: 11px; font-weight: 700; }
+QLabel[role="title"] { font-size: 14px; font-weight: 700; color: rgb(250, 240, 246); }
+QLabel[role="chip"] { color: rgb(248, 146, 190); background: rgb(66, 38, 56); border: 1px solid rgb(146, 82, 114); border-radius: 8px; padding: 1px 7px; font-size: 11px; font-weight: 700; }
 QLabel[role="h"] { font-size: 13px; font-weight: 700; }
 QLabel[role="big"] { font-size: 28px; font-weight: 800; }
 QLabel[role="mid"] { font-size: 20px; font-weight: 700; }
-QLabel[role="sub"] { color: rgb(158, 164, 184); font-size: 12px; }
-QLabel[role="tiny"] { color: rgb(134, 140, 160); font-size: 11px; }
-QLabel[role="warn"] { color: rgb(242, 116, 124); font-size: 12px; }
-QLabel[role="good"] { color: rgb(88, 206, 144); font-size: 12px; }
-QFrame#box { background: rgb(33, 35, 44); border: 1px solid rgb(58, 62, 80); border-radius: 12px; }
-QFrame#row { background: rgb(33, 35, 44); border: 1px solid rgb(58, 62, 80); border-radius: 12px; }
-QFrame#row:hover { border: 1px solid rgb(120, 126, 156); background: rgb(42, 44, 56); }
-QPushButton#tab { border: none; padding: 5px 12px; border-radius: 10px; color: rgb(158, 164, 184); background: transparent; font-size: 13px; }
-QPushButton#tab:checked { background: rgb(56, 40, 54); color: rgb(240, 132, 174); font-weight: 700; }
-QPushButton#tab:hover:!checked { background: rgb(44, 46, 58); }
-QPushButton#iconTab { border: none; padding: 4px 5px; border-radius: 9px; color: rgb(158, 164, 184); background: transparent; font-size: 14px; min-width: 20px; }
-QPushButton#iconTab:checked { background: rgb(56, 40, 54); color: rgb(240, 132, 174); }
-QPushButton#iconTab:hover:!checked { background: rgb(44, 46, 58); color: rgb(240, 132, 174); }
-QPushButton#iconTab[hasUpdate="true"] { color: rgb(248, 136, 180); font-weight: 700; }
-QPushButton#navChip { border: 1px solid rgb(56, 60, 78); border-radius: 9px; padding: 3px 6px; color: rgb(168, 174, 194); background: rgb(33, 35, 44); font-size: 12px; font-weight: 600; }
-QPushButton#navChip:hover:!checked { background: rgb(44, 46, 58); color: rgb(236, 238, 246); }
-QPushButton#navChip:checked { background: rgb(62, 42, 58); border-color: rgb(186, 98, 138); color: rgb(244, 140, 182); font-weight: 700; }
-QPushButton#miniPill { border: 1px solid rgb(68, 72, 92); border-radius: 8px; padding: 2px 7px; background: rgb(36, 38, 48); color: rgb(188, 194, 214); font-size: 11px; }
-QPushButton#miniPill:hover { background: rgb(56, 40, 54); border-color: rgb(180, 96, 132); color: rgb(240, 132, 174); }
-QPushButton#providerTab { border: 1px solid rgb(58, 62, 80); border-radius: 10px; padding: 5px 5px; font-size: 12px; font-weight: 700; background: rgb(33, 35, 44); color: rgb(164, 170, 190); }
-QPushButton#providerTab:hover:!checked { background: rgb(44, 46, 58); color: rgb(236, 238, 246); }
-QPushButton#providerTab:checked { background: rgb(56, 40, 54); border-color: rgb(180, 96, 132); color: rgb(240, 132, 174); }
-QPushButton#providerTab[kind="codex"]:checked { background: rgb(44, 42, 68); border-color: rgb(126, 116, 192); color: rgb(174, 166, 240); }
-QPushButton#providerTab[kind="antigravity"]:checked { background: rgb(32, 46, 66); border-color: rgb(88, 146, 206); color: rgb(124, 194, 255); }
-QPushButton#providerTab[kind="deepseek"]:checked { background: rgb(36, 40, 68); border-color: rgb(104, 124, 212); color: rgb(152, 174, 255); }
-QPushButton#providerTab[kind="custom"]:checked { background: rgb(30, 52, 44); border-color: rgb(78, 166, 124); color: rgb(108, 218, 158); }
+QLabel[role="sub"] { color: rgb(180, 154, 172); font-size: 12px; }
+QLabel[role="tiny"] { color: rgb(150, 128, 144); font-size: 11px; }
+QLabel[role="warn"] { color: rgb(248, 122, 134); font-size: 12px; }
+QLabel[role="good"] { color: rgb(94, 210, 150); font-size: 12px; }
+QFrame#box { background: rgb(36, 29, 42); border: 1px solid rgb(104, 68, 90); border-radius: 12px; }
+QFrame#row { background: rgb(36, 29, 42); border: 1px solid rgb(104, 68, 90); border-radius: 12px; }
+QFrame#row:hover { border: 1px solid rgb(216, 124, 168); background: rgb(48, 36, 54); }
+QPushButton#tab { border: none; padding: 5px 12px; border-radius: 10px; color: rgb(178, 152, 170); background: transparent; font-size: 13px; }
+QPushButton#tab:checked { background: rgb(72, 40, 60); color: rgb(248, 146, 190); font-weight: 700; }
+QPushButton#tab:hover:!checked { background: rgb(48, 36, 54); }
+QPushButton#iconTab { border: none; padding: 4px 5px; border-radius: 9px; color: rgb(178, 152, 170); background: transparent; font-size: 14px; min-width: 20px; }
+QPushButton#iconTab:checked { background: rgb(72, 40, 60); color: rgb(248, 146, 190); }
+QPushButton#iconTab:hover:!checked { background: rgb(48, 36, 54); color: rgb(248, 146, 190); }
+QPushButton#iconTab[hasUpdate="true"] { color: rgb(252, 144, 190); font-weight: 700; }
+QPushButton#navChip { border: 1px solid rgb(96, 64, 84); border-radius: 9px; padding: 3px 6px; color: rgb(186, 162, 178); background: rgb(36, 29, 42); font-size: 12px; font-weight: 600; }
+QPushButton#navChip:hover:!checked { background: rgb(50, 38, 56); border-color: rgb(164, 96, 132); color: rgb(248, 238, 244); }
+QPushButton#navChip:checked { background: rgb(74, 42, 62); border-color: rgb(224, 126, 172); color: rgb(252, 156, 198); font-weight: 700; }
+QPushButton#miniPill { border: 1px solid rgb(108, 72, 94); border-radius: 8px; padding: 2px 7px; background: rgb(40, 32, 46); color: rgb(210, 184, 200); font-size: 11px; }
+QPushButton#miniPill:hover { background: rgb(72, 40, 60); border-color: rgb(216, 120, 166); color: rgb(252, 156, 198); }
+QPushButton#providerTab { border: 1px solid rgb(98, 66, 86); border-radius: 10px; padding: 5px 5px; font-size: 12px; font-weight: 700; background: rgb(36, 29, 42); color: rgb(186, 162, 178); }
+QPushButton#providerTab:hover:!checked { background: rgb(50, 38, 56); border-color: rgb(164, 96, 132); color: rgb(248, 238, 244); }
+QPushButton#providerTab:checked { background: rgb(74, 42, 62); border-color: rgb(224, 122, 168); color: rgb(252, 154, 196); }
+QPushButton#providerTab[kind="codex"]:checked { background: rgb(50, 40, 72); border-color: rgb(150, 126, 212); color: rgb(192, 178, 248); }
+QPushButton#providerTab[kind="antigravity"]:checked { background: rgb(36, 44, 68); border-color: rgb(104, 152, 218); color: rgb(140, 202, 255); }
+QPushButton#providerTab[kind="deepseek"]:checked { background: rgb(44, 38, 70); border-color: rgb(134, 132, 224); color: rgb(172, 180, 255); }
+QPushButton#providerTab[kind="custom"]:checked { background: rgb(32, 50, 46); border-color: rgb(88, 174, 134); color: rgb(118, 224, 168); }
 QPushButton#providerTab[kind="manage"] { padding: 5px 6px; min-width: 26px; }
-QToolButton#slotBtn { border: 1px solid rgb(62, 66, 86); border-radius: 10px; padding: 4px 2px; background: rgb(28, 30, 38); color: rgb(198, 204, 220); font-size: 11px; }
-QToolButton#slotBtn:hover { border-color: rgb(198, 108, 148); background: rgb(50, 38, 50); color: rgb(240, 132, 174); }
-QPushButton#icon { border: none; border-radius: 9px; padding: 3px 5px; color: rgb(158, 164, 184); background: transparent; font-size: 13px; min-width: 20px; }
-QPushButton#icon:hover { background: rgb(50, 53, 66); color: rgb(240, 132, 174); }
-QPushButton#collapseBtn { border: none; background: transparent; text-align: left; font-size: 13px; font-weight: 700; color: rgb(236, 238, 246); padding: 2px 0; }
-QPushButton#collapseBtn:hover { color: rgb(240, 132, 174); }
-QPushButton#smallBtn { border: 1px solid rgb(72, 76, 96); border-radius: 8px; padding: 3px 8px; background: rgb(40, 42, 54); color: rgb(228, 232, 244); font-size: 12px; }
-QPushButton#smallBtn:hover { background: rgb(56, 40, 54); border-color: rgb(180, 96, 132); color: rgb(240, 132, 174); }
-QPushButton#smallBtn:disabled { color: rgb(104, 108, 126); border-color: rgb(52, 55, 68); background: rgb(30, 32, 40); }
-QPushButton#primary { border: 1px solid rgb(214, 104, 150); border-radius: 9px; padding: 4px 10px; background-color: rgb(218, 106, 152); color: white; font-size: 12px; font-weight: 700; }
-QPushButton#primary:hover { background-color: rgb(232, 120, 166); border-color: rgb(232, 120, 166); }
-QPushButton#primary:disabled { background-color: rgb(74, 56, 66); border-color: rgb(74, 56, 66); color: rgb(140, 124, 134); }
-QLineEdit, QPlainTextEdit, QComboBox, QDoubleSpinBox { background: rgb(24, 26, 33); color: rgb(236, 238, 246); border: 1px solid rgb(72, 76, 96); border-radius: 8px; padding: 3px 6px; }
-QLineEdit:focus, QPlainTextEdit:focus, QDoubleSpinBox:focus { border-color: rgb(240, 132, 174); }
-QComboBox QAbstractItemView { background: rgb(32, 34, 42); color: rgb(236, 238, 246); selection-background-color: rgb(56, 40, 54); }
-QCheckBox { color: rgb(220, 224, 236); }
-QPushButton#soft { border: 1px solid rgb(78, 82, 102); border-radius: 10px; padding: 4px 12px; background: rgb(44, 46, 58); color: rgb(240, 132, 174); }
-QPushButton#soft:hover { background: rgb(56, 40, 54); }
-QFrame#navSide { background: rgb(30, 32, 41); border: 1px solid rgb(56, 60, 78); border-radius: 12px; }
-QPushButton#navBtn { border: none; border-radius: 9px; padding: 8px 11px; text-align: left; background: transparent; color: rgb(172, 178, 198); font-size: 13px; font-weight: 600; }
-QPushButton#navBtn:hover:!checked { background: rgb(44, 46, 58); color: rgb(236, 238, 246); }
-QPushButton#navBtn:checked { background: rgb(62, 42, 58); color: rgb(244, 140, 182); font-weight: 700; }
-QPushButton#navPill { border: 1px solid rgb(58, 62, 80); border-radius: 9px; padding: 4px 4px; background: rgb(33, 35, 44); color: rgb(168, 174, 194); font-size: 12px; font-weight: 600; }
-QPushButton#navPill:hover:!checked { background: rgb(44, 46, 58); color: rgb(236, 238, 246); }
-QPushButton#navPill:checked { background: rgb(62, 42, 58); border-color: rgb(186, 98, 138); color: rgb(244, 140, 182); font-weight: 700; }
+QToolButton#slotBtn { border: 1px solid rgb(104, 68, 90); border-radius: 10px; padding: 4px 2px; background: rgb(30, 24, 36); color: rgb(222, 200, 214); font-size: 11px; }
+QToolButton#slotBtn:hover { border-color: rgb(228, 124, 172); background: rgb(62, 38, 54); color: rgb(252, 156, 198); }
+QPushButton#icon { border: none; border-radius: 9px; padding: 3px 5px; color: rgb(184, 156, 174); background: transparent; font-size: 13px; min-width: 20px; }
+QPushButton#icon:hover { background: rgb(64, 38, 56); color: rgb(252, 154, 196); }
+QPushButton#collapseBtn { border: none; background: transparent; text-align: left; font-size: 13px; font-weight: 700; color: rgb(245, 236, 242); padding: 2px 0; }
+QPushButton#collapseBtn:hover { color: rgb(248, 146, 190); }
+QPushButton#smallBtn { border: 1px solid rgb(112, 74, 98); border-radius: 8px; padding: 3px 8px; background: rgb(44, 34, 52); color: rgb(240, 228, 236); font-size: 12px; }
+QPushButton#smallBtn:hover { background: rgb(72, 40, 60); border-color: rgb(220, 122, 168); color: rgb(252, 156, 198); }
+QPushButton#smallBtn:disabled { color: rgb(118, 98, 112); border-color: rgb(66, 48, 60); background: rgb(32, 26, 38); }
+QPushButton#primary { border: 1px solid rgb(232, 114, 164); border-radius: 9px; padding: 4px 10px; background-color: rgb(224, 102, 154); color: white; font-size: 12px; font-weight: 700; }
+QPushButton#primary:hover { background-color: rgb(238, 120, 170); border-color: rgb(246, 142, 186); }
+QPushButton#primary:disabled { background-color: rgb(78, 52, 66); border-color: rgb(78, 52, 66); color: rgb(150, 128, 140); }
+QLineEdit, QPlainTextEdit, QComboBox, QDoubleSpinBox { background: rgb(24, 19, 29); color: rgb(245, 236, 242); border: 1px solid rgb(112, 74, 98); border-radius: 8px; padding: 3px 6px; }
+QLineEdit:focus, QPlainTextEdit:focus, QDoubleSpinBox:focus { border-color: rgb(246, 138, 184); }
+QComboBox QAbstractItemView { background: rgb(34, 27, 40); color: rgb(245, 236, 242); selection-background-color: rgb(74, 42, 62); }
+QCheckBox { color: rgb(236, 224, 232); }
+QPushButton#soft { border: 1px solid rgb(124, 80, 108); border-radius: 10px; padding: 4px 12px; background: rgb(50, 36, 56); color: rgb(248, 146, 190); }
+QPushButton#soft:hover { background: rgb(74, 42, 62); border-color: rgb(220, 122, 168); }
+QFrame#navSide { background: rgb(33, 27, 39); border: 1px solid rgb(104, 68, 90); border-radius: 12px; }
+QPushButton#navBtn { border: none; border-radius: 9px; padding: 8px 11px; text-align: left; background: transparent; color: rgb(188, 164, 180); font-size: 13px; font-weight: 600; }
+QPushButton#navBtn:hover:!checked { background: rgb(50, 38, 56); color: rgb(248, 238, 244); }
+QPushButton#navBtn:checked { background: rgb(74, 42, 62); color: rgb(252, 154, 196); font-weight: 700; }
+QPushButton#navPill { border: 1px solid rgb(98, 66, 86); border-radius: 9px; padding: 4px 4px; background: rgb(36, 29, 42); color: rgb(186, 162, 178); font-size: 12px; font-weight: 600; }
+QPushButton#navPill:hover:!checked { background: rgb(50, 38, 56); color: rgb(248, 238, 244); }
+QPushButton#navPill:checked { background: rgb(74, 42, 62); border-color: rgb(220, 122, 168); color: rgb(252, 154, 196); font-weight: 700; }
 QScrollArea { background: transparent; border: none; }
 #holder { background: transparent; }
 QStackedWidget { background: transparent; }
 QScrollBar:vertical { width: 6px; background: transparent; margin: 4px 0; }
-QScrollBar::handle:vertical { background: rgb(82, 86, 106); border-radius: 3px; min-height: 24px; }
+QScrollBar::handle:vertical { background: rgb(146, 92, 122); border-radius: 3px; min-height: 24px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
-QToolTip { color: rgb(236, 238, 246); background: rgb(32, 34, 42); border: 1px solid rgb(78, 82, 102); padding: 4px; }
+QToolTip { color: rgb(245, 236, 242); background: rgb(34, 27, 40); border: 1px solid rgb(186, 108, 146); padding: 4px; }
 """
 
 
@@ -2512,6 +2512,52 @@ class ProvidersPage(QWidget):
         b.addLayout(row)
         lay.addWidget(self.cu_box)
 
+        # ---- 通用 Agent 自助接入（任意 Agent 一键/复制即可联动桌宠与统计） ----
+        from .agent_stats import AGENT_TEMPLATES
+        self.agent_box = CollapsibleBox("🔌 通用 Agent 自助接入", expanded=False)
+        ab = self.agent_box.body_lay
+        ab.addWidget(make_label("支持 Gemini CLI / Cursor / OpenCode / Windsurf / 任意脚本，自助接入即可联动状态与用量", "tiny", wrap=True))
+        arow = QHBoxLayout()
+        arow.setSpacing(6)
+        arow.addWidget(make_label("接入方式", "sub"))
+        self.agent_kind = QComboBox()
+        self.agent_kind.setMinimumWidth(0)
+        for ak, alabel in AGENT_TEMPLATES:
+            self.agent_kind.addItem(alabel, ak)
+        self.agent_kind.currentIndexChanged.connect(self._refresh_agent_box)
+        arow.addWidget(self.agent_kind, 1)
+        ab.addLayout(arow)
+
+        self.agent_snippet = QPlainTextEdit()
+        self.agent_snippet.setReadOnly(True)
+        self.agent_snippet.setFixedHeight(96)
+        ab.addWidget(self.agent_snippet)
+
+        abtn = QHBoxLayout()
+        abtn.setSpacing(6)
+        self.agent_copy_btn = QPushButton("复制")
+        self.agent_copy_btn.setObjectName("primary")
+        self.agent_copy_btn.setCursor(Qt.PointingHandCursor)
+        self.agent_copy_btn.clicked.connect(self._copy_agent_snippet)
+        abtn.addWidget(self.agent_copy_btn)
+        self.agent_gemini_btn = QPushButton("一键接入 Gemini")
+        self.agent_gemini_btn.setObjectName("soft")
+        self.agent_gemini_btn.setCursor(Qt.PointingHandCursor)
+        self.agent_gemini_btn.clicked.connect(self._toggle_gemini_hooks)
+        abtn.addWidget(self.agent_gemini_btn)
+        self.agent_test_btn = QPushButton("测试联动")
+        self.agent_test_btn.setObjectName("smallBtn")
+        self.agent_test_btn.setCursor(Qt.PointingHandCursor)
+        self.agent_test_btn.clicked.connect(self._test_agent_event)
+        abtn.addWidget(self.agent_test_btn)
+        abtn.addStretch(1)
+        ab.addLayout(abtn)
+
+        self.agent_msg = make_label("", "tiny", wrap=True)
+        ab.addWidget(self.agent_msg)
+        lay.addWidget(self.agent_box)
+        self._refresh_agent_box()
+
         # ---- 网络代理 & 低额提醒 ----
         self.net_box = CollapsibleBox("🌐 网络代理与通用阈值", expanded=False)
         b = self.net_box.body_lay
@@ -2554,6 +2600,22 @@ class ProvidersPage(QWidget):
         row.addWidget(self.refill_cb)
         row.addStretch(1)
         b.addLayout(row)
+
+        brow = QHBoxLayout()
+        brow.setSpacing(6)
+        brow.addWidget(make_label("每日花费提醒", "sub"))
+        self.budget_spin = QDoubleSpinBox()
+        self.budget_spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.budget_spin.setRange(0, 10000)
+        self.budget_spin.setDecimals(1)
+        self.budget_spin.setPrefix("$")
+        self.budget_spin.setMinimumWidth(82)
+        self.budget_spin.setValue(self._float(pet.settings.value("daily_budget_usd", 0.0), 0.0))
+        self.budget_spin.valueChanged.connect(self._save_daily_budget)
+        brow.addWidget(self.budget_spin)
+        brow.addWidget(make_label("美元/天（0=关闭）", "tiny"))
+        brow.addStretch(1)
+        b.addLayout(brow)
         lay.addWidget(self.net_box)
         lay.addStretch(1)
 
@@ -3022,6 +3084,63 @@ class ProvidersPage(QWidget):
             b.addWidget(make_label(f"{fmt_span(st['age'])}前" if st["age"] >= 60 else "刚刚更新", "tiny"))
         return box
 
+    def _agent_port(self):
+        return int(getattr(self.pet, "port", 0) or getattr(getattr(self.pet, "server", None), "port", 47828) or 47828)
+
+    def _refresh_agent_box(self):
+        from .agent_stats import build_agent_snippet, gemini_hooks_status
+        kind = str(self.agent_kind.currentData() or "gemini_cli")
+        self.agent_snippet.setPlainText(build_agent_snippet(kind, port=self._agent_port()))
+        is_gemini = (kind == "gemini_cli")
+        self.agent_gemini_btn.setVisible(is_gemini)
+        if is_gemini:
+            st = gemini_hooks_status()
+            self._gemini_hooks_installed = bool(st.get("installed"))
+            self.agent_gemini_btn.setText("断开 Gemini" if self._gemini_hooks_installed else "一键接入 Gemini")
+            if self._gemini_hooks_installed:
+                set_role(self.agent_msg, "good")
+                self.agent_msg.setText(f"✓ Gemini CLI 钩子已写入 {st.get('path')}")
+            else:
+                set_role(self.agent_msg, "tiny")
+                self.agent_msg.setText("点击「一键接入」自动写入 ~/.gemini/settings.json，无需手动改文件")
+        else:
+            set_role(self.agent_msg, "tiny")
+            self.agent_msg.setText(f"本地接收地址：http://127.0.0.1:{self._agent_port()}/agent/event（仅限本机）")
+
+    def _copy_agent_snippet(self):
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText(self.agent_snippet.toPlainText())
+        set_role(self.agent_msg, "good")
+        self.agent_msg.setText("✓ 已复制配置到剪贴板")
+
+    def _toggle_gemini_hooks(self):
+        if getattr(self, "_gemini_hooks_installed", False):
+            fn = getattr(self.pet, "uninstall_gemini_cli_hooks", None)
+            ok, path = fn() if callable(fn) else (False, "")
+            set_role(self.agent_msg, "sub" if ok else "warn")
+            self.agent_msg.setText("已移除 Gemini CLI 钩子" if ok else "移除失败")
+        else:
+            fn = getattr(self.pet, "install_gemini_cli_hooks", None)
+            ok, path = fn() if callable(fn) else (False, "")
+            set_role(self.agent_msg, "good" if ok else "warn")
+            self.agent_msg.setText(f"✓ 已自动写入 {path}" if ok else "写入失败")
+        self._refresh_agent_box()
+
+    def _test_agent_event(self):
+        kind = str(self.agent_kind.currentData() or "gemini_cli")
+        fn = getattr(self.pet, "send_test_agent_event", None)
+        if callable(fn):
+            fn(kind)
+            set_role(self.agent_msg, "good")
+            self.agent_msg.setText("✓ 已发送测试事件，看看桌宠 Hanaki 的反应吧~")
+
+    def _save_daily_budget(self, val):
+        fn = getattr(self.pet, "set_daily_budget", None)
+        if callable(fn):
+            fn(float(val))
+        else:
+            self.pet.settings.setValue("daily_budget_usd", float(val))
+
     def _sync_drawer_visibility(self, focused_state):
         """单来源模式只显示该来源的卡片与设置；管理模式显示统一总开关与全部配置抽屉。"""
         if focused_state is None:
@@ -3030,6 +3149,7 @@ class ProvidersPage(QWidget):
             self.ag_box.setVisible(True)
             self.ds_box.setVisible(True)
             self.cu_box.setVisible(True)
+            self.agent_box.setVisible(True)
             self.net_box.setVisible(True)
             return
         self.master_box.setVisible(False)
@@ -3038,6 +3158,7 @@ class ProvidersPage(QWidget):
         self.ag_box.setVisible(kind == "antigravity")
         self.ds_box.setVisible(kind == "deepseek")
         self.cu_box.setVisible(kind == "custom")
+        self.agent_box.setVisible(False)
         self.net_box.setVisible(False)
         # 若 DeepSeek 密钥有错或未填，自动展开密钥框方便直接覆盖粘贴
         if kind == "deepseek" and focused_state.get("error_kind") in ("key", "nokey"):
@@ -3600,7 +3721,7 @@ class SettingsPage(QWidget):
         tg.setHorizontalSpacing(6)
         tg.setVerticalSpacing(6)
         self.theme_light = self._btn("☀ 浅粉", lambda: self._set_theme("light"))
-        self.theme_dark = self._btn("☾ 暗夜", lambda: self._set_theme("dark"))
+        self.theme_dark = self._btn("☾ 暗夜粉", lambda: self._set_theme("dark"))
         self.theme_glass_dark = self._btn("◈ 玻璃深", lambda: self._set_theme("glass_dark"))
         self.theme_glass_light = self._btn("◇ 玻璃浅", lambda: self._set_theme("glass_light"))
         self.theme_glass_dark.setToolTip("Apple iOS / macOS 磨砂液态玻璃（深色）")
@@ -4215,7 +4336,7 @@ class SettingsPage(QWidget):
 
         anim = getattr(pet, "anim", None)
         skins = anim.available_skins() if (anim and hasattr(anim, "available_skins")) else [
-            {"id": "default", "label": "内置默认", "count": 9}
+            {"id": "default", "label": "Hanaki", "count": 9}
         ]
         cur_skin = anim.active_skin_id() if (anim and hasattr(anim, "active_skin_id")) else "default"
         sig = [(s["id"], f"{s['label']}（{s['count']}）") for s in skins]
@@ -5051,7 +5172,7 @@ class UsagePanel(QWidget):
         if self.section == 'overview':
             return '全平台额度与余额总览'
         if self.section == 'dashboard':
-            return '跨平台用量聚合 · Claude + Codex + 同步设备'
+            return '全平台额度与用量整合 · Claude / Codex / Gemini / DeepSeek / 自定义'
         if self.section=='system':
             return '实时硬件监控'
         if self.section=='devices':

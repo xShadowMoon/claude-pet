@@ -7,7 +7,7 @@ import os
 import sys
 import time
 
-APP_VERSION = "0.7.1"
+APP_VERSION = "0.8.0"
 GITHUB_REPO = "xShadowMoon/claude-pet"
 
 if getattr(sys, "frozen", False):
@@ -217,9 +217,9 @@ PROVIDER_RGB = {
 THEME_ORDER = ("light", "dark", "glass_dark", "glass_light")
 THEME_LABELS = {
     "light": "☀ 浅粉",
-    "dark": "☾ 暗夜",
-    "glass_dark": "✦ 玻璃深",
-    "glass_light": "✧ 玻璃浅",
+    "dark": "☾ 暗夜粉",
+    "glass_dark": "◈ 玻璃深",
+    "glass_light": "◇ 玻璃浅",
 }
 
 _THEME = "light"
@@ -248,25 +248,25 @@ THEMES = {
         "glass": False,
     },
     "dark": {
-        "bg": (32, 33, 40),
-        "card": (26, 27, 34),
-        "card_alpha": 244,
-        "box": (38, 40, 49),
-        "border": (78, 82, 102),
-        "border_hi": (124, 130, 158, 90),
-        "sep": (92, 96, 118, 150),
-        "ink": (236, 238, 246),
-        "muted": (158, 164, 184),
-        "accent": (240, 132, 174),
-        "bar_bg": (58, 62, 76),
-        "grey": (132, 138, 156),
-        "shadow": (0, 0, 0, 10),
-        "chart_bar": (172, 116, 156),
-        "chart_hl": (240, 132, 174),
-        "grid_line": (60, 64, 82),
-        "heat_empty": (44, 47, 60),
-        "heat_low": (118, 72, 104),
-        "heat_high": (240, 132, 174),
+        "bg": (32, 26, 36),
+        "card": (25, 21, 30),
+        "card_alpha": 246,
+        "box": (38, 31, 44),
+        "border": (184, 108, 146),
+        "border_hi": (246, 152, 196, 128),
+        "sep": (156, 94, 128, 130),
+        "ink": (245, 236, 242),
+        "muted": (176, 152, 168),
+        "accent": (246, 138, 184),
+        "bar_bg": (62, 48, 62),
+        "grey": (146, 128, 142),
+        "shadow": (180, 72, 124, 9),
+        "chart_bar": (196, 118, 160),
+        "chart_hl": (248, 142, 188),
+        "grid_line": (78, 56, 72),
+        "heat_empty": (48, 38, 52),
+        "heat_low": (132, 72, 108),
+        "heat_high": (248, 142, 188),
         "dark": True,
         "glass": False,
     },

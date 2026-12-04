@@ -54,7 +54,7 @@ ALIASES = {
     "idle": "wake", "待机": "wake", "wake": "wake",
     "away": "away", "back": "back",
 }
-SPECIAL = ["say", "run", "usage", "sessions", "panel", "widget", "status"]
+SPECIAL = ["say", "run", "usage", "sessions", "panel", "widget", "agent", "status"]
 
 # 这几个是"桌宠自己的"事件，不该被算进 Claude Code 的统计
 LOCAL_DONE = {"done": "cmd_done", "tool_failed": "cmd_failed", "tool_bash": "cmd_start"}
@@ -193,6 +193,33 @@ def main():
         except Exception as err:
             return not_running(port, err)
         print(f"放好了：{rest[0]} = {rest[1]}")
+        return 0
+
+    if word in ("agent", "接入"):
+        import argparse
+        p = argparse.ArgumentParser(prog="claude-pet-cli agent", description="通用 Agent 状态与用量汇报")
+        p.add_argument("agent_name", help="Agent 名称（如 cursor / gemini_cli / opencode / my_agent）")
+        p.add_argument("state", help="状态：thinking / working / waiting / done / failed / idle")
+        p.add_argument("title", nargs="*", help="可选：当前任务标题或气泡文案")
+        p.add_argument("--tokens", type=int, default=0, help="可选：本次消耗 Token 数")
+        p.add_argument("--cost", type=float, default=0.0, help="可选：本次估算美元费用")
+        p.add_argument("--model", default="", help="可选：使用的模型名")
+        p.add_argument("--project", default="", help="可选：所属项目名")
+        parsed = p.parse_args(rest)
+        body = {
+            "agent": parsed.agent_name,
+            "state": parsed.state,
+            "title": " ".join(parsed.title).strip(),
+            "tokens": parsed.tokens,
+            "cost": parsed.cost,
+            "model": parsed.model,
+            "project": parsed.project,
+        }
+        try:
+            call("/agent/event", port, body)
+        except Exception as err:
+            return not_running(port, err)
+        print(f"已通知 Hanaki：[{parsed.agent_name}] {parsed.state}")
         return 0
 
     if word in ("run", "跑"):

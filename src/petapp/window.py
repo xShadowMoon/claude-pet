@@ -52,12 +52,13 @@ from .states import (
     STATES,
     WALK_STATES,
 )
-from . import backup, cc_status, hotkeys, usage_cli
+from . import agent_stats, backup, cc_status, hotkeys, usage_cli
 from . import providers as quota_providers
 from . import sync_hub
 from .secret_store import SecretStore
 from .strip import QuotaStrip
 from .usage import UsageHub, cost_for_tokens
+import threading
 
 TICK_MS = 16                    # 约 60 帧
 GRAVITY = 1500.0                # 像素/秒²
@@ -279,6 +280,14 @@ class Pet(QWidget):
         self._restore_position()
         self.apply_on_top()
 
+        self.daily_budget_usd = float(self.settings.value("daily_budget_usd", 0.0) or 0.0)
+        self._budget_alert_day = ""
+        self.gemini_local = {"ready": False, "at": 0.0, "found": False, "days": {}, "sessions": []}
+        self._gemini_scanning = False
+        self._gemini_scan_at = 0.0
+        self.webhook_usage = agent_stats.load_webhook_usage()
+        self._webhook_usage_at = time.time()
+
         # ---- 事件服务 ----
         self._sync_status()
         self.server = EventServer(int(self.settings.value("port", 47828)))
@@ -289,6 +298,7 @@ class Pet(QWidget):
         BRIDGE.permission_gone.connect(self.on_permission_gone)
         BRIDGE.statusline.connect(self.on_statusline)
         BRIDGE.widget.connect(self.on_widget)
+        BRIDGE.agent_event.connect(self.on_agent_event)
         BRIDGE.debug.connect(self._debug)
 
         # ---- 循环 ----
@@ -323,6 +333,7 @@ class Pet(QWidget):
         self._apply_hotkeys()
         QTimer.singleShot(350, self.on_codex_quota)
         QTimer.singleShot(300, self.on_quota)        # 先用上次存下的额度把血条画出来
+        QTimer.singleShot(1800, self.refresh_gemini_local)
 
         QTimer.singleShot(600, lambda: self.trigger("session_start", {}, from_hook=False))
         QTimer.singleShot(1400, self._maybe_show_welcome)
@@ -933,6 +944,144 @@ class Pet(QWidget):
         else:
             self.panel.show_providers(pid)
 
+    def set_daily_budget(self, amount):
+        val = max(0.0, float(amount or 0.0))
+        self.daily_budget_usd = val
+        self.settings.setValue("daily_budget_usd", val)
+        if val <= 0:
+            self._budget_alert_day = ""
+        else:
+            self._check_daily_budget()
+        return val
+
+    def _check_daily_budget(self):
+        limit = float(getattr(self, "daily_budget_usd", 0.0) or 0.0)
+        if limit <= 0 or not self.quota_alerts_on or self.dnd:
+            return
+        today = self._today()
+        if self._budget_alert_day == today:
+            return
+        try:
+            from .unified_stats import build_unified_stats
+            uni = build_unified_stats(
+                claude_local=getattr(self.usage, "local", None),
+                codex_local=getattr(self.codex, "local", None) if getattr(self, "codex", None) is not None else None,
+                sync_store=getattr(self, "sync_store", None),
+                gemini_local=getattr(self, "gemini_local", None),
+                webhook_usage=getattr(self, "webhook_usage", None),
+                range_key="r1",
+                trend_days=1,
+            )
+            _, today_cost = uni["today_totals"]
+        except Exception:
+            return
+        if today_cost >= limit:
+            self._budget_alert_day = today
+            self.play_once(
+                "alarmed",
+                f"今日估算花费 {fmt_money(today_cost)} 已达预算 {fmt_money(limit)}",
+                hold_ms=6500,
+            )
+
+    def refresh_gemini_local(self, force=False):
+        """后台扫描 ~/.gemini/tmp/*/chats/*.json，不阻塞 UI。"""
+        now = time.time()
+        if self._gemini_scanning:
+            return
+        if not force and self._gemini_scan_at and now - self._gemini_scan_at < 240:
+            return
+        self._gemini_scanning = True
+        self._gemini_scan_at = now
+
+        def _work():
+            try:
+                snap = agent_stats.scan_gemini_cli_stats()
+            except Exception:
+                snap = {"ready": True, "at": time.time(), "found": False, "days": {}, "sessions": []}
+            self.gemini_local = snap
+            self._gemini_scanning = False
+            QTimer.singleShot(0, self._on_extra_usage_updated)
+
+        threading.Thread(target=_work, daemon=True).start()
+
+    def _on_extra_usage_updated(self):
+        if getattr(self, "panel", None) is not None and self.panel.isVisible():
+            self.panel.refresh()
+        if getattr(self, "strip", None) is not None:
+            self.strip.refresh()
+
+    def on_agent_event(self, data):
+        """处理任意外部 Agent 通过 POST /agent/event 或 CLI 发来的状态与用量事件。"""
+        if not isinstance(data, dict):
+            return
+        now = time.time()
+        raw_agent = str(data.get("agent") or "custom_agent").strip() or "custom_agent"
+        aid = raw_agent.lower().replace(" ", "_")
+        meta = agent_stats.AGENT_META.get(aid, (raw_agent, "🔌", (184, 140, 242)))
+        agent_name = str(data.get("name") or meta[0]).strip() or meta[0]
+        state = str(data.get("state") or "working").strip().lower()
+        title = str(data.get("title") or data.get("message") or "").strip()
+
+        # 记录可选的 Token / 费用用量
+        tok = data.get("tokens") or 0
+        cost = data.get("cost") or 0.0
+        model = str(data.get("model") or "").strip()
+        project = str(data.get("project") or "").strip()
+        if agent_stats.record_webhook_usage(aid, tokens=tok, cost=cost, model=model, project=project, title=title, now=now):
+            self.webhook_usage = agent_stats.load_webhook_usage()
+            self._webhook_usage_at = now
+            self._check_daily_budget()
+
+        # 联动 Hanaki 动画与气泡（不抢占更高优先级的权限审批卡片）
+        self._last_event_at = now
+        self._claude_at = now
+        state_map = {
+            "thinking": ("thinking", "在思考中…", "base"),
+            "working": ("working", "正在执行任务…", "base"),
+            "running": ("working", "正在运行中…", "base"),
+            "waiting": ("waiting", "在等你确认", "base"),
+            "done": ("done", "处理完成啦", "once"),
+            "success": ("done", "处理完成啦", "once"),
+            "failed": ("alarmed", "执行出错了", "once"),
+            "error": ("alarmed", "执行出错了", "once"),
+            "idle": ("idle", "已空闲", "base"),
+        }
+        pet_state, default_msg, kind = state_map.get(state, ("working", "有新动态", "base"))
+        msg = default_msg if self.privacy else (clip(title, 34) if title else default_msg)
+        bubble = "" if (self.dnd or self.card.isVisible()) else f"[{clip(agent_name, 12)}] {msg}"
+        if not self.pending:
+            if kind == "once":
+                self.base_state = self._derived_base() or "idle"
+                self.play_once(pet_state, bubble, hold_ms=3400)
+            else:
+                self._overlay_until = 0.0
+                self.set_base_state(pet_state, bubble, bubble_ms=4200)
+        if state == "waiting":
+            self.jump_cooldown = 0.0
+            self._beep("waiting")
+        elif state in ("done", "success"):
+            self._beep("done")
+        self._on_extra_usage_updated()
+        self._refresh_views()
+
+    def install_gemini_cli_hooks(self):
+        ok, path = agent_stats.install_gemini_hooks(port=self.port)
+        if ok:
+            self.play_once("cheer", "Gemini CLI 已自动接入啦！", hold_ms=3600)
+        return ok, path
+
+    def uninstall_gemini_cli_hooks(self):
+        return agent_stats.uninstall_gemini_hooks()
+
+    def send_test_agent_event(self, kind="gemini_cli"):
+        aid = "custom_agent" if kind in ("webhook", "cli") else str(kind or "gemini_cli")
+        meta = agent_stats.AGENT_META.get(aid, (aid, "🔌", (184, 140, 242)))
+        self.on_agent_event({
+            "agent": aid,
+            "state": "done",
+            "title": f"{meta[0]} 联动测试成功！",
+        })
+
     def _strip_stats_snapshot(self):
         """给顶部 / 边缘额度栏提供今日与本月汇总、运行中会话、速率、套餐与耗尽预测。"""
         from .unified_stats import build_unified_stats
@@ -940,7 +1089,13 @@ class Pet(QWidget):
         c_loc = getattr(self.usage, "local", None)
         x_loc = getattr(self.codex, "local", None) if getattr(self, "codex", None) is not None else None
         sync_st = getattr(self, "sync_store", None)
-        uni = build_unified_stats(claude_local=c_loc, codex_local=x_loc, sync_store=sync_st, range_key="r1", trend_days=7)
+        uni = build_unified_stats(
+            claude_local=c_loc, codex_local=x_loc, sync_store=sync_st,
+            providers=getattr(self, "providers", None),
+            gemini_local=getattr(self, "gemini_local", None),
+            webhook_usage=getattr(self, "webhook_usage", None),
+            range_key="r1", trend_days=7,
+        )
         today_tok, today_cost = uni["today_totals"]
         month_tok, month_cost = uni["month_totals"]
 
@@ -1245,6 +1400,7 @@ class Pet(QWidget):
     def on_local_usage(self):
         STATUS["usage"] = self.usage.cli_summary()
         self.hud.set_claude_tip(self.usage.tooltip())
+        self._check_daily_budget()
 
     def on_turn_cost(self, sid, info):
         s = self.tracker.sessions.get(sid)
@@ -1458,6 +1614,8 @@ class Pet(QWidget):
                     if not self._overlay_until:
                         self._apply_state("sleeping")
 
+        if now - getattr(self, "_gemini_scan_at", 0.0) > 300:
+            self.refresh_gemini_local()
         if now - self._last_rescue > 2.0:
             self._last_rescue = now
             self._rescue_if_offscreen()
@@ -2314,7 +2472,7 @@ class Pet(QWidget):
         from .animator import SKINS_SUBDIR, sanitize_skin_name
         sid = str(skin_id or self.anim.active_skin_id())
         if not sid.startswith(f"{SKINS_SUBDIR}/"):
-            self.say("内置默认皮肤不可删除", 3000)
+            self.say("内置皮肤 Hanaki 不可删除", 3000)
             return
         name = sanitize_skin_name(sid[len(SKINS_SUBDIR) + 1:])
         target_dir = os.path.join(ASSET_DIR, SKINS_SUBDIR, name)
@@ -2322,7 +2480,7 @@ class Pet(QWidget):
             return
         ans = QMessageBox.question(
             None, "删除皮肤",
-            f"确定要删除已保存的皮肤「{name}」吗？（不会影响内置默认角色）",
+            f"确定要删除已保存的皮肤「{name}」吗？（不会影响内置皮肤 Hanaki）",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
         )
         if ans != QMessageBox.Yes:
@@ -2331,7 +2489,7 @@ class Pet(QWidget):
             self.anim.release()
             shutil.rmtree(target_dir)
             self.set_skin("default", quiet=True)
-            self.say(f"已删除皮肤「{name}」，切回内置默认角色", 3500)
+            self.say(f"已删除皮肤「{name}」，切回 Hanaki", 3500)
         except Exception as err:
             self.reload_assets(quiet=True)
             self.say(f"删除失败：{err}", 5000)
@@ -2736,10 +2894,13 @@ class Pet(QWidget):
         if self._updater.is_busy():
             return
         if self._available_update and self._available_update.get("has_update"):
-            info = dict(self._available_update)
-            info["silent"] = False
-            self._prompt_update(info)
-            return
+            # 便携版若上次缓存时 ZIP 还没传完（zip_url 为空），强制重新拉取 GitHub，不复用旧缓存
+            if not (getattr(sys, "frozen", False) and not self._available_update.get("zip_url")):
+                info = dict(self._available_update)
+                info["silent"] = False
+                self._prompt_update(info)
+                return
+            self._available_update = None
         self._set_update_ui("正在检查 GitHub 最新版本…", busy=True)
         self.say("正在检查更新…", 3000)
         self._updater.check_async(silent=False)
@@ -2823,6 +2984,8 @@ class Pet(QWidget):
         self.restart_app()
 
     def _on_update_failed(self, err):
+        self._available_update = None
+        self._sync_update_badge()
         self._set_update_ui(err, busy=False)
         self.say(err, 6000)
 
