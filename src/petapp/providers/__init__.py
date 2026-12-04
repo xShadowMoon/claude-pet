@@ -269,6 +269,26 @@ def _bool_setting(val, default=True):
     return bool(val)
 
 
+def clean_api_key(raw):
+    """清理用户粘贴的 API Key：去除空白/换行、首尾引号，以及误复制的 Authorization:/Bearer 前缀。"""
+    s = str(raw or "").strip().strip('"').strip("'").strip()
+    if s.lower().startswith("authorization:"):
+        s = s.split(":", 1)[1].strip()
+    if s.lower().startswith("bearer "):
+        s = s[7:].strip()
+    return "".join(s.split())
+
+
+def mask_api_key(key):
+    """生成可安全显示在界面的脱敏密钥预览（如 sk-ab…89ef），绝不暴露完整明文。"""
+    s = clean_api_key(key)
+    if not s:
+        return ""
+    if len(s) <= 8:
+        return (s[:2] + "…" + s[-2:]) if len(s) >= 4 else "••••"
+    return f"{s[:5]}…{s[-4:]}"
+
+
 class PollingProvider(Provider):
     """定时在后台线程里问一次接口的提供方。子类实现 fetch() -> 窗口列表，出错抛 ProviderError。"""
 
@@ -286,6 +306,7 @@ class PollingProvider(Provider):
         self._last_try = 0.0
         self._due = 0.0
         self._backoff = self.INTERVAL_S
+        self._force_seq = 0
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread = None
@@ -369,8 +390,15 @@ class PollingProvider(Provider):
 
     def refresh(self, force=False):
         if force:
-            self._due = 0.0
-            self._last_try = 0.0
+            with self._lock:
+                self._force_seq += 1
+                self._due = 0.0
+                self._last_try = 0.0
+                self._backoff = self.INTERVAL_S
+                if self.error_kind in ("key", "nokey", "login", "expired", "verify", "parse"):
+                    self.error_kind = "wait"
+                    self.error_text = "正在验证…"
+            self.changed.emit()
         self._wake.set()
 
     def start(self):
@@ -385,12 +413,23 @@ class PollingProvider(Provider):
 
     def _loop(self):
         while not self._stop.is_set():
-            now = time.time()
-            if now >= self._due and now - self._last_try >= self.MIN_GAP_S:
-                self._due = self.poll_once(now)
-                continue
-            self._wake.wait(max(1.0, min(60.0, max(self._due - now, self.MIN_GAP_S - (now - self._last_try)))))
             self._wake.clear()
+            now = time.time()
+            with self._lock:
+                due = self._due
+                last_try = self._last_try
+                seq = self._force_seq
+            if now >= due and now - last_try >= self.MIN_GAP_S:
+                next_due = self.poll_once(now)
+                with self._lock:
+                    if self._force_seq == seq:
+                        self._due = next_due
+                    else:
+                        self._due = 0.0
+                        self._last_try = 0.0
+                continue
+            wait_s = max(0.2, min(60.0, max(due - now, self.MIN_GAP_S - (now - last_try))))
+            self._wake.wait(wait_s)
 
 
 class Context:

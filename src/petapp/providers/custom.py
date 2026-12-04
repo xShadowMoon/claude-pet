@@ -6,10 +6,11 @@
 
 import re
 
-from . import PollingProvider, ProviderError, http_json, register
+from . import PollingProvider, ProviderError, clean_api_key, http_json, register
 
 MODES = {"balance": "余额", "used": "已用百分比", "remaining": "剩余百分比"}
 METHODS = ("GET", "POST")
+_PLACEHOLDER_KEYS = {"sk-...", "sk-or-...", "你的访问令牌", "..."}
 
 PRESETS = (
     ("custom", "自定义空白模板", {}),
@@ -116,6 +117,28 @@ def parse_headers(text):
 
 def format_headers(headers):
     return "\n".join(f"{k}: {v}" for k, v in (headers or {}).items())
+
+
+def extract_bearer_key(headers):
+    """从请求头字典或文本里提取真实 Bearer 密钥（忽略预设占位符）。"""
+    hdrs = parse_headers(headers) if isinstance(headers, str) else dict(headers or {})
+    for k, v in hdrs.items():
+        if k.lower() == "authorization":
+            token = clean_api_key(v)
+            if token and token not in _PLACEHOLDER_KEYS and not token.endswith("..."):
+                return token
+    return ""
+
+
+def apply_bearer_key(headers, raw_key):
+    """将用户单独输入的 API Key 写入请求头的 Authorization: Bearer 项（保留其它头）。"""
+    hdrs = parse_headers(headers) if isinstance(headers, str) else dict(headers or {})
+    key = clean_api_key(raw_key)
+    if not key:
+        return hdrs
+    auth_key = next((k for k in hdrs if k.lower() == "authorization"), "Authorization")
+    hdrs[auth_key] = f"Bearer {key}"
+    return hdrs
 
 
 def fetch_custom_window(url, headers, path, mode="balance", unit="", reset_path="",
