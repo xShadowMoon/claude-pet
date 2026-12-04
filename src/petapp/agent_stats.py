@@ -29,9 +29,9 @@ AGENT_META = {
 
 AGENT_TEMPLATES = (
     ("gemini_cli", "Gemini CLI（支持一键写入 Hook）"),
-    ("cursor",     "Cursor（Hooks / 规则命令）"),
-    ("opencode",   "OpenCode（插件 / 事件回调）"),
-    ("windsurf",   "Windsurf / Cline / Aider"),
+    ("cursor",     "Cursor（支持一键写入 Hook）"),
+    ("opencode",   "OpenCode（本地日志自动汇总 + 事件回调）"),
+    ("windsurf",   "Windsurf / Cline / Roo（本地历史自动汇总）"),
     ("webhook",    "任意自定义 Agent（HTTP Webhook）"),
     ("cli",        "命令行 / 脚本一行联动"),
 )
@@ -314,6 +314,321 @@ def install_gemini_hooks(port=47828, home_dir=None):
 
 def uninstall_gemini_hooks(home_dir=None):
     path = gemini_settings_path(home_dir)
+    if not os.path.isfile(path):
+        return True, path
+    data = load_json(path, {})
+    if not isinstance(data, dict):
+        return True, path
+    hooks = data.get("hooks")
+    if isinstance(hooks, dict):
+        for k in list(hooks):
+            if isinstance(hooks[k], list):
+                cleaned = [e for e in hooks[k] if _GEMINI_MARKER not in json.dumps(e, ensure_ascii=False)]
+                if cleaned:
+                    hooks[k] = cleaned
+                else:
+                    del hooks[k]
+        save_json(path, data)
+    return True, path
+
+
+def _normalize_ts(val, fallback=None):
+    if val is None:
+        return fallback
+    if isinstance(val, (int, float)):
+        v = float(val)
+        return (v / 1000.0) if v > 1e12 else (v if v > 1e8 else fallback)
+    return parse_iso(val) or fallback
+
+
+def _add_local_day_record(days, dk, tokens, cost=0.0, inp=0, out_t=0, cached=0, reasoning=0, model="", project=""):
+    rec = days.setdefault(dk, {
+        "tokens": 0, "cost": 0.0, "in": 0, "out": 0, "cached": 0, "reasoning": 0, "msgs": 0, "models": {}, "projects": {},
+    })
+    rec["tokens"] += int(tokens)
+    rec["cost"] = round(rec["cost"] + float(cost), 6)
+    rec["in"] += int(inp)
+    rec["out"] += int(out_t)
+    rec["cached"] += int(cached)
+    rec["reasoning"] += int(reasoning)
+    rec["msgs"] += 1
+    m = str(model or "").strip()
+    if m:
+        mv = rec["models"].setdefault(m, [0, 0.0, 0])
+        mv[0] += int(tokens)
+        mv[1] = round(mv[1] + float(cost), 6)
+        mv[2] += 1
+    p = str(project or "").strip()
+    if p:
+        pv = rec["projects"].setdefault(p[:40], [0, 0.0])
+        pv[0] += int(tokens)
+        pv[1] = round(pv[1] + float(cost), 6)
+
+
+def scan_opencode_stats(home_dir=None, appdata_dir=None):
+    """零配置只读扫描 OpenCode 本地 SQLite（opencode.db）及旧版 storage/message JSON。"""
+    import sqlite3
+    home = Path(os.path.expanduser("~") if home_dir is None else str(home_dir))
+    local_app = Path(os.environ.get("LOCALAPPDATA") or "") if appdata_dir is None else Path(str(appdata_dir))
+    roam_app = Path(os.environ.get("APPDATA") or "") if appdata_dir is None else Path(str(appdata_dir))
+
+    db_candidates = [
+        home / ".local" / "share" / "opencode" / "opencode.db",
+    ]
+    if str(local_app):
+        db_candidates.append(local_app / "opencode" / "opencode.db")
+    if str(roam_app):
+        db_candidates.append(roam_app / "opencode" / "opencode.db")
+
+    days = {}
+    sess_meta = {}
+    sess_acc = {}
+    found = False
+    seen_db = set()
+
+    for dbp in db_candidates:
+        try:
+            real = str(dbp.resolve())
+        except Exception:
+            real = str(dbp)
+        if real in seen_db or not dbp.is_file():
+            continue
+        seen_db.add(real)
+        try:
+            conn = sqlite3.connect(f"file:{real}?mode=ro", uri=True, timeout=1.5)
+        except Exception:
+            continue
+        try:
+            cur = conn.cursor()
+            try:
+                for sid, title, directory in cur.execute("SELECT id, title, directory FROM session"):
+                    proj = os.path.basename(str(directory or "").rstrip("\\/")) or "OpenCode"
+                    sess_meta[str(sid)] = (str(title or "").strip(), proj)
+            except Exception:
+                pass
+            try:
+                rows = cur.execute("SELECT id, session_id, time_created, data FROM message")
+            except Exception:
+                rows = []
+            for _mid, sid, t_created, raw_data in rows:
+                try:
+                    d = json.loads(raw_data) if isinstance(raw_data, str) else {}
+                except Exception:
+                    continue
+                if not isinstance(d, dict):
+                    continue
+                tok = d.get("tokens") if isinstance(d.get("tokens"), dict) else None
+                if not tok:
+                    continue
+                inp = max(0, int(tok.get("input") or 0))
+                out_t = max(0, int(tok.get("output") or 0))
+                reas = max(0, int(tok.get("reasoning") or 0))
+                cache = tok.get("cache") if isinstance(tok.get("cache"), dict) else {}
+                cr = max(0, int(cache.get("read") or 0))
+                cw = max(0, int(cache.get("write") or 0))
+                total = inp + out_t + reas + cr + cw
+                cost = max(0.0, float(d.get("cost") or 0.0))
+                if total <= 0 and cost <= 0:
+                    continue
+                found = True
+                t_info = d.get("time") if isinstance(d.get("time"), dict) else {}
+                ts = _normalize_ts(t_info.get("created") or t_created, time.time())
+                dk = day_key(ts)
+                m_obj = d.get("model") if isinstance(d.get("model"), dict) else {}
+                model = str(d.get("modelID") or m_obj.get("modelID") or "opencode")
+                sid_s = str(sid or "")
+                stitle, proj = sess_meta.get(sid_s, ("", "OpenCode"))
+                _add_local_day_record(days, dk, total, cost=cost, inp=inp + cr + cw, out_t=out_t + reas,
+                                      cached=cr, reasoning=reas, model=model, project=proj)
+                if sid_s:
+                    acc = sess_acc.setdefault(sid_s, [stitle or sid_s[:12], 0, 0.0, 0])
+                    acc[1] += total
+                    acc[2] = round(acc[2] + cost, 6)
+                    acc[3] += 1
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    # 旧版 JSON 存储兜底：~/.local/share/opencode/storage/message/*/*.json
+    if not found:
+        msg_roots = [home / ".local" / "share" / "opencode" / "storage" / "message"]
+        if str(local_app):
+            msg_roots.append(local_app / "opencode" / "storage" / "message")
+        for mroot in msg_roots:
+            if not mroot.is_dir():
+                continue
+            for mf in mroot.glob("*/*.json"):
+                try:
+                    d = json.loads(mf.read_text(encoding="utf-8", errors="ignore"))
+                except Exception:
+                    continue
+                if not isinstance(d, dict) or not isinstance(d.get("tokens"), dict):
+                    continue
+                tok = d["tokens"]
+                inp = max(0, int(tok.get("input") or 0))
+                out_t = max(0, int(tok.get("output") or 0))
+                reas = max(0, int(tok.get("reasoning") or 0))
+                cache = tok.get("cache") if isinstance(tok.get("cache"), dict) else {}
+                cr = max(0, int(cache.get("read") or 0))
+                cw = max(0, int(cache.get("write") or 0))
+                total = inp + out_t + reas + cr + cw
+                cost = max(0.0, float(d.get("cost") or 0.0))
+                if total <= 0 and cost <= 0:
+                    continue
+                found = True
+                ts = _normalize_ts((d.get("time") or {}).get("created") if isinstance(d.get("time"), dict) else None, mf.stat().st_mtime)
+                model = str(d.get("modelID") or "opencode")
+                sid_s = mf.parent.name
+                _add_local_day_record(days, day_key(ts), total, cost=cost, inp=inp + cr + cw, out_t=out_t + reas,
+                                      cached=cr, reasoning=reas, model=model, project="OpenCode")
+                acc = sess_acc.setdefault(sid_s, [sid_s[:12], 0, 0.0, 0])
+                acc[1] += total
+                acc[2] = round(acc[2] + cost, 6)
+                acc[3] += 1
+
+    sessions = [
+        {"id": sid, "provider": "opencode", "icon": "⌘", "title": v[0], "tokens": v[1], "cost": v[2], "msgs": v[3]}
+        for sid, v in sorted(sess_acc.items(), key=lambda kv: -kv[1][1])[:10]
+    ]
+    return {"ready": True, "at": time.time(), "found": found, "days": days, "sessions": sessions}
+
+
+def scan_cline_stats(home_dir=None, appdata_dir=None):
+    """零配置扫描 Cline / Roo Code 任务历史（VS Code / Cursor / Windsurf 的 globalStorage）。"""
+    home = Path(os.path.expanduser("~") if home_dir is None else str(home_dir))
+    roam = Path(os.environ.get("APPDATA") or "") if appdata_dir is None else Path(str(appdata_dir))
+
+    storage_bases = []
+    for editor in ("Code", "Cursor", "Windsurf"):
+        if str(roam):
+            storage_bases.append(roam / editor / "User" / "globalStorage")
+        storage_bases.append(home / ".config" / editor / "User" / "globalStorage")
+        storage_bases.append(home / "Library" / "Application Support" / editor / "User" / "globalStorage")
+
+    ext_ids = ("saoudrizwan.claude-dev", "rooveterinaryinc.roo-cline")
+    days = {}
+    sessions = []
+    seen_ids = set()
+    found = False
+
+    for base in storage_bases:
+        if not base.is_dir():
+            continue
+        for ext in ext_ids:
+            hist = base / ext / "state" / "taskHistory.json"
+            if not hist.is_file():
+                continue
+            try:
+                items = json.loads(hist.read_text(encoding="utf-8", errors="ignore"))
+            except Exception:
+                continue
+            if not isinstance(items, list):
+                continue
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                tid = str(it.get("id") or "")
+                if tid and tid in seen_ids:
+                    continue
+                inp = max(0, int(it.get("tokensIn") or 0))
+                out_t = max(0, int(it.get("tokensOut") or 0))
+                cw = max(0, int(it.get("cacheWrites") or 0))
+                cr = max(0, int(it.get("cacheReads") or 0))
+                total = inp + out_t + cw + cr
+                cost = max(0.0, float(it.get("totalCost") or 0.0))
+                if total <= 0 and cost <= 0:
+                    continue
+                if tid:
+                    seen_ids.add(tid)
+                found = True
+                ts = _normalize_ts(it.get("ts"), hist.stat().st_mtime)
+                model = str(it.get("modelId") or it.get("apiModelId") or "cline")
+                title = str(it.get("task") or tid or "Cline 任务").strip().splitlines()[0][:40]
+                proj = "Roo Code" if "roo-cline" in ext else "Cline"
+                _add_local_day_record(days, day_key(ts), total, cost=cost, inp=inp + cr + cw, out_t=out_t,
+                                      cached=cr, model=model, project=proj)
+                sessions.append({
+                    "id": tid or title[:12],
+                    "provider": "cline",
+                    "icon": "⚡",
+                    "title": title,
+                    "tokens": total,
+                    "cost": cost,
+                    "msgs": 1,
+                })
+
+    sessions.sort(key=lambda s: -s["tokens"])
+    return {"ready": True, "at": time.time(), "found": found, "days": days, "sessions": sessions[:10]}
+
+
+def scan_all_local_agents(home_dir=None, appdata_dir=None):
+    """一次性后台汇总所有零配置本地 Agent 日志（Gemini CLI / OpenCode / Cline & Roo）。"""
+    return {
+        "gemini_cli": scan_gemini_cli_stats(home_dir=home_dir),
+        "opencode": scan_opencode_stats(home_dir=home_dir, appdata_dir=appdata_dir),
+        "cline": scan_cline_stats(home_dir=home_dir, appdata_dir=appdata_dir),
+    }
+
+
+def cursor_hooks_path(home_dir=None):
+    base = os.path.expanduser("~") if home_dir is None else str(home_dir)
+    return os.path.join(base, ".cursor", "hooks.json")
+
+
+def cursor_hooks_status(home_dir=None):
+    path = cursor_hooks_path(home_dir)
+    data = load_json(path, {})
+    if not isinstance(data, dict):
+        return {"installed": False, "path": path}
+    hooks = data.get("hooks") or {}
+    installed = False
+    if isinstance(hooks, dict):
+        raw_txt = json.dumps(hooks, ensure_ascii=False)
+        installed = _GEMINI_MARKER in raw_txt and "/agent/event" in raw_txt
+    return {"installed": installed, "path": path}
+
+
+def install_cursor_hooks(port=47828, home_dir=None):
+    """把 Cursor 生命周期钩子安全合并到 ~/.cursor/hooks.json，不覆盖用户原有配置。"""
+    import sys
+    path = cursor_hooks_path(home_dir)
+    data = load_json(path, {})
+    if not isinstance(data, dict):
+        data = {}
+    data.setdefault("version", 1)
+    hooks = data.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        hooks = {}
+        data["hooks"] = hooks
+
+    url = f"http://127.0.0.1:{int(port)}/agent/event"
+    silence = ">nul 2>&1" if sys.platform.startswith("win") else ">/dev/null 2>&1 || true"
+    mapping = (
+        ("beforeSubmitPrompt", "thinking"),
+        ("afterFileEdit",      "working"),
+        ("stop",               "done"),
+    )
+    for event_name, state in mapping:
+        entries = hooks.get(event_name)
+        if not isinstance(entries, list):
+            entries = []
+        entries = [e for e in entries if _GEMINI_MARKER not in json.dumps(e, ensure_ascii=False)]
+        cmd = (
+            f'curl -sS -m 1 -X POST "{url}" '
+            f'-H "Content-Type: application/json" '
+            f'-d "{{\\"agent\\":\\"cursor\\",\\"state\\":\\"{state}\\",\\"source\\":\\"claude-pet\\"}}" {silence}'
+        )
+        entries.append({"command": cmd})
+        hooks[event_name] = entries
+
+    save_json(path, data)
+    return True, path
+
+
+def uninstall_cursor_hooks(home_dir=None):
+    path = cursor_hooks_path(home_dir)
     if not os.path.isfile(path):
         return True, path
     data = load_json(path, {})

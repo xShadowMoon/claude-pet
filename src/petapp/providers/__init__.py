@@ -478,4 +478,4 @@ def build(ctx, conf=None):
     return out
 
 
-from . import claude, codex, antigravity, deepseek, custom  # noqa: E402,F401  登记内置的提供方
+from . import claude, codex, antigravity, deepseek, copilot, custom  # noqa: E402,F401  登记内置的提供方

@@ -850,6 +850,7 @@ class UnifiedStatsPage(QWidget):
         codex = getattr(self.pet, "codex", None)
         x_loc = getattr(codex, "local", None) if codex is not None else None
         g_loc = getattr(self.pet, "gemini_local", None)
+        la_map = getattr(self.pet, "local_agents", None)
         sync_store = getattr(self.pet, "sync_store", None)
         provs = getattr(self.pet, "providers", None)
         wh = getattr(self.pet, "webhook_usage", None)
@@ -864,6 +865,7 @@ class UnifiedStatsPage(QWidget):
             providers=provs,
             gemini_local=g_loc,
             webhook_usage=wh,
+            local_agents=la_map,
         )
 
     def _prov_sig(self):
@@ -882,10 +884,12 @@ class UnifiedStatsPage(QWidget):
         c_at = (getattr(self.hub, "local", None) or {}).get("at")
         x_at = (getattr(getattr(self.pet, "codex", None), "local", None) or {}).get("at")
         g_at = (getattr(self.pet, "gemini_local", None) or {}).get("at")
+        la_map = getattr(self.pet, "local_agents", None) or {}
+        la_at = tuple((k, (v or {}).get("at")) for k, v in sorted(la_map.items()) if isinstance(v, dict))
         wh_at = getattr(self.pet, "_webhook_usage_at", None)
         privacy = bool(getattr(self.pet, "privacy", False))
         sig = (
-            c_at, x_at, g_at, wh_at, self._prov_sig(), privacy, self._wide, self._view, self._period,
+            c_at, x_at, g_at, la_at, wh_at, self._prov_sig(), privacy, self._wide, self._view, self._period,
             self._heat_mode, self._trend_group, self._trend_mode, self._trend_metric, self._trend_days,
         )
         if sig == self._sig:

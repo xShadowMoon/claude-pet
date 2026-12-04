@@ -7,7 +7,7 @@ import os
 import sys
 import time
 
-APP_VERSION = "0.7.7"
+APP_VERSION = "0.7.8"
 GITHUB_REPO = "xShadowMoon/claude-pet"
 
 if getattr(sys, "frozen", False):
@@ -210,6 +210,7 @@ PROVIDER_RGB = {
     "codex": (76, 184, 176),
     "antigravity": (94, 154, 248),
     "deepseek": (112, 132, 244),
+    "copilot": (146, 126, 250),
     "custom": (84, 196, 136),
     "other": (160, 148, 224),
 }
@@ -221,6 +222,11 @@ THEME_LABELS = {
     "glass_dark": "◈ 玻璃深",
     "glass_light": "◇ 玻璃浅",
 }
+
+GLASS_OPACITY_MIN = 25
+GLASS_OPACITY_MAX = 85
+GLASS_OPACITY_DEFAULT = 52
+_GLASS_OPACITY = GLASS_OPACITY_DEFAULT
 
 _THEME = "light"
 THEMES = {
@@ -330,6 +336,28 @@ def set_theme(name):
     return _THEME
 
 
+def get_glass_opacity():
+    """当前玻璃主题卡片不透明度百分比（25~85，默认 52）。"""
+    return _GLASS_OPACITY
+
+
+def set_glass_opacity(pct):
+    global _GLASS_OPACITY
+    try:
+        val = int(round(float(pct)))
+    except (TypeError, ValueError):
+        val = GLASS_OPACITY_DEFAULT
+    _GLASS_OPACITY = max(GLASS_OPACITY_MIN, min(GLASS_OPACITY_MAX, val))
+    return _GLASS_OPACITY
+
+
+def glass_card_alpha(theme=None):
+    """按当前玻璃透明度百分比换算卡片 Alpha（0~255）。"""
+    t = theme or _THEME
+    pct = _GLASS_OPACITY + (5 if t == "glass_light" else 0)
+    return max(52, min(232, int(round(255.0 * pct / 100.0))))
+
+
 def is_dark_theme(name=None):
     return bool(palette(name).get("dark", False))
 
@@ -348,7 +376,13 @@ def next_theme(name=None):
 
 
 def palette(name=None):
-    return THEMES.get(name or _THEME, THEMES["light"])
+    key = name or _THEME
+    base = THEMES.get(key, THEMES["light"])
+    if base.get("glass"):
+        out = dict(base)
+        out["card_alpha"] = glass_card_alpha(key)
+        return out
+    return base
 
 
 def provider_rgb(kind):

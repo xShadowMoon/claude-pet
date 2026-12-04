@@ -199,8 +199,10 @@ class TestV080Features(unittest.TestCase):
     def setUp(self):
         _app()
         self._old_theme = common.get_theme()
+        self._old_opacity = common.get_glass_opacity()
 
     def tearDown(self):
+        common.set_glass_opacity(self._old_opacity)
         common.set_theme(self._old_theme)
 
     def test_dark_pink_theme_and_default_light(self):
@@ -525,6 +527,255 @@ class TestV080Features(unittest.TestCase):
             p._apply_state("reading", force=True)
             self.assertEqual(p.state, "reading")
             self.assertEqual(played[-1], "07_shy.gif")
+
+    def test_copilot_provider_discovery_and_parsing(self):
+        from petapp.providers import copilot as cp
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / ".config" / "github-copilot"
+            cfg.mkdir(parents=True)
+            (cfg / "apps.json").write_text(
+                json.dumps({"github.com:Iv1.test": {"oauth_token": "ghu_auto_token_123"}}),
+                encoding="utf-8",
+            )
+            tok, src = cp.discover_copilot_token(secrets=None, home_dir=td, local_appdata="", allow_gh=False)
+            self.assertEqual(tok, "ghu_auto_token_123")
+            self.assertIn("apps.json", src)
+
+            sec = _FakeSecrets()
+            sec.set(cp.SECRET_NAME, "ghp_manual_override_456")
+            tok2, src2 = cp.discover_copilot_token(secrets=sec, home_dir=td, local_appdata="", allow_gh=False)
+            self.assertEqual(tok2, "ghp_manual_override_456")
+            self.assertIn("Token", src2)
+
+        wins, plan = cp.parse_copilot_user({
+            "copilot_plan": "individual_pro",
+            "quota_reset_date_utc": "2027-01-01T00:00:00Z",
+            "quota_snapshots": {
+                "premium_interactions": {
+                    "entitlement": 300,
+                    "remaining": 240,
+                    "percent_remaining": 80.0,
+                    "unlimited": False,
+                },
+                "chat": {"unlimited": True},
+            },
+        })
+        self.assertEqual(plan, "individual_pro")
+        self.assertEqual(len(wins), 1)
+        self.assertEqual(wins[0]["label"], "高级请求")
+        self.assertAlmostEqual(wins[0]["used"], 20.0, places=1)
+        self.assertIn("240/300", wins[0]["detail"])
+        self.assertIsNotNone(wins[0]["resets_at"])
+
+        # 全无限额账号也应返回清晰状态窗口而非报错
+        wins_u, _ = cp.parse_copilot_user({
+            "copilot_plan": "enterprise",
+            "quota_snapshots": {"premium_interactions": {"unlimited": True}},
+        })
+        self.assertEqual(len(wins_u), 1)
+        self.assertIn("无限额", wins_u[0]["detail"])
+
+    def test_opencode_cline_scanners_and_cursor_hooks(self):
+        import sqlite3
+
+        today_ts_ms = int(time.time() * 1000)
+        today_iso = datetime.date.today().isoformat()
+
+        # 1) OpenCode SQLite 扫描
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td) / ".local" / "share" / "opencode"
+            db_dir.mkdir(parents=True)
+            db_path = db_dir / "opencode.db"
+            conn = sqlite3.connect(str(db_path))
+            conn.execute("CREATE TABLE session (id TEXT, title TEXT, directory TEXT)")
+            conn.execute("CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)")
+            conn.execute("INSERT INTO session VALUES ('oc-1', '重构网关', '/work/gateway')")
+            msg_json = json.dumps({
+                "modelID": "claude-sonnet-4-6",
+                "cost": 0.42,
+                "time": {"created": today_ts_ms},
+                "tokens": {"input": 10000, "output": 2500, "reasoning": 500, "cache": {"read": 7000, "write": 1000}},
+            })
+            conn.execute("INSERT INTO message VALUES ('m1', 'oc-1', ?, ?)", (today_ts_ms, msg_json))
+            conn.commit()
+            conn.close()
+
+            oc = agent_stats.scan_opencode_stats(home_dir=td, appdata_dir="")
+            self.assertTrue(oc["found"])
+            self.assertEqual(oc["days"][today_iso]["tokens"], 21000)
+            self.assertAlmostEqual(oc["days"][today_iso]["cost"], 0.42, places=4)
+            self.assertEqual(oc["days"][today_iso]["cached"], 7000)
+            self.assertEqual(oc["sessions"][0]["title"], "重构网关")
+
+        # 2) OpenCode 旧版 JSON 目录兜底
+        with tempfile.TemporaryDirectory() as td:
+            m_dir = Path(td) / ".local" / "share" / "opencode" / "storage" / "message" / "sess-json"
+            m_dir.mkdir(parents=True)
+            (m_dir / "m1.json").write_text(json.dumps({
+                "modelID": "gpt-5",
+                "cost": 0.15,
+                "time": {"created": today_ts_ms},
+                "tokens": {"input": 3000, "output": 1000, "cache": {"read": 500, "write": 0}},
+            }), encoding="utf-8")
+            oc_j = agent_stats.scan_opencode_stats(home_dir=td, appdata_dir="")
+            self.assertTrue(oc_j["found"])
+            self.assertEqual(oc_j["days"][today_iso]["tokens"], 4500)
+
+        # 3) Cline / Roo Code taskHistory.json 扫描
+        with tempfile.TemporaryDirectory() as td:
+            cl_dir = Path(td) / ".config" / "Cursor" / "User" / "globalStorage" / "saoudrizwan.claude-dev" / "state"
+            cl_dir.mkdir(parents=True)
+            (cl_dir / "taskHistory.json").write_text(json.dumps([
+                {
+                    "id": "t-1",
+                    "ts": today_ts_ms,
+                    "task": "给登录页加暗色玻璃主题",
+                    "tokensIn": 8000,
+                    "tokensOut": 2000,
+                    "cacheReads": 4000,
+                    "cacheWrites": 500,
+                    "totalCost": 0.18,
+                    "modelId": "claude-3-7-sonnet",
+                }
+            ]), encoding="utf-8")
+            cl = agent_stats.scan_cline_stats(home_dir=td, appdata_dir="")
+            self.assertTrue(cl["found"])
+            self.assertEqual(cl["days"][today_iso]["tokens"], 14500)
+            self.assertAlmostEqual(cl["days"][today_iso]["cost"], 0.18, places=4)
+            self.assertEqual(cl["sessions"][0]["title"], "给登录页加暗色玻璃主题")
+
+        # 4) Cursor 一键 Hook 写入与卸载（保留已有字段）
+        with tempfile.TemporaryDirectory() as td:
+            cfile = Path(td) / ".cursor" / "hooks.json"
+            cfile.parent.mkdir(parents=True)
+            cfile.write_text(json.dumps({"version": 1, "hooks": {"customEvent": [{"command": "echo keep"}]}}), encoding="utf-8")
+            ok, path = agent_stats.install_cursor_hooks(port=49123, home_dir=td)
+            self.assertTrue(ok)
+            self.assertEqual(path, str(cfile))
+            self.assertTrue(agent_stats.cursor_hooks_status(home_dir=td)["installed"])
+            saved = json.loads(cfile.read_text(encoding="utf-8"))
+            self.assertIn("customEvent", saved["hooks"])
+            self.assertIn("49123", json.dumps(saved["hooks"]))
+
+            agent_stats.uninstall_cursor_hooks(home_dir=td)
+            self.assertFalse(agent_stats.cursor_hooks_status(home_dir=td)["installed"])
+            after = json.loads(cfile.read_text(encoding="utf-8"))
+            self.assertIn("customEvent", after["hooks"])
+
+    def test_unified_stats_local_agents_and_copilot_section(self):
+        today = datetime.date(2026, 12, 3)
+        today_s = today.isoformat()
+        local_agents = {
+            "opencode": {
+                "ready": True, "at": 100.0, "found": True,
+                "days": {today_s: {"tokens": 30000, "cost": 0.5, "in": 20000, "out": 10000, "cached": 5000, "msgs": 4,
+                                   "models": {"qwen3-coder": [30000, 0.5, 4]}, "projects": {"api": [30000, 0.5]}}},
+                "sessions": [{"id": "oc1", "provider": "opencode", "icon": "⌘", "title": "修路由", "tokens": 30000, "cost": 0.5, "msgs": 4}],
+            },
+            "cline": {
+                "ready": True, "at": 100.0, "found": True,
+                "days": {today_s: {"tokens": 20000, "cost": 0.3, "in": 15000, "out": 5000, "cached": 2000, "msgs": 2,
+                                   "models": {"claude-sonnet": [20000, 0.3, 2]}, "projects": {"Cline": [20000, 0.3]}}},
+                "sessions": [{"id": "cl1", "provider": "cline", "icon": "⚡", "title": "改表单", "tokens": 20000, "cost": 0.3, "msgs": 2}],
+            },
+        }
+        provs = {
+            "copilot": _FakeProvider("copilot", "copilot", "Copilot", "⌘",
+                                     windows=[{"label": "高级请求", "used": 25.0, "frac": 0.75, "level": "good", "detail": "剩 225/300"}]),
+        }
+        uni = build_unified_stats(
+            claude_local={"ready": True, "at": 1.0, "days": {}},
+            codex_local={"ready": True, "at": 1.0, "days": {}},
+            providers=provs,
+            local_agents=local_agents,
+            range_key="r30",
+            today=today,
+        )
+        sec_ids = [s["id"] for s in uni["platform_sections"]]
+        self.assertIn("copilot", sec_ids)
+        self.assertIn("agent:opencode", sec_ids)
+        self.assertIn("agent:cline", sec_ids)
+        self.assertEqual(uni["kpis"]["tokens"], 50000)
+        self.assertAlmostEqual(uni["kpis"]["cost"], 0.8, places=4)
+        self.assertEqual(uni["today_totals"][0], 50000)
+        cp_sec = next(s for s in uni["platform_sections"] if s["id"] == "copilot")
+        self.assertIn("高级请求", cp_sec["note"])
+
+    def test_glass_opacity_slider_dynamic_alpha_and_copilot_ui(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QImage
+        from petapp.approval import ApprovalCard
+        from petapp.strip import QuotaStrip
+
+        def _render(w):
+            img = QImage(w.size(), QImage.Format_ARGB32_Premultiplied)
+            img.fill(Qt.transparent)
+            w.render(img)
+            return img
+
+        provs = {
+            "claude": _FakeProvider("claude", "claude", "Claude", "✳", windows=[{"label": "5h", "used": 25.0, "frac": 0.75, "level": "good"}]),
+            "copilot": _FakeProvider("copilot", "copilot", "Copilot", "⌘", windows=[{"label": "高级请求", "used": 15.0, "frac": 0.85, "level": "good"}]),
+        }
+        c_local = {"ready": True, "at": 1.0, "days": {}, "r30": {"tokens": 1000, "cost": 0.1}}
+        with tempfile.TemporaryDirectory() as td:
+            st = QSettings(os.path.join(td, "op.ini"), QSettings.IniFormat)
+            pet = _FakePet(st, provs)
+            hub = _FakeHub(c_local)
+            panel = UsagePanel(hub, pet)
+            strip = QuotaStrip(lambda: provs, st)
+            card = ApprovalCard()
+            try:
+                common.set_theme("glass_dark")
+                panel.apply_theme("glass_dark")
+                panel.show()
+                panel.show_settings()
+                panel.resize(720, 560)
+
+                # 滑块调到 30%（更通透）vs 80%（更实）应动态改变像素 alpha
+                panel.settings_page.glass_opacity_slider.setValue(30)
+                card.apply_theme("glass_dark")
+                strip.show()
+                strip.refresh(force=True)
+                card.present({"rid": "r1", "sid": "s1", "payload": {"tool_name": "Bash", "tool_input": {"command": "ls"}}}, name="demo")
+                _app().processEvents()
+                pa_low = _render(panel).pixelColor(panel.width() // 2, 42).alpha()
+                sa_low = _render(strip).pixelColor(strip.width() // 2, strip.height() // 2).alpha()
+                ca_low = _render(card).pixelColor(card.width() // 2, 22).alpha()
+
+                panel.settings_page.glass_opacity_slider.setValue(80)
+                card.apply_theme("glass_dark")
+                strip.refresh(force=True)
+                _app().processEvents()
+                pa_high = _render(panel).pixelColor(panel.width() // 2, 42).alpha()
+                sa_high = _render(strip).pixelColor(strip.width() // 2, strip.height() // 2).alpha()
+                ca_high = _render(card).pixelColor(card.width() // 2, 22).alpha()
+
+                self.assertLess(pa_low + 40, pa_high)
+                self.assertLess(sa_low + 30, sa_high)
+                self.assertLess(ca_low + 40, ca_high)
+
+                # 验证 ProvidersPage 中 Copilot 总开关/抽屉 与 Cursor 一键接入按钮
+                panel.show_providers("")
+                _app().processEvents()
+                pp = panel.pages[panel.page_keys.index(("providers", "providers"))]
+                self.assertFalse(pp.cp_box.isHidden())
+                self.assertFalse(pp.cp_on.isHidden())
+                pp.agent_kind.setCurrentIndex(1)  # cursor
+                _app().processEvents()
+                self.assertFalse(pp.agent_gemini_btn.isHidden())
+                self.assertIn("Cursor", pp.agent_gemini_btn.text())
+
+                panel.show_providers("copilot")
+                _app().processEvents()
+                self.assertFalse(pp.cp_box.isHidden())
+                self.assertTrue(pp.ds_box.isHidden())
+            finally:
+                pet.anim.release()
+                panel.close()
+                strip.close()
+                card.close()
 
 
 if __name__ == "__main__":

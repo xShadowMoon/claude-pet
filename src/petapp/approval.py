@@ -119,12 +119,14 @@ QTextBrowser { border: 1px solid rgba(255, 255, 255, 175); border-radius: 10px; 
 
 
 def theme_qss(theme=None):
-    from .common import get_theme
+    from .common import get_theme, glass_card_alpha
     t = theme or get_theme()
     if t == "glass_dark":
-        return QSS_GLASS_DARK
+        a = glass_card_alpha("glass_dark")
+        return QSS_GLASS_DARK.replace("rgba(16, 22, 36, 136)", f"rgba(16, 22, 36, {a})")
     if t == "glass_light":
-        return QSS_GLASS_LIGHT
+        a = glass_card_alpha("glass_light")
+        return QSS_GLASS_LIGHT.replace("rgba(244, 248, 255, 148)", f"rgba(244, 248, 255, {a})")
     return QSS_DARK if t == "dark" else QSS
 
 
@@ -345,7 +347,12 @@ class ApprovalCard(QWidget):
     def apply_theme(self, theme=None):
         self.setStyleSheet("")
         self.setStyleSheet(theme_qss(theme))
-        self.frame.ensurePolished()
+        for w in (self, self.frame):
+            st = w.style()
+            if st is not None:
+                st.unpolish(w)
+                st.polish(w)
+            w.update()
         self._sync_win_glass()
         QTimer.singleShot(0, self._sync_win_glass)
         self.update()

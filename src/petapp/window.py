@@ -37,8 +37,9 @@ from .ambient import Ambient
 from .animator import Animator
 from .approval import ApprovalCard
 from .bubble import Bubble
-from .common import (APP_DIR, APP_VERSION, ASSET_DIR, DATA_DIR, DEFAULT_ASSET_DIR, data_path,
-                     fmt_clock, fmt_money, fmt_span, fmt_tokens, get_theme, set_proxy, set_theme)
+from .common import (APP_DIR, APP_VERSION, ASSET_DIR, DATA_DIR, DEFAULT_ASSET_DIR,
+                     GLASS_OPACITY_DEFAULT, data_path, fmt_clock, fmt_money, fmt_span, fmt_tokens,
+                     get_theme, set_glass_opacity, set_proxy, set_theme)
 from .codex import CodexMonitor
 from .hud import QuotaHud
 from .server import BRIDGE, PENDING, STATUS, EventServer
@@ -177,6 +178,7 @@ class Pet(QWidget):
         self.pixel_sharp = st.value("pixel_sharp", True, type=bool)
         self.skin = str(st.value("skin", "default") or "default")
         self.theme = set_theme(st.value("theme", "light"))
+        self.glass_opacity = set_glass_opacity(st.value("glass_opacity", GLASS_OPACITY_DEFAULT))
         self.boss_key = str(st.value("hotkey_boss", "Alt+Shift+P") or "")
         self.dnd_key = str(st.value("hotkey_dnd", "Alt+Shift+D") or "")
         self._boss_hidden = False
@@ -288,6 +290,7 @@ class Pet(QWidget):
         self.daily_budget_usd = float(self.settings.value("daily_budget_usd", 0.0) or 0.0)
         self._budget_alert_day = ""
         self.gemini_local = {"ready": False, "at": 0.0, "found": False, "days": {}, "sessions": []}
+        self.local_agents = {}
         self._gemini_scanning = False
         self._gemini_scan_at = 0.0
         self.webhook_usage = agent_stats.load_webhook_usage()
@@ -992,6 +995,7 @@ class Pet(QWidget):
                 codex_local=getattr(self.codex, "local", None) if getattr(self, "codex", None) is not None else None,
                 sync_store=getattr(self, "sync_store", None),
                 gemini_local=getattr(self, "gemini_local", None),
+                local_agents=getattr(self, "local_agents", None),
                 webhook_usage=getattr(self, "webhook_usage", None),
                 range_key="r1",
                 trend_days=1,
@@ -1008,7 +1012,7 @@ class Pet(QWidget):
             )
 
     def refresh_gemini_local(self, force=False):
-        """后台扫描 ~/.gemini/tmp/*/chats/*.json，不阻塞 UI。"""
+        """后台零配置扫描本机多 Agent 日志（Gemini CLI / OpenCode / Cline & Roo），不阻塞 UI。"""
         now = time.time()
         if self._gemini_scanning:
             return
@@ -1019,10 +1023,11 @@ class Pet(QWidget):
 
         def _work():
             try:
-                snap = agent_stats.scan_gemini_cli_stats()
+                all_snaps = agent_stats.scan_all_local_agents()
             except Exception:
-                snap = {"ready": True, "at": time.time(), "found": False, "days": {}, "sessions": []}
-            self.gemini_local = snap
+                all_snaps = {"gemini_cli": {"ready": True, "at": time.time(), "found": False, "days": {}, "sessions": []}}
+            self.local_agents = all_snaps
+            self.gemini_local = all_snaps.get("gemini_cli") or {"ready": True, "at": time.time(), "found": False, "days": {}, "sessions": []}
             self._gemini_scanning = False
             QTimer.singleShot(0, self._on_extra_usage_updated)
 
@@ -1097,6 +1102,15 @@ class Pet(QWidget):
     def uninstall_gemini_cli_hooks(self):
         return agent_stats.uninstall_gemini_hooks()
 
+    def install_cursor_hooks(self):
+        ok, path = agent_stats.install_cursor_hooks(port=self.port)
+        if ok:
+            self.play_once("cheer", "Cursor 已自动接入啦！", hold_ms=3600)
+        return ok, path
+
+    def uninstall_cursor_hooks(self):
+        return agent_stats.uninstall_cursor_hooks()
+
     def send_test_agent_event(self, kind="gemini_cli"):
         aid = "custom_agent" if kind in ("webhook", "cli") else str(kind or "gemini_cli")
         meta = agent_stats.AGENT_META.get(aid, (aid, "🔌", (184, 140, 242)))
@@ -1117,6 +1131,7 @@ class Pet(QWidget):
             claude_local=c_loc, codex_local=x_loc, sync_store=sync_st,
             providers=getattr(self, "providers", None),
             gemini_local=getattr(self, "gemini_local", None),
+            local_agents=getattr(self, "local_agents", None),
             webhook_usage=getattr(self, "webhook_usage", None),
             range_key="r1", trend_days=7,
         )
@@ -2158,6 +2173,24 @@ class Pet(QWidget):
                 self.strip._sync_win_glass()
         if getattr(self, "panel", None) is not None and hasattr(self.panel, "apply_theme"):
             self.panel.apply_theme(self.theme)
+
+    def set_glass_opacity(self, pct):
+        val = set_glass_opacity(pct)
+        self.glass_opacity = val
+        self.settings.setValue("glass_opacity", val)
+        if hasattr(self.hud, "apply_theme"):
+            self.hud.apply_theme(self.theme)
+        else:
+            self.hud.update()
+        self.bubble.update()
+        self.card.apply_theme(self.theme)
+        if getattr(self, "strip", None) is not None:
+            self.strip.refresh(force=True)
+            if hasattr(self.strip, "_sync_win_glass"):
+                self.strip._sync_win_glass()
+        if getattr(self, "panel", None) is not None and hasattr(self.panel, "apply_theme"):
+            self.panel.apply_theme(self.theme)
+        return val
 
     def build_menu(self):
         menu = QMenu(self)
