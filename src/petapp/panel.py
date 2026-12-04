@@ -18,12 +18,13 @@ from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon, QLinearGradient
 from PySide6.QtWidgets import (QAbstractSpinBox, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFrame,
                                QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizeGrip,
-                               QSizePolicy, QStackedWidget, QToolButton, QToolTip, QVBoxLayout, QWidget)
+                               QSizePolicy, QSlider, QStackedWidget, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from . import winutil
-from .common import (APP_VERSION, BAD, GOOD, MUTED, ROSE, THEME_LABELS, WARN, WEEK,
-                     fmt_ago, fmt_clock, fmt_hm, fmt_money, fmt_span, fmt_tokens,
-                     get_theme, is_dark_theme, is_glass_theme, next_theme, palette, provider_rgb, remain_rgb)
+from .common import (APP_VERSION, BAD, GLASS_OPACITY_MAX, GLASS_OPACITY_MIN, GOOD, MUTED, ROSE,
+                     THEME_LABELS, WARN, WEEK, fmt_ago, fmt_clock, fmt_hm, fmt_money, fmt_span, fmt_tokens,
+                     get_glass_opacity, get_theme, glass_card_alpha, is_dark_theme, is_glass_theme,
+                     next_theme, palette, provider_rgb, remain_rgb, set_glass_opacity)
 from .dashboard import UnifiedStatsPage
 from .sessions import STATE_RGB, clip
 from .sysinfo import SysInfo, fmt_bytes
@@ -326,10 +327,43 @@ QMenu::item:selected { background: rgba(10, 122, 255, 34); color: rgb(10, 114, 2
 def panel_qss(theme=None):
     t = theme or get_theme()
     if t == "glass_dark":
-        return QSS_GLASS_DARK
+        ca = glass_card_alpha("glass_dark")
+        box_a = max(12, min(46, int(round(ca * 0.15))))
+        row_a = max(10, min(40, int(round(ca * 0.13))))
+        qss = (
+            QSS_GLASS_DARK
+            .replace("rgba(16, 22, 36, 132)", f"rgba(16, 22, 36, {ca})")
+            .replace("QFrame#box { background: rgba(255, 255, 255, 18);", f"QFrame#box {{ background: rgba(255, 255, 255, {box_a});")
+            .replace("QFrame#row { background: rgba(255, 255, 255, 16);", f"QFrame#row {{ background: rgba(255, 255, 255, {row_a});")
+        )
+        return qss + (
+            '\nQPushButton#providerTab[kind="copilot"]:checked { background: rgba(146, 126, 250, 58); border-color: rgba(176, 160, 255, 165); color: rgb(236, 232, 255); }\n'
+            'QSlider::groove:horizontal { height: 5px; border-radius: 2px; background: rgba(255, 255, 255, 42); }\n'
+            'QSlider::sub-page:horizontal { height: 5px; border-radius: 2px; background: rgba(112, 194, 255, 210); }\n'
+            'QSlider::handle:horizontal { width: 13px; height: 13px; margin: -4px 0; border-radius: 6px; background: rgb(246, 250, 255); border: 1px solid rgba(112, 194, 255, 200); }\n'
+        )
     if t == "glass_light":
-        return QSS_GLASS_LIGHT
-    return QSS_DARK if t == "dark" else QSS
+        ca = glass_card_alpha("glass_light")
+        box_a = max(56, min(195, int(round(ca * 0.72))))
+        row_a = max(50, min(182, int(round(ca * 0.66))))
+        qss = (
+            QSS_GLASS_LIGHT
+            .replace("rgba(244, 248, 255, 144)", f"rgba(244, 248, 255, {ca})")
+            .replace("QFrame#box { background: rgba(255, 255, 255, 106);", f"QFrame#box {{ background: rgba(255, 255, 255, {box_a});")
+            .replace("QFrame#row { background: rgba(255, 255, 255, 96);", f"QFrame#row {{ background: rgba(255, 255, 255, {row_a});")
+        )
+        return qss + (
+            '\nQPushButton#providerTab[kind="copilot"]:checked { background: rgba(146, 126, 250, 36); border-color: rgba(132, 112, 240, 145); color: rgb(88, 66, 206); }\n'
+            'QSlider::groove:horizontal { height: 5px; border-radius: 2px; background: rgba(120, 142, 178, 72); }\n'
+            'QSlider::sub-page:horizontal { height: 5px; border-radius: 2px; background: rgba(10, 122, 255, 210); }\n'
+            'QSlider::handle:horizontal { width: 13px; height: 13px; margin: -4px 0; border-radius: 6px; background: white; border: 1px solid rgba(10, 122, 255, 180); }\n'
+        )
+    extra = (
+        '\nQPushButton#providerTab[kind="copilot"]:checked { background: rgb(58, 42, 82); border-color: rgb(166, 144, 252); color: rgb(228, 220, 255); }\n'
+        if t == "dark" else
+        '\nQPushButton#providerTab[kind="copilot"]:checked { background: rgb(242, 238, 255); border-color: rgb(156, 138, 244); color: rgb(92, 70, 202); }\n'
+    )
+    return (QSS_DARK if t == "dark" else QSS) + extra
 
 
 # ---------------------------------------------------------------------------
@@ -2199,6 +2233,7 @@ class ProvidersPage(QWidget):
         self._editing_custom = ""
         self._oauth_busy = False
         self._ds_verifying = False
+        self._cp_verifying = False
         self._claude_connected = False
         self._custom_list_sig = None
         self._async_done.connect(self._on_async_done)
@@ -2283,7 +2318,23 @@ class ProvidersPage(QWidget):
         r_ds.addWidget(ds_cfg)
         mb.addLayout(r_ds)
 
-        # 5. 已添加的自定义接口列表（动态渲染）
+        # 5. GitHub Copilot 行（零配置自动读取本机登录，也支持粘贴 GitHub Token）
+        r_cp = QHBoxLayout()
+        r_cp.setSpacing(6)
+        self.cp_on = QCheckBox("⌘ Copilot")
+        self.cp_on.toggled.connect(self._toggle_copilot)
+        r_cp.addWidget(self.cp_on)
+        r_cp.addStretch(1)
+        self.cp_status_lab = make_label("", "tiny")
+        r_cp.addWidget(self.cp_status_lab)
+        cp_cfg = QPushButton("配置")
+        cp_cfg.setObjectName("smallBtn")
+        cp_cfg.setCursor(Qt.PointingHandCursor)
+        cp_cfg.clicked.connect(self._focus_cp_input)
+        r_cp.addWidget(cp_cfg)
+        mb.addLayout(r_cp)
+
+        # 6. 已添加的自定义接口列表（动态渲染）
         self.custom_list_wrap = QWidget()
         self.custom_list_wrap.setAutoFillBackground(False)
         self.custom_list_lay = QVBoxLayout(self.custom_list_wrap)
@@ -2387,6 +2438,46 @@ class ProvidersPage(QWidget):
         self.ag_info = make_label("", "tiny", wrap=True)
         b.addWidget(self.ag_info)
         lay.addWidget(self.ag_box)
+
+        # ---- GitHub Copilot 配置 ----
+        self.cp_box = CollapsibleBox("⌘ GitHub Copilot 配置", expanded=False)
+        b = self.cp_box.body_lay
+        self.cp_info = make_label("自动扫描本机 Copilot 登录（apps.json / hosts.json / gh CLI）", "tiny", wrap=True)
+        b.addWidget(self.cp_info)
+        cp_row = QHBoxLayout()
+        cp_row.setSpacing(5)
+        self.cp_key = QLineEdit()
+        self.cp_key.setEchoMode(QLineEdit.Password)
+        self.cp_key.setPlaceholderText("自动读取本机登录；也可粘贴 GitHub Token")
+        self.cp_key.returnPressed.connect(self._save_copilot_token)
+        cp_row.addWidget(self.cp_key, 1)
+        self.cp_eye_btn = QPushButton("显示")
+        self.cp_eye_btn.setObjectName("smallBtn")
+        self.cp_eye_btn.setCheckable(True)
+        self.cp_eye_btn.setCursor(Qt.PointingHandCursor)
+        self.cp_eye_btn.toggled.connect(self._toggle_cp_echo)
+        cp_row.addWidget(self.cp_eye_btn)
+        b.addLayout(cp_row)
+
+        cp_act = QHBoxLayout()
+        cp_act.setSpacing(6)
+        self.cp_save_btn = QPushButton("保存并测试")
+        self.cp_save_btn.setObjectName("primary")
+        self.cp_save_btn.setCursor(Qt.PointingHandCursor)
+        self.cp_save_btn.clicked.connect(self._save_copilot_token)
+        cp_act.addWidget(self.cp_save_btn)
+        self.cp_del_btn = QPushButton("清除")
+        self.cp_del_btn.setObjectName("smallBtn")
+        self.cp_del_btn.setCursor(Qt.PointingHandCursor)
+        self.cp_del_btn.clicked.connect(self._drop_copilot_token)
+        cp_act.addWidget(self.cp_del_btn)
+        cp_act.addStretch(1)
+        b.addLayout(cp_act)
+
+        self.cp_msg = make_label("", "tiny", wrap=True)
+        self.cp_msg.hide()
+        b.addWidget(self.cp_msg)
+        lay.addWidget(self.cp_box)
 
         # ---- 添加自定义接口（极简 3 步 + 高级参数折叠） ----
         self.cu_preset = QComboBox()
@@ -2799,6 +2890,71 @@ class ProvidersPage(QWidget):
         if p is not None:
             p.set_low(value)
 
+    def _focus_cp_input(self):
+        self.cp_box.set_expanded(True)
+        win = self.window()
+        if win is not None:
+            win.activateWindow()
+        self.cp_key.setFocus()
+
+    def _toggle_cp_echo(self, show):
+        self.cp_key.setEchoMode(QLineEdit.Normal if show else QLineEdit.Password)
+        self.cp_eye_btn.setText("隐藏" if show else "显示")
+
+    def _toggle_copilot(self, on):
+        conf = [c for c in self._confs() if c["kind"] != "copilot"]
+        if on:
+            conf.append({"id": "copilot", "kind": "copilot", "name": "Copilot"})
+        if [c["id"] for c in conf] != [c["id"] for c in self._confs()]:
+            was_focused = (self._focus == "copilot" and not on)
+            self.pet.save_provider_configs(conf)
+            self._sig = None
+            if was_focused and callable(self._on_focus_lost):
+                self._on_focus_lost()
+                return
+            self.refresh()
+
+    def _set_cp_msg(self, text, role="tiny"):
+        if not text:
+            self.cp_msg.hide()
+            self.cp_msg.setText("")
+            return
+        set_role(self.cp_msg, role)
+        self.cp_msg.setText(text)
+        self.cp_msg.show()
+
+    def _save_copilot_token(self):
+        from .providers import clean_api_key, mask_api_key
+        from .providers.copilot import SECRET_NAME
+        tok = clean_api_key(self.cp_key.text())
+        if tok:
+            self.pet.secrets.set(SECRET_NAME, tok)
+            self.cp_key.clear()
+            self.cp_eye_btn.setChecked(False)
+            self._set_cp_msg(f"已保存 {mask_api_key(tok)}，正在验证…", "sub")
+        else:
+            self._set_cp_msg("将自动尝试读取本机 Copilot 登录并测试…", "sub")
+        self._cp_verifying = True
+        if not self.cp_on.isChecked():
+            self.cp_on.setChecked(True)
+        p = self.pet.providers.get("copilot")
+        if p is not None:
+            p.refresh(force=True)
+        self._sig = None
+        self.refresh()
+
+    def _drop_copilot_token(self):
+        from .providers.copilot import SECRET_NAME
+        self.pet.secrets.remove(SECRET_NAME)
+        self.cp_key.clear()
+        self._cp_verifying = False
+        self._set_cp_msg("已清除手动 Token，将回退到本机自动读取", "sub")
+        p = self.pet.providers.get("copilot")
+        if p is not None:
+            p.refresh(force=True)
+        self._sig = None
+        self.refresh()
+
     def _sync_custom_method(self):
         is_post = str(self.cu_method.currentData() or "GET").upper() == "POST"
         self.cu_body_lab.setVisible(is_post)
@@ -3042,13 +3198,15 @@ class ProvidersPage(QWidget):
                 self.pet.providers[i].refresh(force=True) if i in self.pet.providers else None
             ))
             head.addWidget(btn)
-        if st["kind"] in ("antigravity", "deepseek"):
+        if st["kind"] in ("antigravity", "deepseek", "copilot"):
             off_btn = QPushButton("停用")
             off_btn.setObjectName("smallBtn")
             off_btn.setCursor(Qt.PointingHandCursor)
             off_btn.setToolTip("停用此平台（可在「＋ 平台」总开关里随时重新勾选）")
             if st["kind"] == "antigravity":
                 off_btn.clicked.connect(lambda: self.ag_on.setChecked(False))
+            elif st["kind"] == "copilot":
+                off_btn.clicked.connect(lambda: self.cp_on.setChecked(False))
             else:
                 off_btn.clicked.connect(lambda: self.ds_on.setChecked(False))
             head.addWidget(off_btn)
@@ -3094,12 +3252,11 @@ class ProvidersPage(QWidget):
         return int(getattr(self.pet, "port", 0) or getattr(getattr(self.pet, "server", None), "port", 47828) or 47828)
 
     def _refresh_agent_box(self):
-        from .agent_stats import build_agent_snippet, gemini_hooks_status
+        from .agent_stats import build_agent_snippet, cursor_hooks_status, gemini_hooks_status
         kind = str(self.agent_kind.currentData() or "gemini_cli")
         self.agent_snippet.setPlainText(build_agent_snippet(kind, port=self._agent_port()))
-        is_gemini = (kind == "gemini_cli")
-        self.agent_gemini_btn.setVisible(is_gemini)
-        if is_gemini:
+        if kind == "gemini_cli":
+            self.agent_gemini_btn.setVisible(True)
             st = gemini_hooks_status()
             self._gemini_hooks_installed = bool(st.get("installed"))
             self.agent_gemini_btn.setText("断开 Gemini" if self._gemini_hooks_installed else "一键接入 Gemini")
@@ -3109,7 +3266,19 @@ class ProvidersPage(QWidget):
             else:
                 set_role(self.agent_msg, "tiny")
                 self.agent_msg.setText("点击「一键接入」自动写入 ~/.gemini/settings.json，无需手动改文件")
+        elif kind == "cursor":
+            self.agent_gemini_btn.setVisible(True)
+            st = cursor_hooks_status()
+            self._cursor_hooks_installed = bool(st.get("installed"))
+            self.agent_gemini_btn.setText("断开 Cursor" if self._cursor_hooks_installed else "一键接入 Cursor")
+            if self._cursor_hooks_installed:
+                set_role(self.agent_msg, "good")
+                self.agent_msg.setText(f"✓ Cursor 钩子已写入 {st.get('path')}")
+            else:
+                set_role(self.agent_msg, "tiny")
+                self.agent_msg.setText("点击「一键接入」自动写入 ~/.cursor/hooks.json，保存后重启 Cursor 即可联动")
         else:
+            self.agent_gemini_btn.setVisible(False)
             set_role(self.agent_msg, "tiny")
             self.agent_msg.setText(f"本地接收地址：http://127.0.0.1:{self._agent_port()}/agent/event（仅限本机）")
 
@@ -3120,6 +3289,20 @@ class ProvidersPage(QWidget):
         self.agent_msg.setText("✓ 已复制配置到剪贴板")
 
     def _toggle_gemini_hooks(self):
+        kind = str(self.agent_kind.currentData() or "gemini_cli")
+        if kind == "cursor":
+            if getattr(self, "_cursor_hooks_installed", False):
+                fn = getattr(self.pet, "uninstall_cursor_hooks", None)
+                ok, path = fn() if callable(fn) else (False, "")
+                set_role(self.agent_msg, "sub" if ok else "warn")
+                self.agent_msg.setText("已移除 Cursor 钩子" if ok else "移除失败")
+            else:
+                fn = getattr(self.pet, "install_cursor_hooks", None)
+                ok, path = fn() if callable(fn) else (False, "")
+                set_role(self.agent_msg, "good" if ok else "warn")
+                self.agent_msg.setText(f"✓ 已自动写入 {path}" if ok else "写入失败")
+            self._refresh_agent_box()
+            return
         if getattr(self, "_gemini_hooks_installed", False):
             fn = getattr(self.pet, "uninstall_gemini_cli_hooks", None)
             ok, path = fn() if callable(fn) else (False, "")
@@ -3153,6 +3336,7 @@ class ProvidersPage(QWidget):
             self.master_box.setVisible(True)
             self.list_wrap.setVisible(False)
             self.ag_box.setVisible(True)
+            self.cp_box.setVisible(True)
             self.ds_box.setVisible(True)
             self.cu_box.setVisible(True)
             self.agent_box.setVisible(True)
@@ -3162,6 +3346,7 @@ class ProvidersPage(QWidget):
         self.list_wrap.setVisible(True)
         kind = focused_state.get("kind")
         self.ag_box.setVisible(kind == "antigravity")
+        self.cp_box.setVisible(kind == "copilot")
         self.ds_box.setVisible(kind == "deepseek")
         self.cu_box.setVisible(kind == "custom")
         self.agent_box.setVisible(False)
@@ -3170,6 +3355,9 @@ class ProvidersPage(QWidget):
         if kind == "deepseek" and focused_state.get("error_kind") in ("key", "nokey"):
             if not self.ds_box._expanded:
                 self.ds_box.set_expanded(True)
+        elif kind == "copilot" and focused_state.get("error_kind") in ("key", "nokey", "login"):
+            if not self.cp_box._expanded:
+                self.cp_box.set_expanded(True)
 
     @staticmethod
     def _short_state_badge(st):
@@ -3216,6 +3404,9 @@ class ProvidersPage(QWidget):
         ds_txt, ds_role = self._short_state_badge(by_id.get("deepseek"))
         self.ds_status_lab.setText(ds_txt)
         set_role(self.ds_status_lab, ds_role)
+        cp_txt, cp_role = self._short_state_badge(by_id.get("copilot"))
+        self.cp_status_lab.setText(cp_txt)
+        set_role(self.cp_status_lab, cp_role)
 
         custom_confs = [c for c in self._confs() if c.get("kind") == "custom"]
         c_sig = tuple((c["id"], c.get("name", ""), self._short_state_badge(by_id.get(c["id"]))) for c in custom_confs)
@@ -3250,6 +3441,7 @@ class ProvidersPage(QWidget):
     def refresh(self):
         from .providers import mask_api_key, win_value_text
         from .providers.antigravity import SECRET_NAME as AG_SECRET
+        from .providers.copilot import SECRET_NAME as CP_SECRET
         from .providers.deepseek import SECRET_NAME
         from .secret_store import WHERE_TEXT
         pet = self.pet
@@ -3290,6 +3482,36 @@ class ProvidersPage(QWidget):
                 src = ag_p.last_source if ag_p and ag_p.last_source else "本机自动读取 · 可选 Google 登录"
                 self.ag_info.setText(src)
                 self.ag_drop_btn.setEnabled(False)
+
+        has_cp = any(c["kind"] == "copilot" for c in self._confs())
+        if self.cp_on.isChecked() != has_cp:
+            self.cp_on.blockSignals(True)
+            self.cp_on.setChecked(has_cp)
+            self.cp_on.blockSignals(False)
+        raw_cp_tok = pet.secrets.get(CP_SECRET)
+        cp_saved = bool(raw_cp_tok)
+        cp_p = pet.providers.get("copilot")
+        cp_bits = []
+        if cp_saved:
+            cp_bits.append(f"手动 Token：{mask_api_key(raw_cp_tok)}")
+        elif cp_p and getattr(cp_p, "last_source", ""):
+            cp_bits.append(cp_p.last_source)
+        else:
+            cp_bits.append("自动扫描本机登录（apps.json / hosts.json / gh CLI）")
+        if cp_p and getattr(cp_p, "account_plan", ""):
+            cp_bits.append(cp_p.account_plan)
+        self.cp_info.setText(" · ".join(cp_bits))
+        self.cp_del_btn.setEnabled(cp_saved)
+
+        cp_st = next((s for s in all_states if s["id"] == "copilot"), None)
+        if self._cp_verifying and cp_st is not None:
+            if cp_st.get("ok") and cp_st.get("windows"):
+                self._cp_verifying = False
+                self._set_cp_msg(f"✓ 已连接 · {win_value_text(cp_st['windows'][0])}", "good")
+            elif cp_st.get("error_kind") in ("key", "login", "net", "server", "rate", "parse"):
+                self._cp_verifying = False
+                err_detail = cp_st.get("error_text") or cp_st.get("error") or "连接失败"
+                self._set_cp_msg(f"✗ {err_detail}", "warn")
 
         has_ds = any(c["kind"] == "deepseek" for c in self._confs())
         if self.ds_on.isChecked() != has_ds:
@@ -3745,6 +3967,27 @@ class SettingsPage(QWidget):
         tg.addWidget(self.theme_glass_dark, 1, 0)
         tg.addWidget(self.theme_glass_light, 1, 1)
         tb.addLayout(tg)
+
+        self.glass_opacity_wrap = QWidget()
+        self.glass_opacity_wrap.setAutoFillBackground(False)
+        go_row = QHBoxLayout(self.glass_opacity_wrap)
+        go_row.setContentsMargins(0, 2, 0, 2)
+        go_row.setSpacing(8)
+        go_row.addWidget(make_label("玻璃不透明度", "sub"))
+        self.glass_opacity_slider = QSlider(Qt.Horizontal)
+        self.glass_opacity_slider.setRange(GLASS_OPACITY_MIN, GLASS_OPACITY_MAX)
+        self.glass_opacity_slider.setSingleStep(1)
+        self.glass_opacity_slider.setPageStep(5)
+        self.glass_opacity_slider.setValue(get_glass_opacity())
+        self.glass_opacity_slider.setCursor(Qt.PointingHandCursor)
+        self.glass_opacity_slider.setToolTip("调节「玻璃深 / 玻璃浅」下所有浮窗的磨砂不透明度（越小越通透）")
+        self.glass_opacity_slider.valueChanged.connect(self._on_glass_opacity)
+        go_row.addWidget(self.glass_opacity_slider, 1)
+        self.glass_opacity_lab = make_label(f"{get_glass_opacity()}%", "tiny")
+        self.glass_opacity_lab.setMinimumWidth(40)
+        self.glass_opacity_lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        go_row.addWidget(self.glass_opacity_lab)
+        tb.addWidget(self.glass_opacity_wrap)
 
         row_mode = QHBoxLayout()
         row_mode.setSpacing(6)
@@ -4233,6 +4476,19 @@ class SettingsPage(QWidget):
     def _set_theme(self, mode):
         self._call("set_theme_mode", mode)
 
+    def _on_glass_opacity(self, val):
+        pct = int(val)
+        t = get_theme()
+        self.glass_opacity_lab.setText(f"{pct}%" if is_glass_theme(t) else f"{pct}%·玻璃")
+        fn = getattr(self.pet, "set_glass_opacity", None)
+        if callable(fn):
+            fn(pct)
+        else:
+            set_glass_opacity(pct)
+            win = self.window()
+            if win is not None and hasattr(win, "apply_theme"):
+                win.apply_theme(t)
+
     def _on_skin(self, _idx):
         sid = self.skin_cb.currentData()
         if sid:
@@ -4340,6 +4596,12 @@ class SettingsPage(QWidget):
         self.theme_dark.setChecked(t == "dark")
         self.theme_glass_dark.setChecked(t == "glass_dark")
         self.theme_glass_light.setChecked(t == "glass_light")
+        op = get_glass_opacity()
+        if self.glass_opacity_slider.value() != op:
+            self.glass_opacity_slider.blockSignals(True)
+            self.glass_opacity_slider.setValue(op)
+            self.glass_opacity_slider.blockSignals(False)
+        self.glass_opacity_lab.setText(f"{op}%" if is_glass_theme(t) else f"{op}%·玻璃")
         self.mode_compact_btn.setChecked(not self._wide)
         self.mode_wide_btn.setChecked(self._wide)
 
@@ -4945,7 +5207,7 @@ class UsagePanel(QWidget):
                 text = f"{icon} {clip(label, 8)}"
             elif n <= 6:
                 # 窄屏多平台时去掉前导符号，保留清晰可读的短平台名（避免出现 "* Clau.." 截断）
-                short_map = {"DeepSeek": "DS", "OpenRouter": "OR"}
+                short_map = {"DeepSeek": "DS", "OpenRouter": "OR", "Copilot": "CP"}
                 short = short_map.get(label, clip(label, 6))
                 text = short
             else:

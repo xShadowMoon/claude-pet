@@ -201,17 +201,74 @@ def _provider_state_map(providers):
     return out
 
 
+def _merge_agent_days(dst_days, src_days):
+    for dk, rec in (src_days or {}).items():
+        if not isinstance(rec, dict):
+            continue
+        cur = dst_days.setdefault(dk, {
+            "tokens": 0, "cost": 0.0, "in": 0, "out": 0, "cached": 0, "msgs": 0, "models": {}, "projects": {},
+        })
+        cur["tokens"] = int(cur.get("tokens", 0)) + int(rec.get("tokens") or 0)
+        cur["cost"] = round(float(cur.get("cost", 0.0)) + float(rec.get("cost") or 0.0), 6)
+        cur["in"] = int(cur.get("in", 0)) + int(rec.get("in") or 0)
+        cur["out"] = int(cur.get("out", 0)) + int(rec.get("out") or 0)
+        cur["cached"] = int(cur.get("cached", 0)) + int(rec.get("cached") or 0)
+        cur["msgs"] = int(cur.get("msgs", 0)) + int(rec.get("msgs") or 0)
+        for m, vals in (rec.get("models") or {}).items():
+            if isinstance(vals, (list, tuple)) and len(vals) >= 2:
+                mv = cur.setdefault("models", {}).setdefault(str(m), [0, 0.0, 0])
+                mv[0] += int(vals[0])
+                if len(vals) >= 3:
+                    mv[1] = round(mv[1] + float(vals[1]), 6)
+                    mv[2] += int(vals[2])
+                else:
+                    mv[2] += int(vals[1])
+        for p, vals in (rec.get("projects") or {}).items():
+            if isinstance(vals, (list, tuple)) and len(vals) >= 2:
+                pv = cur.setdefault("projects", {}).setdefault(str(p), [0, 0.0])
+                pv[0] += int(vals[0])
+                pv[1] = round(pv[1] + float(vals[1]), 6)
+
+
 def build_unified_stats(claude_local=None, codex_local=None, sync_store=None,
                         range_key="r30", trend_days=30, today=None,
-                        providers=None, gemini_local=None, webhook_usage=None):
+                        providers=None, gemini_local=None, webhook_usage=None,
+                        local_agents=None):
     """汇总全部平台的实时额度与历史用量，输出跨平台总览与按平台分块结构。"""
     today = today or datetime.date.today()
     c_snap = claude_local if isinstance(claude_local, dict) else {}
     x_snap = codex_local if isinstance(codex_local, dict) else {}
-    g_snap = gemini_local if isinstance(gemini_local, dict) else {}
-    wh_map = webhook_usage if isinstance(webhook_usage, dict) else {}
+    la_map = local_agents if isinstance(local_agents, dict) else {}
+    g_snap = gemini_local if isinstance(gemini_local, dict) else (la_map.get("gemini_cli") if isinstance(la_map.get("gemini_cli"), dict) else {})
+    wh_map = {}
+    for aid, ag in (webhook_usage or {}).items():
+        if isinstance(ag, dict):
+            wh_map[str(aid)] = {
+                "name": ag.get("name") or aid,
+                "days": {k: dict(v) for k, v in (ag.get("days") or {}).items() if isinstance(v, dict)},
+                "sessions": list(ag.get("sessions") or []),
+                "note": "通过通用 Agent 接口汇报",
+            }
+    # 合并零配置本地扫描的 OpenCode / Cline & Roo 日志
+    for aid, default_name, note in (
+        ("opencode", "OpenCode", "零配置自动汇总 OpenCode 本地日志"),
+        ("cline", "Cline / Roo", "零配置自动汇总 Cline / Roo Code 任务历史"),
+    ):
+        snap = la_map.get(aid)
+        if not isinstance(snap, dict) or not (snap.get("days") or snap.get("found")):
+            continue
+        entry = wh_map.setdefault(aid, {"name": default_name, "days": {}, "sessions": [], "note": note})
+        _merge_agent_days(entry["days"], snap.get("days") or {})
+        if snap.get("sessions"):
+            entry["sessions"] = list(snap.get("sessions") or [])
+        entry["note"] = note
+
     prov_states = _provider_state_map(providers)
-    ready = bool(c_snap.get("ready") or x_snap.get("ready") or g_snap.get("ready") or prov_states or sync_store is not None)
+    ready = bool(
+        c_snap.get("ready") or x_snap.get("ready") or g_snap.get("ready")
+        or any(isinstance(v, dict) and v.get("ready") for v in la_map.values())
+        or prov_states or sync_store is not None
+    )
 
     c_days = dict(c_snap.get("days") or _fallback_days_from_summary(c_snap, is_codex=False))
     x_days = dict(x_snap.get("days") or _fallback_days_from_summary(x_snap, is_codex=True))
@@ -784,11 +841,12 @@ def build_unified_stats(claude_local=None, codex_local=None, sync_store=None,
         if pid in ("claude", "codex", "antigravity") or kind in ("claude", "codex", "antigravity"):
             continue
         pname = str(st.get("name") or pid).replace(" (AG)", "").strip()
+        note_txt = "实时高级请求额度监控" if kind == "copilot" else "实时余额监控（接口不提供历史 Token 账单）"
         platform_sections.append({
             "id": pid,
             "kind": kind or "custom",
             "name": pname,
-            "icon": str(st.get("icon") or ("◆" if kind == "deepseek" else "▣")),
+            "icon": str(st.get("icon") or ("◆" if kind == "deepseek" else ("⌘" if kind == "copilot" else "▣"))),
             "color": provider_rgb(kind or pid),
             "tokens": 0,
             "cost": 0.0,
@@ -808,13 +866,17 @@ def build_unified_stats(claude_local=None, codex_local=None, sync_store=None,
             "projects": [],
             "devices": [],
             "sessions": [],
-            "note": "实时余额监控（接口不提供历史 Token 账单）",
+            "note": note_txt,
         })
 
-    # 5) 通用 Webhook / CLI 自助接入的外部 Agent 区块
+    # 5) 零配置本地 Agent（OpenCode / Cline & Roo）与通用 Webhook / CLI 自助接入区块
     for aid, (ag, s_ag) in wh_summaries.items():
         meta = AGENT_META.get(aid, (ag.get("name") or aid, "🔌", (184, 140, 242)))
         ag_tok = int(s_ag["tokens"])
+        ag_in = int(s_ag.get("in") or 0)
+        ag_out = int(s_ag.get("out") or 0)
+        ag_cr = int(s_ag.get("cached") or 0)
+        ag_sessions = list(ag.get("sessions") or [])
         platform_sections.append({
             "id": f"agent:{aid}",
             "kind": "agent",
@@ -825,13 +887,13 @@ def build_unified_stats(claude_local=None, codex_local=None, sync_store=None,
             "cost": float(s_ag["cost"]),
             "share": (ag_tok / grand_tokens) if grand_tokens > 0 else 0.0,
             "msgs": int(s_ag["msgs"]),
-            "nsessions": 0,
-            "in": 0,
-            "out": 0,
-            "cr": 0,
+            "nsessions": len(ag_sessions),
+            "in": max(0, ag_in - ag_cr),
+            "out": ag_out,
+            "cr": ag_cr,
             "cw": 0,
             "reasoning": 0,
-            "cache_hit": None,
+            "cache_hit": (ag_cr / ag_in) if ag_in > 0 else None,
             "quota_windows": [],
             "quota_error": "",
             "quota_error_kind": "",
@@ -846,8 +908,8 @@ def build_unified_stats(claude_local=None, codex_local=None, sync_store=None,
                 for p in s_ag["projects"][:4]
             ],
             "devices": [],
-            "sessions": [],
-            "note": "通过通用 Agent 接口汇报",
+            "sessions": ag_sessions[:4],
+            "note": str(ag.get("note") or "通过通用 Agent 接口汇报"),
         })
 
     return {

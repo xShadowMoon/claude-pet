@@ -413,8 +413,15 @@ def apply_glass_effect(hwnd, mode="none", rect=None, radius=16):
         gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 
         if mode in ("glass_dark", "glass_light"):
-            # AABBGGRR 格式：轻透明染色让底层桌面透出细腻真实磨砂感，Qt 自绘层再叠半透明液态玻璃与高光边
-            tint = 0x1E1C140E if mode == "glass_dark" else 0x2CFFF9F4
+            # AABBGGRR 格式：轻透明染色随用户滑块联动，让底层桌面透出细腻真实磨砂感
+            from .common import get_glass_opacity
+            op = get_glass_opacity() / 100.0
+            if mode == "glass_dark":
+                ta = max(10, min(88, int(round(op * 58))))
+                tint = (ta << 24) | 0x1C140E
+            else:
+                ta = max(14, min(110, int(round(op * 84))))
+                tint = (ta << 24) | 0xFFF9F4
             if rect is not None:
                 x, y, w, h = [int(v) for v in rect]
                 r = max(2, int(radius) * 2)
