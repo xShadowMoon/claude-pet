@@ -179,9 +179,18 @@ class Pet(QWidget):
         self.skin = str(st.value("skin", "default") or "default")
         self.theme = set_theme(st.value("theme", "light"))
         self.glass_opacity = set_glass_opacity(st.value("glass_opacity", GLASS_OPACITY_DEFAULT))
+        self.dialogue_pack = str(st.value("dialogue_pack", "default") or "default")
+        self.quiet_hours_on = st.value("quiet_hours_on", False, type=bool)
+        self.quiet_start_hour = int(st.value("quiet_start_hour", 23) or 23) % 24
+        self.quiet_end_hour = int(st.value("quiet_end_hour", 8) or 8) % 24
+        self.sound_done_path = str(st.value("sound_done_path", "") or "")
+        self.sound_waiting_path = str(st.value("sound_waiting_path", "") or "")
         self.boss_key = str(st.value("hotkey_boss", "Alt+Shift+P") or "")
         self.dnd_key = str(st.value("hotkey_dnd", "Alt+Shift+D") or "")
+        self.pet_hide_key = str(st.value("hotkey_pet_hide", "") or "")
+        self.theme_key = str(st.value("hotkey_theme", "") or "")
         self._boss_hidden = False
+        self._pet_only_hidden = False
         set_proxy(st.value("proxy_url", ""))
         self._paint_sig = None
         self._update_status_text = ""
@@ -384,6 +393,15 @@ class Pet(QWidget):
         if self.tray is not None:
             self._update_tray(force_tip=True)
 
+    def _resolve_dialogue(self, event_name="", state_name="", default_bubble=None):
+        from . import dialogue
+        return dialogue.resolve_bubble(
+            getattr(self, "dialogue_pack", "default"),
+            event_name=event_name,
+            state_name=state_name,
+            default_bubble=default_bubble,
+        )
+
     def set_base_state(self, name, bubble=None, bubble_ms=5200):
         if name not in STATES:
             return
@@ -392,7 +410,7 @@ class Pet(QWidget):
             self.walk_target = None
         if time.time() >= self._overlay_until:
             self._apply_state(name)
-        text = bubble if bubble is not None else STATES[name].get("bubble")
+        text = bubble if bubble is not None else self._resolve_dialogue(state_name=name, default_bubble=STATES[name].get("bubble"))
         if text:
             self.say(text, bubble_ms)
 
@@ -403,7 +421,7 @@ class Pet(QWidget):
         self._overlay_until = time.time() + hold / 1000.0
         self.walk_target = None
         self._apply_state(name)
-        text = bubble if bubble is not None else STATES[name].get("bubble")
+        text = bubble if bubble is not None else self._resolve_dialogue(state_name=name, default_bubble=STATES[name].get("bubble"))
         if text:
             self.say(text, max(hold, 5200), sub=sub)
 
@@ -419,7 +437,8 @@ class Pet(QWidget):
             self.play_once(name, f"动作预览：{label}", hold_ms=3200)
 
     def say(self, text, duration_ms=5200, sub=None):
-        if not self.bubble_on or not text or self.card.isVisible():
+        if (not self.bubble_on or not text or self.card.isVisible()
+                or getattr(self, "_boss_hidden", False) or getattr(self, "_pet_only_hidden", False)):
             self.bubble.dismiss()
             return
         self.bubble.say(text, duration_ms, sub=sub)
@@ -495,9 +514,11 @@ class Pet(QWidget):
         custom = (data.get("text") or "").strip()
         if custom:
             bubble = clip(custom, 60)
-
-        if name == "session_start" and not from_hook:
+        elif name == "session_start" and not from_hook:
             bubble = "桌宠上线啦"
+        else:
+            fallback = bubble if bubble is not None else STATES.get(rule["state"], {}).get("bubble")
+            bubble = self._resolve_dialogue(event_name=name, state_name=rule["state"], default_bubble=fallback)
 
         if rule.get("kind") == "once":
             reset = rule.get("reset_base")
@@ -1676,14 +1697,117 @@ class Pet(QWidget):
             self.reset_position()
             self.say("刚才跑出屏幕了，我回来啦", 3000)
 
+    def is_quiet_now(self, now=None):
+        from . import dialogue
+        hour = time.localtime(now).tm_hour if now is not None else time.localtime().tm_hour
+        return dialogue.is_in_quiet_hours(
+            hour=hour,
+            enabled=bool(getattr(self, "quiet_hours_on", False)),
+            start_hour=int(getattr(self, "quiet_start_hour", 23)),
+            end_hour=int(getattr(self, "quiet_end_hour", 8)),
+        )
+
     def _beep(self, kind):
-        if not self.sound_on or self.dnd or not sys.platform.startswith("win"):
+        if not self.sound_on or self.dnd or self.is_quiet_now() or not sys.platform.startswith("win"):
             return
         try:
             import winsound
+            custom = self.sound_waiting_path if kind == "waiting" else self.sound_done_path
+            if custom and os.path.isfile(custom):
+                winsound.PlaySound(custom, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                return
             winsound.MessageBeep(0x40 if kind == "waiting" else 0x0)
         except Exception:
             pass
+
+    def test_sound(self, kind="done"):
+        if not sys.platform.startswith("win"):
+            self.say("提示音仅在 Windows 系统播放", 3000)
+            return
+        try:
+            import winsound
+            custom = self.sound_waiting_path if kind == "waiting" else self.sound_done_path
+            if custom and os.path.isfile(custom):
+                winsound.PlaySound(custom, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                return
+            winsound.MessageBeep(0x40 if kind == "waiting" else 0x0)
+        except Exception:
+            pass
+
+    def choose_custom_sound(self, kind="done"):
+        title = "选择等待审批提示音 (.wav)" if kind == "waiting" else "选择任务完成提示音 (.wav)"
+        path, _ = QFileDialog.getOpenFileName(self.panel or self, title, "", "WAV 音频 (*.wav)")
+        if not path:
+            return False
+        if kind == "waiting":
+            self.sound_waiting_path = path
+            self.settings.setValue("sound_waiting_path", path)
+        else:
+            self.sound_done_path = path
+            self.settings.setValue("sound_done_path", path)
+        self.test_sound(kind)
+        if self.panel is not None:
+            self.panel.refresh()
+        return True
+
+    def clear_custom_sound(self, kind="done"):
+        if kind == "waiting":
+            self.sound_waiting_path = ""
+            self.settings.setValue("sound_waiting_path", "")
+        else:
+            self.sound_done_path = ""
+            self.settings.setValue("sound_done_path", "")
+        if self.panel is not None:
+            self.panel.refresh()
+
+    def set_quiet_hours(self, enabled=None, start_hour=None, end_hour=None):
+        if enabled is not None:
+            self.quiet_hours_on = bool(enabled)
+            self.settings.setValue("quiet_hours_on", self.quiet_hours_on)
+        if start_hour is not None:
+            self.quiet_start_hour = int(start_hour) % 24
+            self.settings.setValue("quiet_start_hour", self.quiet_start_hour)
+        if end_hour is not None:
+            self.quiet_end_hour = int(end_hour) % 24
+            self.settings.setValue("quiet_end_hour", self.quiet_end_hour)
+        if self.panel is not None:
+            self.panel.refresh()
+
+    def set_dialogue_pack(self, pack_id):
+        pid = str(pack_id or "default").strip().lower()
+        self.dialogue_pack = pid
+        self.settings.setValue("dialogue_pack", pid)
+        sample = self._resolve_dialogue(event_name="wave", state_name="wave", default_bubble="台词性格已切换~")
+        self.play_once("wave", sample, hold_ms=2600)
+        if self.panel is not None:
+            self.panel.refresh()
+
+    def import_dialogue_pack_interactive(self):
+        from PySide6.QtWidgets import QMessageBox
+        from . import dialogue
+        path, _ = QFileDialog.getOpenFileName(self.panel or self, "导入自定义台词包 JSON", "", "JSON 文件 (*.json)")
+        if not path:
+            return False
+        try:
+            raw = load_json(path, None)
+            count = dialogue.save_custom_pack(raw)
+        except Exception as exc:
+            QMessageBox.warning(self.panel or self, "导入失败", f"自定义台词包无效：{exc}")
+            return False
+        self.set_dialogue_pack("custom")
+        self.say(f"已导入自定义台词包（{count} 条台词）", 4000)
+        return True
+
+    def export_dialogue_template_interactive(self):
+        from . import dialogue
+        path, _ = QFileDialog.getSaveFileName(self.panel or self, "导出台词包模板", "hanaki-dialogue-template.json", "JSON 文件 (*.json)")
+        if not path:
+            return False
+        if not path.lower().endswith(".json"):
+            path += ".json"
+        dialogue.export_dialogue_template(path)
+        self.say("已导出台词包模板，修改后点「导入 JSON」即可生效", 4500)
+        return True
 
     # ==================================================================
     # 本地感知：不靠 Claude Code，只看你在不在、电脑忙不忙
@@ -1699,11 +1823,11 @@ class Pet(QWidget):
             if event is None:
                 continue
 
-            # 久坐和深夜是提醒，什么时候都可以说
+            # 久坐和深夜是提醒，什么时候都可以说（勿扰或定时静音时段除外）
             if event in ("stretch", "late"):
                 if event == "stretch" and not self.sit_reminder_on:
                     continue
-                if self._dragging or self.dnd:
+                if self._dragging or self.dnd or self.is_quiet_now(now):
                     continue
                 self.trigger(event, {}, from_hook=False)
                 continue
@@ -2229,7 +2353,7 @@ class Pet(QWidget):
         act.triggered.connect(self.show_stats)
         menu.addAction(act)
         from .common import THEME_LABELS, THEME_ORDER
-        theme_menu = menu.addMenu("主题风格")
+        theme_menu = menu.addMenu(f"主题风格（{THEME_LABELS.get(get_theme(), get_theme())}）")
         t_grp = QActionGroup(theme_menu)
         t_grp.setExclusive(True)
         for tk in THEME_ORDER:
@@ -2239,6 +2363,22 @@ class Pet(QWidget):
             ta.triggered.connect(lambda _=False, k=tk: self.set_theme_mode(k))
             t_grp.addAction(ta)
             theme_menu.addAction(ta)
+        theme_menu.addSeparator()
+        next_t = QAction("快速切下一套主题", theme_menu)
+        next_t.triggered.connect(self.cycle_theme_quick)
+        theme_menu.addAction(next_t)
+
+        pet_hide_act = QAction("仅隐藏桌宠（保留灵动岛）", menu)
+        pet_hide_act.setCheckable(True)
+        pet_hide_act.setChecked(bool(getattr(self, "_pet_only_hidden", False)))
+        pet_hide_act.triggered.connect(lambda checked=False: self.set_pet_only_hidden(checked))
+        menu.addAction(pet_hide_act)
+
+        dnd_act = QAction("勿扰静音", menu)
+        dnd_act.setCheckable(True)
+        dnd_act.setChecked(bool(self.dnd))
+        dnd_act.triggered.connect(lambda _=False: self.toggle_dnd_quick())
+        menu.addAction(dnd_act)
         menu.addSeparator()
 
         act_menu = menu.addMenu("切换动作")
@@ -2264,6 +2404,12 @@ class Pet(QWidget):
             sgroup.addAction(act)
             skin_menu.addAction(act)
         skin_menu.addSeparator()
+        act = QAction("导入皮肤包 (.petpkg / .zip)…", skin_menu)
+        act.triggered.connect(self.import_skin_package_interactive)
+        skin_menu.addAction(act)
+        act = QAction("导出当前皮肤包…", skin_menu)
+        act.triggered.connect(lambda _=False: self.export_skin_package_interactive())
+        skin_menu.addAction(act)
         act = QAction("导入 AI 精灵表为新皮肤…", skin_menu)
         act.triggered.connect(self.import_sprite_sheet)
         skin_menu.addAction(act)
@@ -2656,16 +2802,78 @@ class Pet(QWidget):
                 self.reload_assets(quiet=True)
                 self.say(f"保存失败：{err}", 5000)
 
+    def export_skin_package_interactive(self, skin_id=None):
+        from PySide6.QtWidgets import QMessageBox
+        from .animator import export_skin_package, sanitize_skin_name
+        sid = skin_id or self.anim.active_skin_id()
+        label = next((s["label"] for s in self.anim.available_skins() if s["id"] == sid), "Hanaki")
+        safe = sanitize_skin_name(label) or "Hanaki"
+        default_name = f"claude-pet-skin-{safe}.petpkg"
+        path, _ = QFileDialog.getSaveFileName(
+            self.panel or self,
+            "导出可分享皮肤包",
+            default_name,
+            "Claude Pet 皮肤包 (*.petpkg);;ZIP 压缩包 (*.zip)",
+        )
+        if not path:
+            return False
+        if not path.lower().endswith((".petpkg", ".zip")):
+            path += ".petpkg"
+        try:
+            manifest = export_skin_package(sid, path, ASSET_DIR, DEFAULT_ASSET_DIR)
+        except Exception as exc:
+            QMessageBox.warning(self.panel or self, "导出失败", f"导出皮肤包失败：{exc}")
+            return False
+        self.say(f"已导出皮肤包「{manifest.get('name', label)}」（{len(manifest.get('files') or [])} 个动作）", 4500)
+        return True
+
+    def import_skin_package_interactive(self):
+        from PySide6.QtWidgets import QMessageBox
+        from .animator import import_skin_package
+        path, _ = QFileDialog.getOpenFileName(
+            self.panel or self,
+            "选择要导入的皮肤包",
+            "",
+            "皮肤包 (*.petpkg *.zip)",
+        )
+        if not path:
+            return False
+        try:
+            self.anim.release()
+            res = import_skin_package(path, ASSET_DIR)
+            self.set_skin(res["skin_id"], quiet=True)
+        except Exception as exc:
+            self.reload_assets(quiet=True)
+            QMessageBox.warning(self.panel or self, "导入失败", f"导入皮肤包失败：{exc}")
+            return False
+        self.play_once("cheer", f"已导入皮肤「{res['name']}」（{res['files']} 个动作）", hold_ms=3600)
+        return True
+
     def import_dropped_path(self, path):
-        """拖拽文件夹 / 精灵表 / 单张 GIF 或图片到桌宠或设置页，自动识别并换皮。"""
+        """拖拽文件夹 / 皮肤包(.petpkg/.zip) / 精灵表 / 单张 GIF 或图片到桌宠或设置页，自动识别并换皮。"""
         import shutil
         from . import sprite_slicer
-        from .animator import (ASSET_EXTS, PRESET_PREFIX, SKIN_DEFAULT, SKIN_SLOTS, SKINS_SUBDIR,
-                               clone_skin, unique_skin_name)
+        from .animator import (ASSET_EXTS, PRESET_PREFIX, SKIN_DEFAULT, SKIN_PKG_EXTS, SKIN_SLOTS,
+                               SKINS_SUBDIR, clone_skin, import_skin_package, unique_skin_name)
 
         p = str(path or "").strip()
         if not p or not os.path.exists(p):
             return False, "找不到拖入的文件"
+
+        # 0. 拖入 .petpkg / .zip 皮肤包 -> 一键安全校验并切换皮肤
+        if os.path.isfile(p) and p.lower().endswith(SKIN_PKG_EXTS):
+            try:
+                self.anim.release()
+                res = import_skin_package(p, ASSET_DIR)
+                self.set_skin(res["skin_id"], quiet=True)
+                msg = f"已导入皮肤包「{res['name']}」（{res['files']} 个素材）"
+                self.play_once("cheer", msg, hold_ms=3600)
+                return True, msg
+            except Exception as err:
+                self.reload_assets(quiet=True)
+                msg = f"导入皮肤包失败：{err}"
+                self.say(msg, 5000)
+                return False, msg
 
         # 1. 拖入文件夹 -> 导入为新自定义皮肤
         if os.path.isdir(p):
@@ -2699,7 +2907,7 @@ class Pet(QWidget):
 
         low = p.lower()
         if not low.endswith((".gif", ".png", ".webp", ".jpg", ".jpeg", ".bmp")):
-            msg = "仅支持拖入精灵表图片、GIF 动图或皮肤文件夹"
+            msg = "仅支持拖入 .petpkg / .zip 皮肤包、精灵表图片、GIF 动图或皮肤文件夹"
             self.say(msg, 4000)
             return False, msg
 
@@ -2859,16 +3067,23 @@ class Pet(QWidget):
         """生成可安全发给 GitHub Issue 的脱敏诊断文本。"""
         import platform
         import shutil
-        from . import install_hooks
+        from . import agent_stats, install_hooks
 
         st = install_hooks.hooks_status()
+        gem_st = agent_stats.gemini_hooks_status()
+        cur_st = agent_stats.cursor_hooks_status()
         mode = "portable" if getattr(sys, "frozen", False) else "source"
+        la = getattr(self, "local_agents", None) or {}
+        la_found = [k for k, v in la.items() if isinstance(v, dict) and v.get("found")]
         lines = [
             f"Claude Pet v{APP_VERSION} ({mode})",
             f"OS: {platform.platform()} | Python: {sys.version.split()[0]}",
             f"Skin: {self.anim.active_skin_id()} | Port: {self.port} | curl: {bool(shutil.which('curl'))}",
+            f"Theme: {get_theme()} (glass_opacity={getattr(self, 'glass_opacity', 52)}%) | Dialogue: {getattr(self, 'dialogue_pack', 'default')}",
+            f"Quiet hours: enabled={getattr(self, 'quiet_hours_on', False)} ({getattr(self, 'quiet_start_hour', 23):02d}:00-{getattr(self, 'quiet_end_hour', 8):02d}:00)",
             f"Claude hooks: installed={st.get('installed')} count={st.get('count')} path_matches={st.get('path_matches')}",
-            f"Codex enabled: {self.codex_on} | Theme: {get_theme()}",
+            f"Gemini CLI hooks: installed={gem_st.get('installed')} | Cursor hooks: installed={cur_st.get('installed')}",
+            f"Codex enabled: {self.codex_on} | Local agents detected: {', '.join(la_found) or 'none'}",
         ]
         prov_lines = []
         for pid, p in getattr(self, "providers", {}).items():
@@ -2889,6 +3104,13 @@ class Pet(QWidget):
             except Exception:
                 pass
         return self.redact_diagnostic_text("\n".join(lines))
+
+    def copy_diagnostic_report(self):
+        """一键复制脱敏诊断报告到剪贴板，方便反馈排障。"""
+        report = self.build_diagnostic_report()
+        QApplication.clipboard().setText(report)
+        self.say("已复制脱敏诊断报告（已自动隐藏全部密钥）", 4500)
+        return report
 
     def run_self_check_gui(self):
         import shutil
@@ -3313,6 +3535,8 @@ class Pet(QWidget):
             return
         self.hotkeys.register("boss", self.boss_key, self.toggle_boss_hide)
         self.hotkeys.register("dnd", self.dnd_key, self.toggle_dnd_quick)
+        self.hotkeys.register("pet_hide", self.pet_hide_key, self.toggle_pet_only_hide)
+        self.hotkeys.register("theme", self.theme_key, self.cycle_theme_quick)
 
     def set_hotkey(self, kind, spec):
         spec = str(spec or "").strip()
@@ -3324,6 +3548,14 @@ class Pet(QWidget):
             self.dnd_key = spec
             self.settings.setValue("hotkey_dnd", spec)
             ok, msg = self.hotkeys.register("dnd", spec, self.toggle_dnd_quick)
+        elif kind == "pet_hide":
+            self.pet_hide_key = spec
+            self.settings.setValue("hotkey_pet_hide", spec)
+            ok, msg = self.hotkeys.register("pet_hide", spec, self.toggle_pet_only_hide)
+        elif kind == "theme":
+            self.theme_key = spec
+            self.settings.setValue("hotkey_theme", spec)
+            ok, msg = self.hotkeys.register("theme", spec, self.cycle_theme_quick)
         else:
             return False, "未知快捷键类型"
         if not ok and spec:
@@ -3348,11 +3580,42 @@ class Pet(QWidget):
             self.hide()
         else:
             self._boss_hidden = False
-            self.show()
-            self.raise_()
+            if not getattr(self, "_pet_only_hidden", False):
+                self.show()
+                self.raise_()
             if getattr(self, "strip", None) is not None:
                 self.strip.apply_visibility()
-            self.say("我回来啦~", 2500)
+            if not getattr(self, "_pet_only_hidden", False):
+                self.say("我回来啦~", 2500)
+
+    def set_pet_only_hidden(self, hidden):
+        """仅隐藏桌宠角色本体（保留顶部灵动岛和看板入口，开会/写文档更清爽）。"""
+        want = bool(hidden)
+        self._pet_only_hidden = want
+        if want:
+            self.bubble.dismiss()
+            self.hud.hide()
+            self.hide()
+        else:
+            self._boss_hidden = False
+            self.show()
+            self.raise_()
+            self.say("我出来啦~", 2200)
+        if getattr(self, "strip", None) is not None and not self._boss_hidden:
+            self.strip.apply_visibility()
+        if self.panel is not None and self.panel.isVisible():
+            self.panel.refresh()
+
+    def toggle_pet_only_hide(self):
+        self.set_pet_only_hidden(not getattr(self, "_pet_only_hidden", False))
+
+    def cycle_theme_quick(self):
+        """托盘或全局快捷键快速循环切换 4 套主题（浅粉 / 暗夜粉 / 玻璃深 / 玻璃浅）。"""
+        from .common import THEME_LABELS, next_theme
+        nxt = next_theme(get_theme())
+        self.set_theme_mode(nxt)
+        self.say(f"已切换主题：{THEME_LABELS.get(nxt, nxt)}", 2200)
+        return nxt
 
     def toggle_dnd_quick(self):
         """快捷切换勿扰模式，共享屏幕或开会时一键静音。"""
@@ -3430,14 +3693,23 @@ class Pet(QWidget):
                 self._apply_state(self.state, force=True)
             QMessageBox.warning(self.panel or self, "导入失败", f"备份恢复失败：{exc}")
             return False
-        # 立即热重载主题、皮肤、来源与快捷键
+        # 立即热重载主题、玻璃透明度、台词/静音时段、皮肤、来源与快捷键
         new_theme = str(self.settings.value("theme", self.theme) or "light")
         self.set_theme_mode(new_theme)
+        self.set_glass_opacity(self.settings.value("glass_opacity", self.glass_opacity))
+        self.dialogue_pack = str(self.settings.value("dialogue_pack", "default") or "default")
+        self.quiet_hours_on = self.settings.value("quiet_hours_on", False, type=bool)
+        self.quiet_start_hour = int(self.settings.value("quiet_start_hour", 23) or 23) % 24
+        self.quiet_end_hour = int(self.settings.value("quiet_end_hour", 8) or 8) % 24
+        self.sound_done_path = str(self.settings.value("sound_done_path", "") or "")
+        self.sound_waiting_path = str(self.settings.value("sound_waiting_path", "") or "")
         new_skin = str(self.settings.value("skin", self.skin) or "default")
         self.set_skin(new_skin)
         self.rebuild_providers()
         self.boss_key = str(self.settings.value("hotkey_boss", self.boss_key) or "")
         self.dnd_key = str(self.settings.value("hotkey_dnd", self.dnd_key) or "")
+        self.pet_hide_key = str(self.settings.value("hotkey_pet_hide", self.pet_hide_key) or "")
+        self.theme_key = str(self.settings.value("hotkey_theme", self.theme_key) or "")
         self._apply_hotkeys()
         if self.panel is not None:
             self.panel.refresh()

@@ -233,6 +233,110 @@ def skin_dir_for(skin_id, asset_dir, default_dir=None):
     return default_dir
 
 
+SKIN_PKG_EXTS = (".petpkg", ".zip")
+
+
+def _safe_zip_member(name):
+    import posixpath
+    if not name or "\\" in name or name.startswith("/") or name.startswith("~"):
+        return False
+    if ":" in name.split("/")[0]:
+        return False
+    norm = posixpath.normpath(name)
+    if norm in (".", "..") or norm.startswith("../") or norm.startswith("/"):
+        return False
+    return True
+
+
+def export_skin_package(skin_id, dest_path, asset_dir, default_dir=None, author=""):
+    """将指定皮肤（支持内置 Hanaki、预设或自定义皮肤）打包为可分享的 .petpkg / .zip 皮肤包。"""
+    import json
+    import time
+    import zipfile
+    from .common import APP_VERSION
+
+    src_dir = skin_dir_for(skin_id, asset_dir, default_dir)
+    files = _list_asset_files(src_dir)
+    if not files:
+        raise FileNotFoundError("当前皮肤目录中没有可导出的动作素材")
+
+    skins = {s["id"]: s for s in list_skins(asset_dir, default_dir)}
+    meta = skins.get(skin_id, {})
+    label = str(meta.get("label") or os.path.basename(src_dir) or "Hanaki").strip()
+
+    dest_path = os.path.abspath(str(dest_path))
+    os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
+    manifest = {
+        "app": "claude-pet",
+        "format": "skin-pack-v1",
+        "pet_version": APP_VERSION,
+        "name": label,
+        "author": str(author or "").strip(),
+        "created_at": int(time.time()),
+        "files": files,
+    }
+    with zipfile.ZipFile(dest_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("skin.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        for fname in files:
+            zf.write(os.path.join(src_dir, fname), fname)
+    return manifest
+
+
+def import_skin_package(pkg_path, asset_dir, preferred_name=""):
+    """安全校验并导入 .petpkg / .zip 皮肤包到 assets/skins/<name>/，返回 skin_id 与清单。"""
+    import json
+    import zipfile
+
+    if not pkg_path or not os.path.isfile(pkg_path):
+        raise FileNotFoundError("找不到皮肤包文件")
+
+    manifest = {}
+    asset_entries = []
+    with zipfile.ZipFile(pkg_path, "r") as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            raw_name = info.filename.replace("\\", "/")
+            if not _safe_zip_member(raw_name):
+                raise ValueError(f"皮肤包包含不安全路径：{info.filename}")
+            base = os.path.basename(raw_name)
+            low = base.lower()
+            if low == "skin.json":
+                try:
+                    parsed = json.loads(zf.read(info).decode("utf-8", "ignore"))
+                    if isinstance(parsed, dict):
+                        manifest = parsed
+                except ValueError:
+                    manifest = {}
+            elif low.endswith(ASSET_EXTS) and not base.startswith("."):
+                asset_entries.append((info, base))
+
+        if not asset_entries:
+            raise ValueError("压缩包内未找到可用的 .gif / .png / .webp 动作素材")
+
+        raw_title = preferred_name or manifest.get("name") or os.path.splitext(os.path.basename(pkg_path))[0]
+        skin_name = unique_skin_name(asset_dir, raw_title)
+        dst_dir = os.path.join(asset_dir, SKINS_SUBDIR, skin_name)
+        os.makedirs(dst_dir, exist_ok=True)
+        written = 0
+        seen = set()
+        for info, base in asset_entries:
+            safe_base = sanitize_skin_name(os.path.splitext(base)[0]) + os.path.splitext(base)[1].lower()
+            if not safe_base or safe_base in seen:
+                continue
+            seen.add(safe_base)
+            with open(os.path.join(dst_dir, safe_base), "wb") as out:
+                out.write(zf.read(info))
+            written += 1
+
+    return {
+        "skin_id": f"{SKINS_SUBDIR}/{skin_name}",
+        "name": skin_name,
+        "files": written,
+        "manifest": manifest,
+    }
+
+
 class Animator:
     def __init__(self, asset_dir, fallback_dir=None, pixel_sharp=True, skin=None):
         self.asset_dir = asset_dir

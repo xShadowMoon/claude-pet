@@ -684,6 +684,31 @@ class UnifiedStatsPage(QWidget):
         kb.addLayout(self.kpi_grid)
         self.kpi_sub_lab = _lab("", "tiny", wrap=True)
         kb.addWidget(self.kpi_sub_lab)
+
+        exp_row = QHBoxLayout()
+        exp_row.setContentsMargins(0, 2, 0, 0)
+        exp_row.setSpacing(5)
+        self.export_msg_lab = _lab("", "tiny")
+        exp_row.addWidget(self.export_msg_lab, 1)
+        self.export_csv_btn = QPushButton("CSV")
+        self.export_csv_btn.setObjectName("miniPill")
+        self.export_csv_btn.setCursor(Qt.PointingHandCursor)
+        self.export_csv_btn.setToolTip("导出当前周期统计为 Excel 友好的 CSV 账单")
+        self.export_csv_btn.clicked.connect(self._export_csv)
+        exp_row.addWidget(self.export_csv_btn)
+        self.export_json_btn = QPushButton("JSON")
+        self.export_json_btn.setObjectName("miniPill")
+        self.export_json_btn.setCursor(Qt.PointingHandCursor)
+        self.export_json_btn.setToolTip("导出当前周期统计为结构化 JSON")
+        self.export_json_btn.clicked.connect(self._export_json)
+        exp_row.addWidget(self.export_json_btn)
+        self.export_png_btn = QPushButton("🖼 分享卡片")
+        self.export_png_btn.setObjectName("miniPill")
+        self.export_png_btn.setCursor(Qt.PointingHandCursor)
+        self.export_png_btn.setToolTip("生成精美主题适配 PNG 账单卡片，同时复制到剪贴板")
+        self.export_png_btn.clicked.connect(self._export_share_card)
+        exp_row.addWidget(self.export_png_btn)
+        kb.addLayout(exp_row)
         ov_lay.addWidget(self.kpi_box)
 
         # 2. 活跃热力图（Tokens / 费用 切换）
@@ -1047,3 +1072,62 @@ class UnifiedStatsPage(QWidget):
             row.addWidget(_lab(clip(label_map[k], 24), "sub"), 1)
             row.addWidget(_lab(f"{fmt(v)}  {sh:.1f}%", "sub"))
             self.legend_lay.addLayout(row)
+
+    def _export_csv(self):
+        from PySide6.QtWidgets import QFileDialog
+        from . import reports
+        default_name = f"claude-pet-usage-{self._period}-{datetime.date.today().isoformat()}.csv"
+        path, _ = QFileDialog.getSaveFileName(self, "导出 CSV 用量报告", default_name, "CSV 表格 (*.csv)")
+        if not path:
+            return False
+        if not path.lower().endswith(".csv"):
+            path += ".csv"
+        try:
+            reports.export_stats_csv(self._snapshot(), path, range_key=self._period)
+            self.export_msg_lab.setText("✓ 已导出 CSV 账单")
+            return True
+        except Exception as exc:
+            self.export_msg_lab.setText(f"导出失败：{exc}")
+            return False
+
+    def _export_json(self):
+        from PySide6.QtWidgets import QFileDialog
+        from . import reports
+        default_name = f"claude-pet-usage-{self._period}-{datetime.date.today().isoformat()}.json"
+        path, _ = QFileDialog.getSaveFileName(self, "导出 JSON 用量数据", default_name, "JSON 文件 (*.json)")
+        if not path:
+            return False
+        if not path.lower().endswith(".json"):
+            path += ".json"
+        try:
+            reports.export_stats_json(self._snapshot(), path, range_key=self._period)
+            self.export_msg_lab.setText("✓ 已导出 JSON 数据")
+            return True
+        except Exception as exc:
+            self.export_msg_lab.setText(f"导出失败：{exc}")
+            return False
+
+    def _export_share_card(self):
+        from PySide6.QtWidgets import QApplication, QFileDialog
+        from . import reports
+        uni = self._snapshot()
+        anim = getattr(self.pet, "anim", None)
+        pet_name = "Hanaki"
+        if anim and hasattr(anim, "available_skins") and hasattr(anim, "active_skin_id"):
+            cur = anim.active_skin_id()
+            for s in anim.available_skins():
+                if s.get("id") == cur:
+                    pet_name = str(s.get("label") or "Hanaki")
+                    break
+        img = reports.render_usage_report_image(uni, range_key=self._period, pet_name=pet_name)
+        QApplication.clipboard().setImage(img)
+        default_name = f"claude-pet-report-{self._period}-{datetime.date.today().isoformat()}.png"
+        path, _ = QFileDialog.getSaveFileName(self, "保存分享卡片 PNG（已复制到剪贴板）", default_name, "PNG 图片 (*.png)")
+        if path:
+            if not path.lower().endswith(".png"):
+                path += ".png"
+            img.save(path, "PNG")
+            self.export_msg_lab.setText("✓ 已保存 PNG 并复制到剪贴板")
+        else:
+            self.export_msg_lab.setText("✓ 分享卡片已复制到剪贴板，可直接粘贴")
+        return True

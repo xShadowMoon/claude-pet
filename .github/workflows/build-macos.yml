@@ -1,0 +1,53 @@
+name: Build macOS Package (On-Demand)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version label (defaults to APP_VERSION)"
+        required: false
+        default: ""
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install -e . pyinstaller
+
+      - name: Run unit tests
+        env:
+          PYTHONPATH: src
+          QT_QPA_PLATFORM: offscreen
+        run: python3 -m unittest discover -s tests -q
+
+      - name: Build macOS app bundle with PyInstaller
+        run: |
+          VER="${{ inputs.version }}"
+          if [ -z "$VER" ]; then
+            VER=$(python3 -c "import sys; sys.path.insert(0, 'src'); from petapp.common import APP_VERSION; print(APP_VERSION)")
+          fi
+          pyinstaller --noconfirm --clean --windowed --name "ClaudePet" \
+            --paths src \
+            --add-data "assets/default:assets/default" \
+            --add-data "assets/presets:assets/presets" \
+            src/petapp/__main__.py
+          mkdir -p dist/out
+          cd dist && zip -r "out/claude-pet-v${VER}-macos.zip" "ClaudePet.app"
+          shasum -a 256 "out/claude-pet-v${VER}-macos.zip" > "out/claude-pet-v${VER}-macos.zip.sha256"
+
+      - name: Upload macOS build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: claude-pet-macos
+          path: |
+            dist/out/claude-pet-*-macos.zip
+            dist/out/claude-pet-*-macos.zip.sha256

@@ -4060,6 +4060,8 @@ class SettingsPage(QWidget):
         reload_btn = self._btn("↻ 重新加载", lambda: self._call("reload_assets"))
         reload_btn.setToolTip("重新加载素材")
         for idx, b in enumerate((
+            self._btn("📦 导出皮肤包", lambda: self._call("export_skin_package_interactive", self.skin_cb.currentData())),
+            self._btn("📥 导入皮肤包", lambda: self._call("import_skin_package_interactive")),
             self._btn("✨ 切精灵表", lambda: self._call("import_sprite_sheet")),
             self._btn("📁 导入文件夹", lambda: self._call("import_skin_folder")),
             self._btn("📂 素材目录", lambda: self._call("open_assets_dir")),
@@ -4315,11 +4317,75 @@ class SettingsPage(QWidget):
         )):
             ag.addWidget(cb, idx // 2, idx % 2)
         ab.addLayout(ag)
+
+        # 定时静音时段（Quiet Hours）
+        qh_row = QHBoxLayout()
+        qh_row.setSpacing(6)
+        self.chk_quiet_hours = self._chk("🌙 定时静音", lambda on: self._call("set_quiet_hours", on, None, None))
+        self.chk_quiet_hours.setToolTip("设定免打扰时段（如 23:00–08:00），期间自动静音并暂停久坐/深夜气泡")
+        qh_row.addWidget(self.chk_quiet_hours)
+        self.quiet_start_cb = QComboBox()
+        self.quiet_start_cb.setMinimumWidth(0)
+        self.quiet_end_cb = QComboBox()
+        self.quiet_end_cb.setMinimumWidth(0)
+        for h in range(24):
+            self.quiet_start_cb.addItem(f"{h:02d}:00", h)
+            self.quiet_end_cb.addItem(f"{h:02d}:00", h)
+        self.quiet_start_cb.currentIndexChanged.connect(self._on_quiet_hours)
+        self.quiet_end_cb.currentIndexChanged.connect(self._on_quiet_hours)
+        qh_row.addWidget(self.quiet_start_cb)
+        qh_row.addWidget(make_label("至", "tiny"))
+        qh_row.addWidget(self.quiet_end_cb)
+        qh_row.addStretch(1)
+        ab.addLayout(qh_row)
         lay.addWidget(al_box)
+
+        # 台词性格与自定义提示音
+        dl_box, db = make_box()
+        db.addWidget(make_label("💬 台词性格与自定义音效", "h"))
+        from .dialogue import BUILTIN_PACKS
+        drow = QHBoxLayout()
+        drow.setSpacing(6)
+        drow.addWidget(make_label("台词风格", "sub"))
+        self.dialogue_cb = QComboBox()
+        self.dialogue_cb.setMinimumWidth(0)
+        for pk, plab in BUILTIN_PACKS:
+            self.dialogue_cb.addItem(plab, pk)
+        self.dialogue_cb.currentIndexChanged.connect(self._on_dialogue_pack)
+        drow.addWidget(self.dialogue_cb, 1)
+        db.addLayout(drow)
+
+        dact = QHBoxLayout()
+        dact.setSpacing(6)
+        dact.addWidget(self._btn("📥 导入台词 JSON", lambda: self._call("import_dialogue_pack_interactive")))
+        dact.addWidget(self._btn("📄 导出模板", lambda: self._call("export_dialogue_template_interactive")))
+        dact.addStretch(1)
+        db.addLayout(dact)
+
+        sd_row = QHBoxLayout()
+        sd_row.setSpacing(5)
+        sd_row.addWidget(make_label("完成音", "sub"))
+        self.sound_done_lab = make_label("系统默认", "tiny")
+        sd_row.addWidget(self.sound_done_lab, 1)
+        sd_row.addWidget(self._btn("选 WAV", lambda: self._call("choose_custom_sound", "done")))
+        sd_row.addWidget(self._btn("试听", lambda: self._call("test_sound", "done")))
+        sd_row.addWidget(self._btn("默认", lambda: self._call("clear_custom_sound", "done")))
+        db.addLayout(sd_row)
+
+        sw_row = QHBoxLayout()
+        sw_row.setSpacing(5)
+        sw_row.addWidget(make_label("等待音", "sub"))
+        self.sound_wait_lab = make_label("系统默认", "tiny")
+        sw_row.addWidget(self.sound_wait_lab, 1)
+        sw_row.addWidget(self._btn("选 WAV", lambda: self._call("choose_custom_sound", "waiting")))
+        sw_row.addWidget(self._btn("试听", lambda: self._call("test_sound", "waiting")))
+        sw_row.addWidget(self._btn("默认", lambda: self._call("clear_custom_sound", "waiting")))
+        db.addLayout(sw_row)
+        lay.addWidget(dl_box)
 
         hk_box, hb = make_box()
         hb.addWidget(make_label("⌨ 全局快捷键（老板键）", "h"))
-        from .hotkeys import BOSS_KEY_CHOICES, DND_KEY_CHOICES
+        from .hotkeys import BOSS_KEY_CHOICES, DND_KEY_CHOICES, PET_HIDE_KEY_CHOICES, THEME_KEY_CHOICES
         boss_row = QHBoxLayout()
         boss_row.setSpacing(6)
         boss_row.addWidget(make_label("隐藏 / 呼出", "sub"))
@@ -4343,6 +4409,28 @@ class SettingsPage(QWidget):
         dnd_row.addWidget(self.dnd_key_cb, 1)
         hb.addLayout(dnd_row)
 
+        ph_row = QHBoxLayout()
+        ph_row.setSpacing(6)
+        ph_row.addWidget(make_label("仅藏桌宠", "sub"))
+        self.pet_hide_key_cb = QComboBox()
+        self.pet_hide_key_cb.setMinimumWidth(0)
+        for spec, label in PET_HIDE_KEY_CHOICES:
+            self.pet_hide_key_cb.addItem(label, spec)
+        self.pet_hide_key_cb.currentIndexChanged.connect(lambda _=0: self._on_hotkey("pet_hide", self.pet_hide_key_cb))
+        ph_row.addWidget(self.pet_hide_key_cb, 1)
+        hb.addLayout(ph_row)
+
+        th_row = QHBoxLayout()
+        th_row.setSpacing(6)
+        th_row.addWidget(make_label("切换主题", "sub"))
+        self.theme_key_cb = QComboBox()
+        self.theme_key_cb.setMinimumWidth(0)
+        for spec, label in THEME_KEY_CHOICES:
+            self.theme_key_cb.addItem(label, spec)
+        self.theme_key_cb.currentIndexChanged.connect(lambda _=0: self._on_hotkey("theme", self.theme_key_cb))
+        th_row.addWidget(self.theme_key_cb, 1)
+        hb.addLayout(th_row)
+
         self.hotkey_status_label = make_label("共享屏幕或开会时按老板键可一键隐藏桌宠与顶部栏", "tiny", wrap=True)
         hb.addWidget(self.hotkey_status_label)
         lay.addWidget(hk_box)
@@ -4362,7 +4450,7 @@ class SettingsPage(QWidget):
         self.update_btn = self._btn("⬆ 检查更新", lambda: self._call("check_updates"))
         upd_row.addWidget(self.update_btn)
         ub.addLayout(upd_row)
-        self.update_status = make_label("每天静默检查，更新自动保留数据与自定义皮肤", "tiny", wrap=True)
+        self.update_status = make_label("每天静默检查，更新自动校验 SHA256 并保留数据与皮肤", "tiny", wrap=True)
         ub.addWidget(self.update_status)
         lay.addWidget(upd_box)
 
@@ -4390,8 +4478,11 @@ class SettingsPage(QWidget):
         t_grid.setVerticalSpacing(6)
         self.self_check_btn = self._btn("🩺 一键体检", lambda: self._call("run_self_check_gui"))
         self.self_check_btn.setToolTip("检查素材、Claude Code 连接与本地端口状态")
+        self.copy_diag_btn = self._btn("📋 复制诊断", lambda: self._call("copy_diagnostic_report"))
+        self.copy_diag_btn.setToolTip("一键复制已脱敏的系统与平台状态诊断信息，方便反馈排障")
         tool_btns = (
             self.self_check_btn,
+            self.copy_diag_btn,
             self._btn("⇄ 多设备同步", lambda: self._call("open_devices_page")),
             self._btn("👋 新手引导", lambda: self._call("show_welcome_dialog")),
             self._btn("📂 数据目录", lambda: self._call("open_data_dir")),
@@ -4445,6 +4536,17 @@ class SettingsPage(QWidget):
         if callable(fn):
             fn(kind, str(spec))
         self.refresh()
+
+    def _on_dialogue_pack(self, _idx=0):
+        pid = self.dialogue_cb.currentData()
+        if pid:
+            self._call("set_dialogue_pack", str(pid))
+
+    def _on_quiet_hours(self, _idx=0):
+        sh = self.quiet_start_cb.currentData()
+        eh = self.quiet_end_cb.currentData()
+        if sh is not None and eh is not None:
+            self._call("set_quiet_hours", None, int(sh), int(eh))
 
     def _btn(self, text, slot):
         b = QPushButton(text)
@@ -4669,16 +4771,26 @@ class SettingsPage(QWidget):
         self._sync_chk(self.chk_sit, getattr(pet, "sit_reminder_on", True))
         self._sync_chk(self.chk_sound, getattr(pet, "sound_on", False))
         self._sync_chk(self.chk_dnd, getattr(pet, "dnd", False))
+        self._sync_chk(self.chk_quiet_hours, getattr(pet, "quiet_hours_on", False))
+        self._sync_combo(self.quiet_start_cb, int(getattr(pet, "quiet_start_hour", 23)) % 24)
+        self._sync_combo(self.quiet_end_cb, int(getattr(pet, "quiet_end_hour", 8)) % 24)
+        self._sync_combo(self.dialogue_cb, str(getattr(pet, "dialogue_pack", "default") or "default"))
+        import os as _os
+        sd = str(getattr(pet, "sound_done_path", "") or "")
+        sw = str(getattr(pet, "sound_waiting_path", "") or "")
+        self.sound_done_lab.setText(clip(_os.path.basename(sd), 16) if sd else "系统默认")
+        self.sound_wait_lab.setText(clip(_os.path.basename(sw), 16) if sw else "系统默认")
 
         # 快捷键状态同步
         self._sync_combo(self.boss_key_cb, str(getattr(pet, "boss_key", "") or ""))
         self._sync_combo(self.dnd_key_cb, str(getattr(pet, "dnd_key", "") or ""))
+        self._sync_combo(self.pet_hide_key_cb, str(getattr(pet, "pet_hide_key", "") or ""))
+        self._sync_combo(self.theme_key_cb, str(getattr(pet, "theme_key", "") or ""))
         hk_fn = getattr(pet, "hotkey_status", None)
         if callable(hk_fn):
-            b_st = hk_fn("boss")
-            d_st = hk_fn("dnd")
             notes = []
-            for label, info in (("老板键", b_st), ("勿扰键", d_st)):
+            for label, kind in (("老板键", "boss"), ("勿扰键", "dnd"), ("仅藏桌宠", "pet_hide"), ("切主题", "theme")):
+                info = hk_fn(kind)
                 if not info.get("spec"):
                     continue
                 if info.get("ok"):

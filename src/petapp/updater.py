@@ -149,19 +149,37 @@ def download_and_stage_zip(zip_url, updates_dir=None, sha256_url="", progress_cb
         raw_sha = _download_bytes(sha256_url, timeout=15).decode("utf-8", "ignore").strip()
         expected = raw_sha.split()[0].lower() if raw_sha else ""
         actual = h.hexdigest().lower()
-        if expected and len(expected) == 64 and actual != expected:
+        if not expected or len(expected) != 64:
+            try:
+                os.remove(zip_path)
+            except OSError:
+                pass
+            raise ValueError("安装包 SHA256 校验文件格式异常，已安全中止更新")
+        if actual != expected:
+            try:
+                os.remove(zip_path)
+            except OSError:
+                pass
             raise ValueError(f"安装包 SHA256 校验失败（期望 {expected[:12]}…，实际 {actual[:12]}…）")
 
     if os.path.isdir(stage_dir):
         shutil.rmtree(stage_dir, ignore_errors=True)
     os.makedirs(stage_dir, exist_ok=True)
 
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        for member in zf.namelist():
-            norm = os.path.normpath(member)
-            if norm.startswith("..") or os.path.isabs(norm):
-                raise ValueError(f"压缩包包含非法路径：{member}")
-        zf.extractall(stage_dir)
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            for member in zf.namelist():
+                norm = os.path.normpath(member)
+                if norm.startswith("..") or os.path.isabs(norm):
+                    raise ValueError(f"压缩包包含非法路径：{member}")
+            zf.extractall(stage_dir)
+    except Exception:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        try:
+            os.remove(zip_path)
+        except OSError:
+            pass
+        raise
 
     # 定位解压后的根目录（单顶层 claude-pet/ 或直接平铺）
     cand = os.path.join(stage_dir, "claude-pet")
@@ -169,6 +187,7 @@ def download_and_stage_zip(zip_url, updates_dir=None, sha256_url="", progress_cb
         return cand, zip_path
     if os.path.isfile(os.path.join(stage_dir, "claude-pet.exe")):
         return stage_dir, zip_path
+    shutil.rmtree(stage_dir, ignore_errors=True)
     raise ValueError("压缩包中未找到 claude-pet.exe，已取消更新")
 
 
@@ -181,20 +200,24 @@ def write_windows_update_script(stage_root, app_dir=APP_DIR, pid=None, updates_d
     """生成 Windows PowerShell 自更新脚本：
     1. 真正等待主进程退出（修复旧版 cmd 下 DETACHED_PROCESS 导致 timeout 立刻失效的问题）；
     2. 校验 claude-pet.exe 与 python312.dll 已完全解锁后才开始覆盖，绝不半途写坏 _internal；
-    3. 严格保留 data\\、assets\\skins\\ 与用户顶层 assets\\*.gif；
-    4. 更新完成后稳妥重启 claude-pet.exe 并记录完整 update.log。
+    3. 覆盖前先备份旧版可执行文件与 _internal 到 rollback 目录，更新中途失败自动回滚；
+    4. 严格保留 data\\、assets\\skins\\ 与用户顶层 assets\\*.gif；
+    5. 更新完成后稳妥重启 claude-pet.exe 并记录完整 update.log。
     """
     base = updates_dir or os.path.join(DATA_DIR, "updates")
     os.makedirs(base, exist_ok=True)
     script_path = os.path.join(base, "apply_update.ps1")
     log_path = os.path.join(base, "update.log")
+    rollback_dir = os.path.join(base, "rollback")
     pid_val = int(os.getpid() if pid is None else pid)
 
     content = f"""$ErrorActionPreference = 'Stop'
 $Src = {_ps_quote(stage_root)}
 $Dst = {_ps_quote(app_dir)}
+$Rollback = {_ps_quote(rollback_dir)}
 $TargetPid = {pid_val}
 $Log = {_ps_quote(log_path)}
+$Modified = $false
 
 function Write-Log([string]$Msg) {{
     $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
@@ -264,7 +287,25 @@ try {{
         throw "_internal\\python312.dll is still locked, aborting update safely"
     }}
 
+    # 2.5 写入前备份当前二进制到 rollback 目录，确保更新中途失败可自动回滚
+    if (Test-Path -LiteralPath $Rollback) {{
+        Remove-Item -LiteralPath $Rollback -Recurse -Force -ErrorAction SilentlyContinue
+    }}
+    New-Item -ItemType Directory -Path $Rollback -Force | Out-Null
+    if (Test-Path -LiteralPath $exeDst) {{
+        Copy-FileRetry $exeDst (Join-Path $Rollback 'claude-pet.exe')
+    }}
+    $cliDst = Join-Path $Dst 'claude-pet-cli.exe'
+    if (Test-Path -LiteralPath $cliDst) {{
+        Copy-FileRetry $cliDst (Join-Path $Rollback 'claude-pet-cli.exe')
+    }}
+    if (Test-Path -LiteralPath (Join-Path $Dst '_internal')) {{
+        Write-Log "Backing up _internal for rollback safety..."
+        Invoke-Robocopy (Join-Path $Dst '_internal') (Join-Path $Rollback '_internal') '/MIR'
+    }}
+
     # 3. 覆盖程序文件（严格保留 data\\、assets\\skins\\ 与用户自定义顶层 assets\\*.gif）
+    $Modified = $true
     Write-Log "Updating _internal..."
     Invoke-Robocopy (Join-Path $Src '_internal') (Join-Path $Dst '_internal') '/MIR'
 
@@ -297,12 +338,26 @@ try {{
     Write-Log "Launching updated claude-pet.exe..."
     Start-Process -FilePath $exeDst -WorkingDirectory $Dst
 
-    # 5. 清理临时解压目录
+    # 5. 清理临时解压与回滚目录
     Remove-Item -LiteralPath $Src -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $Rollback -Recurse -Force -ErrorAction SilentlyContinue
     Write-Log "=== Update succeeded ==="
 }} catch {{
     Write-Log "ERROR: $($_.Exception.Message)"
-    # 若安全中止未破坏旧程序，尝试拉起旧程序不让用户无反馈消失
+    if ($Modified -and (Test-Path -LiteralPath $Rollback)) {{
+        Write-Log "Attempting automatic rollback to previous version..."
+        try {{
+            if (Test-Path -LiteralPath (Join-Path $Rollback '_internal')) {{
+                Invoke-Robocopy (Join-Path $Rollback '_internal') (Join-Path $Dst '_internal') '/MIR'
+            }}
+            Get-ChildItem -LiteralPath $Rollback -File | ForEach-Object {{
+                Copy-FileRetry $_.FullName (Join-Path $Dst $_.Name)
+            }}
+            Write-Log "Rollback completed."
+        }} catch {{
+            Write-Log "Rollback failed: $($_.Exception.Message)"
+        }}
+    }}
     $exeFallback = Join-Path $Dst 'claude-pet.exe'
     if (Test-Path -LiteralPath $exeFallback) {{
         Start-Process -FilePath $exeFallback -WorkingDirectory $Dst -ErrorAction SilentlyContinue
