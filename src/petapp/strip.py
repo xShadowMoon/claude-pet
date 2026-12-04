@@ -23,21 +23,21 @@ from PySide6.QtGui import (QAction, QColor, QFont, QFontMetrics, QLinearGradient
                            QPainter, QPainterPath, QPen)
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
-from . import winutil
-from .common import (BAD, GOOD, WARN, fmt_hm, fmt_money, fmt_tokens,
+from . import brand_icons, winutil
+from .common import (BAD, GOOD, WARN, WEEK, fmt_hm, fmt_money, fmt_tokens,
                      get_theme, is_dark_theme, is_glass_theme, palette, provider_rgb)
 from .providers import win_value_text
 
 LEVEL_RGB = {"good": GOOD, "warn": WARN, "bad": BAD, "none": (168, 174, 190)}
-COLLAPSED_H = 38
-CLASSIC_H = 26
-AUTO_HIDE_H = 6
-AUTO_HIDE_W = 140
+COLLAPSED_H = 26
+CLASSIC_H = 22
+AUTO_HIDE_H = 5
+AUTO_HIDE_W = 132
 EDGE_DOCK_W = 68
 POPOVER_W = 336
 POPOVER_GAP = 8
-PAD = 12
-GAP = 14
+PAD = 9
+GAP = 12
 ROW_H = 42
 
 
@@ -80,11 +80,24 @@ def short_win_value(win):
     return "?"
 
 
+def _pick_secondary_window(wins):
+    """挑出第二窗口（优先周额度 / 7d，供同心双环内圈与紧凑周余量展示）。"""
+    if not wins or len(wins) < 2:
+        return None
+    for w in wins[1:]:
+        k = str(w.get("key") or "").lower()
+        lb = str(w.get("label") or "").lower()
+        if any(tok in k or tok in lb for tok in ("seven", "week", "7d", "周")):
+            return w
+    return wins[1]
+
+
 def cell_model(state, now=None, countdown=True):
     """一个提供方的状态 -> 格子里要画的东西。纯函数，方便测。"""
     now = time.time() if now is None else now
     wins = state.get("windows") or []
     main = wins[0] if wins else None
+    sec = _pick_secondary_window(wins)
     raw_name = (state.get("name") or state["id"]).replace(" (AG)", "").strip()
     cell = {
         "id": state["id"],
@@ -100,6 +113,10 @@ def cell_model(state, now=None, countdown=True):
         "frac": None,
         "level": "none",
         "countdown": "",
+        "week_frac": None,
+        "week_short_value": "",
+        "week_level": "none",
+        "week_label": "",
         "rows": [],
         "age": age_text(state.get("age")),
         "short_age": short_age(state.get("age")),
@@ -112,6 +129,11 @@ def cell_model(state, now=None, countdown=True):
         reset = main.get("resets_at")
         if countdown and reset and reset > now:
             cell["countdown"] = fmt_hm(reset - now)
+    if sec is not None and sec.get("frac") is not None:
+        cell["week_frac"] = sec.get("frac")
+        cell["week_short_value"] = short_win_value(sec)
+        cell["week_level"] = sec.get("level") or "none"
+        cell["week_label"] = str(sec.get("label") or "周")
     for w in wins:
         line = {
             "key": w.get("key") or "",
@@ -426,13 +448,14 @@ class QuotaStrip(QWidget):
 
     def _ring_top_cell_width(self, cell):
         fb, fs = QFontMetrics(self._bold), QFontMetrics(self._small)
-        ring_d = 24
+        ring_d = 21
         if cell["grey"]:
-            return ring_d + 6 + max(fs.horizontalAdvance(cell["short_name"]), fs.horizontalAdvance(cell["reason"]))
+            return ring_d + 5 + fs.horizontalAdvance(cell["reason"])
         main_w = fb.horizontalAdvance(cell["short_value"] or cell["value"])
-        sub = cell["countdown"] or cell["short_name"]
-        sub_w = fs.horizontalAdvance(sub)
-        return ring_d + 7 + max(main_w, sub_w)
+        if cell.get("week_short_value"):
+            wk_txt = f"周{cell['week_short_value']}"
+            return ring_d + 5 + main_w + 4 + fs.horizontalAdvance(wk_txt)
+        return ring_d + 5 + main_w
 
     def _popover_provider_height(self, cell):
         plans = self._meta.get("plans") or {}
@@ -476,7 +499,8 @@ class QuotaStrip(QWidget):
         h = 14
         if self._has_today_chip():
             h += 46
-        h += len(self.cells) * 58
+        for c in self.cells:
+            h += 68 if (not c["grey"] and c.get("week_short_value")) else 58
         if self._has_session_chip() or (self._meta.get("sessions") or []):
             h += 46
         if (self._meta.get("tok_s") or 0) > 0:
@@ -525,8 +549,9 @@ class QuotaStrip(QWidget):
                 self._dock_rect = QRectF(0, 0, EDGE_DOCK_W, dock_h)
                 y = 14 + (46 if self._has_today_chip() else 0)
                 for cell in self.cells:
-                    self._rects.append((QRectF(0, y, EDGE_DOCK_W, 56), cell))
-                    y += 58
+                    step = 68 if (not cell["grey"] and cell.get("week_short_value")) else 58
+                    self._rects.append((QRectF(0, y, EDGE_DOCK_W, step - 2), cell))
+                    y += step
             else:
                 pop_h = self._popover_height()
                 h = max(dock_h, pop_h)
@@ -545,26 +570,27 @@ class QuotaStrip(QWidget):
             self.place()
             return
 
-        # --- 模式 3：灵动圆环 · 顶部居中胶囊 + 展开玻璃浮层 ---
+        # --- 模式 3：灵动圆环 · 超扁平顶部居中胶囊 (26px) + 展开玻璃浮层 ---
         if not self.expanded:
             fb, fs = QFontMetrics(self._bold), QFontMetrics(self._small)
             x = PAD
             if self._has_today_chip():
                 t_tok = fmt_tokens(self._meta.get("today_tokens") or 0)
                 t_cost = fmt_money(self._meta.get("today_cost") or 0.0)
-                x += max(fb.horizontalAdvance(t_tok), fs.horizontalAdvance(f"今日 {t_cost}")) + 16
+                today_txt = f"{t_tok} · {t_cost}" if (self._meta.get("today_cost") or 0) > 0 else t_tok
+                x += fs.horizontalAdvance(today_txt) + 14
             widths = [self._ring_top_cell_width(c) for c in self.cells]
             for cell, cw in zip(self.cells, widths):
-                self._rects.append((QRectF(x - 6, 0, cw + 12, COLLAPSED_H), cell))
-                x += cw + 14
+                self._rects.append((QRectF(x - 5, 0, cw + 10, COLLAPSED_H), cell))
+                x += cw + 11
             if self._has_session_chip():
                 run_n = int(self._meta.get("running_count") or 0)
                 ts = float(self._meta.get("tok_s") or 0.0)
                 chip = f"● {run_n}" if run_n else ""
                 if ts > 0:
                     chip = (chip + " · " if chip else "") + f"{ts:.0f}/s"
-                x += fs.horizontalAdvance(chip) + 18
-            w = max(110, x + PAD - 10)
+                x += fs.horizontalAdvance(chip) + 14
+            w = max(96, x + PAD - 6)
             h = COLLAPSED_H
             if (w, h) != (self.width(), self.height()):
                 self.resize(int(w), int(h))
@@ -985,9 +1011,19 @@ class QuotaStrip(QWidget):
             p.setBrush(QColor(*pal["bg"], 240))
             p.drawPath(path)
 
-    def _draw_ring(self, p, rect, frac, rgb, icon, grey=False, stroke=3.0, icon_px=12):
+    @staticmethod
+    def _week_ring_rgb(cell):
+        lvl = cell.get("week_level") or "none"
+        if lvl == "bad":
+            return BAD
+        if lvl == "warn":
+            return WARN
+        return WEEK
+
+    def _draw_ring(self, p, rect, frac, rgb, icon, grey=False, stroke=2.4, icon_px=10,
+                   kind="", name="", inner_frac=None, inner_rgb=None):
         pal = palette()
-        inset = stroke / 2.0 + 0.5
+        inset = stroke / 2.0 + 0.4
         arc_r = rect.adjusted(inset, inset, -inset, -inset)
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor(*pal["bar_bg"]), stroke, Qt.SolidLine, Qt.RoundCap))
@@ -995,12 +1031,31 @@ class QuotaStrip(QWidget):
         if not grey and frac is not None and frac > 0.005:
             p.setPen(QPen(QColor(*rgb), stroke, Qt.SolidLine, Qt.RoundCap))
             p.drawArc(arc_r, 90 * 16, int(-round(360 * 16 * max(0.0, min(1.0, frac)))))
-        f = QFont(self._font)
-        f.setPixelSize(icon_px)
-        f.setBold(True)
-        p.setFont(f)
-        p.setPen(QColor(*(pal["grey"] if grey else pal["ink"])))
-        p.drawText(rect, Qt.AlignCenter, icon)
+
+        has_inner = (not grey and inner_frac is not None)
+        if has_inner:
+            in_stroke = max(1.4, stroke * 0.72)
+            in_inset = inset + stroke * 0.85 + in_stroke * 0.55
+            in_r = rect.adjusted(in_inset, in_inset, -in_inset, -in_inset)
+            if in_r.width() >= 6.0:
+                bg_c = QColor(*pal["bar_bg"])
+                bg_c.setAlpha(max(55, int(bg_c.alpha() * 0.75)))
+                p.setPen(QPen(bg_c, in_stroke, Qt.SolidLine, Qt.RoundCap))
+                p.drawEllipse(in_r)
+                if inner_frac > 0.005:
+                    p.setPen(QPen(QColor(*(inner_rgb or WEEK)), in_stroke, Qt.SolidLine, Qt.RoundCap))
+                    p.drawArc(in_r, 90 * 16, int(-round(360 * 16 * max(0.0, min(1.0, inner_frac)))))
+
+        # 圆心绘制高清官方矢量品牌图标（Claude 太阳 / Codex 花结 / Gemini 星芒 / DeepSeek 鲸鱼 / Copilot 护目镜等）
+        icon_pad = (stroke * 1.9 + 2.4) if has_inner else (stroke + 2.2)
+        icon_side = max(7.0, min(rect.width(), rect.height()) - icon_pad * 2.0)
+        icon_r = QRectF(
+            rect.center().x() - icon_side / 2.0,
+            rect.center().y() - icon_side / 2.0,
+            icon_side,
+            icon_side,
+        )
+        brand_icons.paint_brand_icon(p, kind or icon, icon_r, grey=grey, name=name)
 
     def _bar(self, p, rect, frac, level, rgb_override=None):
         p.setPen(Qt.NoPen)
@@ -1049,61 +1104,68 @@ class QuotaStrip(QWidget):
             self._paint_glass_popover(p, self._pop_rect, pal)
         p.end()
 
-    # ---------------- 顶部灵动圆环胶囊 ----------------
+    # ---------------- 超扁平顶部灵动双环胶囊 (26px) ----------------
 
     def _paint_ring_top_pill(self, p, pal):
         r = QRectF(self.rect())
         self._paint_surface(p, r, COLLAPSED_H / 2, pal)
         h = self.height()
         x = float(PAD)
+        fb, fs = QFontMetrics(self._bold), QFontMetrics(self._small)
 
         if self._has_today_chip():
             t_tok = fmt_tokens(self._meta.get("today_tokens") or 0)
             t_cost = fmt_money(self._meta.get("today_cost") or 0.0)
-            fb, fs = QFontMetrics(self._bold), QFontMetrics(self._small)
-            cw = max(fb.horizontalAdvance(t_tok), fs.horizontalAdvance(f"今日 {t_cost}"))
-            p.setFont(self._bold)
-            p.setPen(QColor(*pal["ink"]))
-            p.drawText(QRectF(x, 3, cw + 4, 17), Qt.AlignLeft | Qt.AlignVCenter, t_tok)
+            today_txt = f"{t_tok} · {t_cost}" if (self._meta.get("today_cost") or 0) > 0 else t_tok
+            cw = fs.horizontalAdvance(today_txt)
             p.setFont(self._small)
             p.setPen(QColor(*pal["muted"]))
-            p.drawText(QRectF(x, 19, cw + 4, 15), Qt.AlignLeft | Qt.AlignVCenter, f"今日 {t_cost}")
-            x += cw + 10
+            p.drawText(QRectF(x, 0, cw + 4, h), Qt.AlignLeft | Qt.AlignVCenter, today_txt)
+            x += cw + 8
             p.setPen(QPen(QColor(*pal["sep"]), 1))
-            p.drawLine(int(x), 8, int(x), h - 8)
-            x += 8
+            p.drawLine(int(x), 6, int(x), h - 6)
+            x += 6
 
         for i, (rect, cell) in enumerate(self._rects):
             if i:
                 p.setPen(QPen(QColor(*pal["sep"]), 1))
-                p.drawLine(int(rect.left()), 9, int(rect.left()), h - 9)
-            cx = rect.left() + 6
-            ring_rect = QRectF(cx, (h - 24) / 2, 24, 24)
+                p.drawLine(int(rect.left()), 6, int(rect.left()), h - 6)
+            cx = rect.left() + 5
+            ring_d = 21.0
+            ring_rect = QRectF(cx, (h - ring_d) / 2.0, ring_d, ring_d)
             rgb = _accent_for_cell(cell)
-            self._draw_ring(p, ring_rect, cell["frac"], rgb, cell["icon"], grey=cell["grey"], stroke=2.6, icon_px=11)
-            tx = cx + 30
-            tw = max(10, rect.right() - tx - 4)
+            self._draw_ring(
+                p, ring_rect, cell["frac"], rgb, cell["icon"],
+                grey=cell["grey"], stroke=2.2, icon_px=10,
+                kind=cell.get("kind") or cell["id"], name=cell.get("name") or "",
+                inner_frac=cell.get("week_frac"), inner_rgb=self._week_ring_rgb(cell),
+            )
+            tx = cx + ring_d + 5
+            tw = max(10, rect.right() - tx - 3)
             if cell["grey"]:
                 p.setFont(self._small)
                 p.setPen(QColor(*pal["grey"]))
-                p.drawText(QRectF(tx, 4, tw, 15), Qt.AlignLeft | Qt.AlignVCenter, cell["short_name"])
-                p.drawText(QRectF(tx, 19, tw, 14), Qt.AlignLeft | Qt.AlignVCenter, cell["reason"])
+                p.drawText(QRectF(tx, 0, tw, h), Qt.AlignLeft | Qt.AlignVCenter, cell["reason"])
             else:
+                val_txt = cell["short_value"] or cell["value"]
+                mw = fb.horizontalAdvance(val_txt)
                 p.setFont(self._bold)
                 p.setPen(QColor(*pal["ink"]))
-                p.drawText(QRectF(tx, 3, tw, 17), Qt.AlignLeft | Qt.AlignVCenter, cell["short_value"] or cell["value"])
-                p.setFont(self._small)
-                p.setPen(QColor(*pal["muted"]))
-                sub = cell["countdown"] or cell["short_name"]
-                p.drawText(QRectF(tx, 19, tw, 15), Qt.AlignLeft | Qt.AlignVCenter, sub)
+                p.drawText(QRectF(tx, 0, mw + 2, h), Qt.AlignLeft | Qt.AlignVCenter, val_txt)
+                if cell.get("week_short_value"):
+                    wk_txt = f"周{cell['week_short_value']}"
+                    p.setFont(self._small)
+                    wk_col = self._week_ring_rgb(cell) if cell.get("week_level") in ("warn", "bad") else pal["muted"]
+                    p.setPen(QColor(*wk_col))
+                    p.drawText(QRectF(tx + mw + 4, 0, max(8, tw - mw - 2), h), Qt.AlignLeft | Qt.AlignVCenter, wk_txt)
 
         if self._has_session_chip():
             run_n = int(self._meta.get("running_count") or 0)
             ts = float(self._meta.get("tok_s") or 0.0)
-            sx = (self._rects[-1][0].right() + 4) if self._rects else x
+            sx = (self._rects[-1][0].right() + 3) if self._rects else x
             p.setPen(QPen(QColor(*pal["sep"]), 1))
-            p.drawLine(int(sx), 9, int(sx), h - 9)
-            sx += 8
+            p.drawLine(int(sx), 6, int(sx), h - 6)
+            sx += 6
             chip = f"● {run_n}" if run_n else ""
             if ts > 0:
                 chip = (chip + " · " if chip else "") + f"{ts:.0f}/s"
@@ -1130,15 +1192,27 @@ class QuotaStrip(QWidget):
             y += 46
 
         for cell in self.cells:
-            ring_d = 38
+            ring_d = 36
             ring_r = QRectF(x + (w - ring_d) / 2, y, ring_d, ring_d)
             rgb = _accent_for_cell(cell)
-            self._draw_ring(p, ring_r, cell["frac"], rgb, cell["icon"], grey=cell["grey"], stroke=3.4, icon_px=15)
+            self._draw_ring(
+                p, ring_r, cell["frac"], rgb, cell["icon"],
+                grey=cell["grey"], stroke=3.0, icon_px=14,
+                kind=cell.get("kind") or cell["id"], name=cell.get("name") or "",
+                inner_frac=cell.get("week_frac"), inner_rgb=self._week_ring_rgb(cell),
+            )
             p.setFont(self._bold if not cell["grey"] else self._tiny)
             p.setPen(QColor(*(pal["grey"] if cell["grey"] else pal["ink"])))
             val = cell["reason"] if cell["grey"] else (cell["short_value"] or cell["value"])
             p.drawText(QRectF(x + 2, y + ring_d + 2, w - 4, 15), Qt.AlignCenter, val)
-            y += 58
+            if not cell["grey"] and cell.get("week_short_value"):
+                p.setFont(self._tiny)
+                wk_col = self._week_ring_rgb(cell) if cell.get("week_level") in ("warn", "bad") else pal["muted"]
+                p.setPen(QColor(*wk_col))
+                p.drawText(QRectF(x + 2, y + ring_d + 16, w - 4, 12), Qt.AlignCenter, f"周 {cell['week_short_value']}")
+                y += 68
+            else:
+                y += 58
 
         run_n = int(self._meta.get("running_count") or 0)
         sessions = self._meta.get("sessions") or []
@@ -1191,11 +1265,14 @@ class QuotaStrip(QWidget):
 
             lx, rw = pr.left() + 16, pr.width() - 32
             rgb = pal["grey"] if cell["grey"] else provider_rgb(cell.get("kind"))
-            # 标题行：图标 名称 · 更新时间    [Plan]
+            # 标题行：矢量官方品牌图标 + 名称 · 更新时间    [Plan]
+            brand_icons.paint_brand_icon(
+                p, cell.get("kind") or cell["id"], QRectF(lx, y + 3, 16, 16),
+                grey=cell["grey"], name=cell.get("name") or "",
+            )
             p.setFont(self._bold)
             p.setPen(QColor(*(pal["grey"] if cell["grey"] else pal["ink"])))
-            title = f"{cell['icon']}  {cell['short_name']}"
-            p.drawText(QRectF(lx, y + 2, rw, 18), Qt.AlignLeft | Qt.AlignVCenter, title)
+            p.drawText(QRectF(lx + 21, y + 2, rw - 21, 18), Qt.AlignLeft | Qt.AlignVCenter, cell["short_name"])
             right_bits = []
             if plans.get(cell["id"]):
                 right_bits.append(str(plans[cell["id"]]))
@@ -1351,9 +1428,14 @@ class QuotaStrip(QWidget):
         h = self.height()
         x = r.left()
         grey = cell["grey"]
+        brand_icons.paint_brand_icon(
+            p, cell.get("kind") or cell["id"], QRectF(x, (h - 13) / 2.0, 13, 13),
+            grey=grey, name=cell.get("name") or "",
+        )
+        x += 16
         p.setFont(self._bold)
         p.setPen(QColor(*(pal["grey"] if grey else pal["accent"])))
-        name = f"{cell['icon']} {cell['name']}"
+        name = cell["short_name"]
         fb = QFontMetrics(self._bold)
         p.drawText(QRectF(x, 0, fb.horizontalAdvance(name) + 2, h), Qt.AlignVCenter | Qt.AlignLeft, name)
         x += fb.horizontalAdvance(name) + 6
@@ -1377,10 +1459,14 @@ class QuotaStrip(QWidget):
     def _paint_classic_expanded(self, p, r, cell):
         pal = palette()
         grey = cell["grey"]
+        brand_icons.paint_brand_icon(
+            p, cell.get("kind") or cell["id"], QRectF(r.left(), 7, 15, 15),
+            grey=grey, name=cell.get("name") or "",
+        )
         p.setFont(self._bold)
         p.setPen(QColor(*(pal["grey"] if grey else pal["accent"])))
-        p.drawText(QRectF(r.left(), 6, r.width(), 18), Qt.AlignLeft | Qt.AlignVCenter,
-                   f"{cell['icon']} {cell['name']}")
+        p.drawText(QRectF(r.left() + 19, 6, r.width() - 19, 18), Qt.AlignLeft | Qt.AlignVCenter,
+                   cell["short_name"])
         y = 30
         if grey:
             p.setFont(self._font)

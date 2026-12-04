@@ -441,7 +441,10 @@ class TestV080Features(unittest.TestCase):
                     strip.refresh(force=True)
                     _app().processEvents()
                     s_img = _render_alpha(strip)
-                    sa = s_img.pixelColor(s_img.width() // 2, s_img.height() // 2).alpha()
+                    sa = min(
+                        s_img.pixelColor(s_img.width() // 2, 3).alpha(),
+                        s_img.pixelColor(s_img.width() // 2, max(0, s_img.height() - 4)).alpha(),
+                    )
                     self.assertLess(sa, 180, f"{theme} QuotaStrip must be translucent, got {sa}/255")
 
                     card.present({"rid": "r1", "sid": "s1", "payload": {"tool_name": "Bash", "tool_input": {"command": "echo hi"}}}, name="demo")

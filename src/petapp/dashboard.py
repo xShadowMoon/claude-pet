@@ -421,8 +421,10 @@ class PlatformSectionCard(QFrame):
         # ---- 1. 区块标题行：图标 + 平台名 + 实时额度/余额徽章 ----
         head = QHBoxLayout()
         head.setSpacing(6)
-        ico = QLabel(str(sec.get("icon") or "◈"))
-        ico.setStyleSheet("color: rgb(%d, %d, %d); font-weight: 800; font-size: 14px;" % color)
+        from . import brand_icons
+        ico = QLabel()
+        ico.setFixedSize(16, 16)
+        ico.setPixmap(brand_icons.brand_pixmap(sec.get("kind") or sec.get("id") or "", 16, name=sec.get("name") or ""))
         head.addWidget(ico)
         head.addWidget(_lab(str(sec.get("name") or sec.get("id") or ""), "h"))
         head.addStretch(1)

@@ -339,6 +339,81 @@ class TestV085Milestone(unittest.TestCase):
                 pet.anim.release()
                 panel.close()
 
+    def test_v087_brand_icons_flat_strip_and_weekly_dual_ring(self):
+        import time
+        from petapp import brand_icons, strip as S
+
+        # 1. 所有主流平台与自定义名称都能解析到正确的官方矢量品牌键并生成非空 2x QPixmap / QIcon
+        for kind, name, expected in [
+            ("claude", "Claude", "claude"),
+            ("codex", "Codex", "codex"),
+            ("antigravity", "Gemini (AG)", "gemini"),
+            ("gemini_cli", "Gemini CLI", "gemini"),
+            ("deepseek", "DeepSeek", "deepseek"),
+            ("copilot", "GitHub Copilot", "copilot"),
+            ("agent:cursor", "Cursor", "cursor"),
+            ("agent:opencode", "OpenCode", "opencode"),
+            ("agent:cline", "Cline / Roo", "cline"),
+            ("custom", "OpenRouter", "openrouter"),
+            ("custom", "Kimi Moonshot", "kimi"),
+            ("custom", "My API", "custom"),
+        ]:
+            self.assertEqual(brand_icons.resolve_brand_key(kind, name), expected)
+            pm = brand_icons.brand_pixmap(kind, 18, name=name)
+            self.assertFalse(pm.isNull())
+            self.assertEqual(pm.width(), 36)  # 2x supersampled
+            ic = brand_icons.brand_qicon(kind, 16, name=name)
+            self.assertFalse(ic.isNull())
+
+        # 2. 顶部额度条更扁平，不再遮挡标签页
+        self.assertLessEqual(S.COLLAPSED_H, 28)
+        self.assertLessEqual(S.CLASSIC_H, 24)
+
+        # 3. cell_model 自动提取第二窗口（本周额度）供同心双环内圈与周余量显示
+        now = time.time()
+        st = {
+            "id": "claude", "kind": "claude", "name": "Claude", "icon": "✳",
+            "available": True, "age": 5, "error": "",
+            "windows": [
+                {"key": "five_hour", "label": "5小时", "used": 16.0, "frac": 0.84, "level": "good", "resets_at": now + 3600},
+                {"key": "seven_day", "label": "本周", "used": 38.0, "frac": 0.62, "level": "good", "resets_at": now + 200000},
+            ],
+        }
+        cell = S.cell_model(st, now=now)
+        self.assertAlmostEqual(cell["frac"], 0.84, places=2)
+        self.assertAlmostEqual(cell["week_frac"], 0.62, places=2)
+        self.assertEqual(cell["week_short_value"], "62%")
+
+        # 4. 实际渲染顶部条 + 右侧 Edge Dock（含双环与 DeepSeek/Copilot 官方图标）无异常
+        class _P:
+            def __init__(self, state_dict):
+                self._s = state_dict
+                self.pid = state_dict["id"]
+                self.kind = state_dict["kind"]
+                self.name = state_dict["name"]
+                self.icon = state_dict["icon"]
+            def state(self, _now=None):
+                return self._s
+
+        ds_st = {
+            "id": "deepseek", "kind": "deepseek", "name": "DeepSeek", "icon": "◆",
+            "available": True, "age": 5, "error": "",
+            "windows": [{"key": "balance", "label": "余额", "balance": 50.0, "unit": "CNY", "frac": None, "level": "good"}],
+        }
+        provs = {"claude": _P(st), "deepseek": _P(ds_st)}
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = QSettings(os.path.join(tmp, "s.ini"), QSettings.IniFormat)
+            settings.setValue("strip_style", "ring")
+            settings.setValue("strip_dock", "top")
+            qs = S.QuotaStrip(lambda: provs, settings, fullscreen_check=lambda: False)
+            try:
+                qs.refresh(force=True)
+                _app().processEvents()
+                self.assertEqual(qs.height(), S.COLLAPSED_H)
+                self.assertFalse(qs.grab().isNull())
+            finally:
+                qs.close()
+
 
 if __name__ == "__main__":
     unittest.main()

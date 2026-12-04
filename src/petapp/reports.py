@@ -256,18 +256,20 @@ def render_usage_report_image(uni, theme=None, range_key="r30", pet_name="Hanaki
         p.drawText(QRectF(x0, y + 10, inner_w, 30), Qt.AlignLeft | Qt.AlignVCenter, "当前周期暂无用量记录")
         y += 140
     else:
+        from . import brand_icons
         max_tok = max([int(s.get("tokens") or 0) for s in secs] + [1])
         for s in secs:
-            name = f"{s.get('icon') or '◈'} {s.get('name') or s.get('id')}"
+            name = str(s.get("name") or s.get("id") or "")
             tok = int(s.get("tokens") or 0)
             cost = float(s.get("cost") or 0.0)
             pct = _pct_val(s.get("share") if s.get("share") is not None else s.get("pct"), tok, total_tok)
             rgb = s.get("rgb") or provider_rgb(s.get("kind") or s.get("id"))
             bar_c = QColor(*rgb)
 
+            brand_icons.paint_brand_icon(p, s.get("kind") or s.get("id") or "", QRectF(x0, y + 2, 16, 16), name=name)
             p.setFont(_font(13, bold=True))
             p.setPen(ink)
-            p.drawText(QRectF(x0, y, 220, 20), Qt.AlignLeft | Qt.AlignVCenter, name)
+            p.drawText(QRectF(x0 + 22, y, 200, 20), Qt.AlignLeft | Qt.AlignVCenter, name)
 
             if tok > 0:
                 cost_part = f" · {fmt_money(cost)}" if cost > 0 else ""

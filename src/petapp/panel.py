@@ -413,7 +413,7 @@ def _sync_parent_scroll(widget):
 class CollapsibleBox(QFrame):
     """可折叠分组卡片：标题行点一下展开/收起，右侧可放快捷控件（如预设选择框）。"""
 
-    def __init__(self, title, expanded=False, right_widget=None):
+    def __init__(self, title, expanded=False, right_widget=None, icon=None):
         super().__init__()
         self.setObjectName("box")
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -427,6 +427,9 @@ class CollapsibleBox(QFrame):
         self.toggle_btn = QPushButton()
         self.toggle_btn.setObjectName("collapseBtn")
         self.toggle_btn.setCursor(Qt.PointingHandCursor)
+        if icon is not None:
+            self.toggle_btn.setIcon(icon)
+            self.toggle_btn.setIconSize(QSize(14, 14))
         self.toggle_btn.clicked.connect(lambda: self.set_expanded(not self._expanded))
         head.addWidget(self.toggle_btn, 1)
         if right_widget is not None:
@@ -2265,10 +2268,15 @@ class ProvidersPage(QWidget):
         m_head.addWidget(make_label("统一勾选启用", "tiny"))
         mb.addLayout(m_head)
 
+        from . import brand_icons
         # 1. Claude Code 行
         r_cl = QHBoxLayout()
         r_cl.setSpacing(6)
-        r_cl.addWidget(make_label("✳ Claude Code", "h"))
+        cl_ico = QLabel()
+        cl_ico.setFixedSize(16, 16)
+        cl_ico.setPixmap(brand_icons.brand_pixmap("claude", 16))
+        r_cl.addWidget(cl_ico)
+        r_cl.addWidget(make_label("Claude Code", "h"))
         r_cl.addStretch(1)
         self.claude_status_lab = make_label("未连接", "tiny")
         r_cl.addWidget(self.claude_status_lab)
@@ -2282,7 +2290,9 @@ class ProvidersPage(QWidget):
         # 2. Codex 行
         r_cx = QHBoxLayout()
         r_cx.setSpacing(6)
-        self.codex_on = QCheckBox("◎ Codex")
+        self.codex_on = QCheckBox("Codex")
+        self.codex_on.setIcon(brand_icons.brand_qicon("codex", 15))
+        self.codex_on.setIconSize(QSize(15, 15))
         self.codex_on.toggled.connect(self._toggle_codex)
         r_cx.addWidget(self.codex_on)
         r_cx.addStretch(1)
@@ -2293,7 +2303,9 @@ class ProvidersPage(QWidget):
         # 3. Gemini 行（保留 self.ag_on 属性名兼容外部与测试）
         r_ag = QHBoxLayout()
         r_ag.setSpacing(6)
-        self.ag_on = QCheckBox("✦ Gemini")
+        self.ag_on = QCheckBox("Gemini")
+        self.ag_on.setIcon(brand_icons.brand_qicon("gemini", 15))
+        self.ag_on.setIconSize(QSize(15, 15))
         self.ag_on.toggled.connect(self._toggle_antigravity)
         r_ag.addWidget(self.ag_on)
         r_ag.addStretch(1)
@@ -2309,7 +2321,9 @@ class ProvidersPage(QWidget):
         # 4. DeepSeek 行（保留 self.ds_on 属性名兼容外部与测试）
         r_ds = QHBoxLayout()
         r_ds.setSpacing(6)
-        self.ds_on = QCheckBox("◆ DeepSeek")
+        self.ds_on = QCheckBox("DeepSeek")
+        self.ds_on.setIcon(brand_icons.brand_qicon("deepseek", 15))
+        self.ds_on.setIconSize(QSize(15, 15))
         self.ds_on.toggled.connect(self._toggle_deepseek)
         r_ds.addWidget(self.ds_on)
         r_ds.addStretch(1)
@@ -2325,7 +2339,9 @@ class ProvidersPage(QWidget):
         # 5. GitHub Copilot 行（零配置自动读取本机登录，也支持粘贴 GitHub Token）
         r_cp = QHBoxLayout()
         r_cp.setSpacing(6)
-        self.cp_on = QCheckBox("⌘ Copilot")
+        self.cp_on = QCheckBox("Copilot")
+        self.cp_on.setIcon(brand_icons.brand_qicon("copilot", 15))
+        self.cp_on.setIconSize(QSize(15, 15))
         self.cp_on.toggled.connect(self._toggle_copilot)
         r_cp.addWidget(self.cp_on)
         r_cp.addStretch(1)
@@ -2352,7 +2368,7 @@ class ProvidersPage(QWidget):
         self._focus = ""
 
         # ---- DeepSeek 密钥与低额配置 ----
-        self.ds_box = CollapsibleBox("◆ DeepSeek 密钥与提醒", expanded=False)
+        self.ds_box = CollapsibleBox("DeepSeek 密钥与提醒", expanded=False, icon=brand_icons.brand_qicon("deepseek", 14))
         b = self.ds_box.body_lay
         row = QHBoxLayout()
         row.setSpacing(5)
@@ -2408,7 +2424,7 @@ class ProvidersPage(QWidget):
         lay.addWidget(self.ds_box)
 
         # ---- Gemini / Antigravity 配置 ----
-        self.ag_box = CollapsibleBox("✦ Gemini 来源配置", expanded=False)
+        self.ag_box = CollapsibleBox("Gemini 来源配置", expanded=False, icon=brand_icons.brand_qicon("gemini", 14))
         b = self.ag_box.body_lay
         row = QHBoxLayout()
         row.setSpacing(6)
@@ -2444,7 +2460,7 @@ class ProvidersPage(QWidget):
         lay.addWidget(self.ag_box)
 
         # ---- GitHub Copilot 配置 ----
-        self.cp_box = CollapsibleBox("⌘ GitHub Copilot 配置", expanded=False)
+        self.cp_box = CollapsibleBox("GitHub Copilot 配置", expanded=False, icon=brand_icons.brand_qicon("copilot", 14))
         b = self.cp_box.body_lay
         self.cp_info = make_label("自动扫描本机 Copilot 登录（apps.json / hosts.json / gh CLI）", "tiny", wrap=True)
         b.addWidget(self.cp_info)
@@ -3187,12 +3203,17 @@ class ProvidersPage(QWidget):
         self._sig = None
 
     def _box(self, st):
+        from . import brand_icons
         from .providers import win_value_text
         box, b = make_box()
         head = QHBoxLayout()
-        head.setSpacing(5)
+        head.setSpacing(6)
         title = st["name"].replace(" (AG)", "")
-        head.addWidget(make_label(f"{st['icon']} {title}", "h"))
+        ico = QLabel()
+        ico.setFixedSize(16, 16)
+        ico.setPixmap(brand_icons.brand_pixmap(st.get("kind") or st["id"], 16, name=title))
+        head.addWidget(ico)
+        head.addWidget(make_label(title, "h"))
         head.addStretch(1)
         if st["kind"] not in ("claude", "codex"):
             btn = QPushButton("刷新")
@@ -3420,12 +3441,18 @@ class ProvidersPage(QWidget):
             self.custom_list_wrap.setVisible(bool(custom_confs))
             if custom_confs:
                 self.custom_list_lay.addWidget(make_label("已添加的自定义接口", "tiny"))
+            from . import brand_icons
             for c in custom_confs:
                 pid = c["id"]
+                cname = c.get("name") or pid
                 row = QHBoxLayout()
                 row.setContentsMargins(0, 0, 0, 0)
                 row.setSpacing(5)
-                row.addWidget(make_label(f"▣ {clip(c.get('name') or pid, 14)}", "sub"))
+                c_ico = QLabel()
+                c_ico.setFixedSize(14, 14)
+                c_ico.setPixmap(brand_icons.brand_pixmap("custom", 14, name=cname))
+                row.addWidget(c_ico)
+                row.addWidget(make_label(clip(cname, 14), "sub"))
                 row.addStretch(1)
                 txt, role = self._short_state_badge(by_id.get(pid))
                 row.addWidget(make_label(txt, role))
@@ -3579,13 +3606,18 @@ class _OverviewCard(QFrame):
 
         wins = st.get("windows") or []
         main = wins[0] if wins else None
+        from . import brand_icons
         from .providers import win_value_text
         from .strip import short_age
 
         head = QHBoxLayout()
         head.setSpacing(6)
         name = (st.get("name") or pid).replace(" (AG)", "").strip()
-        head.addWidget(make_label(f"{st.get('icon') or '◈'} {name}", "h"))
+        ico = QLabel()
+        ico.setFixedSize(16, 16)
+        ico.setPixmap(brand_icons.brand_pixmap(st.get("kind") or pid, 16, name=name))
+        head.addWidget(ico)
+        head.addWidget(make_label(name, "h"))
         age = short_age(st.get("age"))
         if age:
             head.addWidget(make_label(age, "tiny"))
@@ -5329,22 +5361,23 @@ class UsagePanel(QWidget):
         clear_layout(self.provider_bar_lay)
         self.provider_buttons = {}
 
+        from . import brand_icons
         n = len(entries)
         for key, kind, icon, label, tip in entries:
             if wide:
-                text = f"{icon} {clip(label, 12)}"
+                text = clip(label, 12)
             elif n <= 3:
-                text = f"{icon} {clip(label, 8)}"
+                text = clip(label, 8)
             elif n <= 6:
-                # 窄屏多平台时去掉前导符号，保留清晰可读的短平台名（避免出现 "* Clau.." 截断）
                 short_map = {"DeepSeek": "DS", "OpenRouter": "OR", "Copilot": "CP"}
-                short = short_map.get(label, clip(label, 6))
-                text = short
+                text = short_map.get(label, clip(label, 6))
             else:
-                text = icon
+                text = ""
             b = QPushButton(text)
             b.setObjectName("providerTab")
             b.setProperty("kind", kind)
+            b.setIcon(brand_icons.brand_qicon(kind, 15, name=label))
+            b.setIconSize(QSize(14, 14))
             b.setCheckable(True)
             b.setMinimumWidth(0)
             b.setToolTip(tip)

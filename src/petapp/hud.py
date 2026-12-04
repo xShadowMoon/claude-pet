@@ -181,15 +181,17 @@ class QuotaHud(QWidget):
             y += ROW_H
 
     def _draw_row(self, p, y, label, used, reset, week, stale, note, after_reset=False):
+        from . import brand_icons
         pal = palette()
         w = self.width()
+        brand_icons.paint_brand_icon(p, label.lower(), QRectF(8, y + 3, 12, 12), grey=stale or (used is None), name=label)
         p.setFont(self._font)
         p.setPen(QColor(*(pal["muted"] if stale else pal["ink"])))
         if used is None:
-            p.drawText(QRectF(8, y + 2, w - 16, 20), Qt.AlignLeft | Qt.AlignVCenter, f"{label} · {note}")
+            p.drawText(QRectF(23, y + 2, w - 31, 20), Qt.AlignLeft | Qt.AlignVCenter, f"{label} · {note}")
             return
         remain = max(0.0, 100.0 - used)
-        p.drawText(QRectF(8, y + 2, w - 16, 14), Qt.AlignLeft | Qt.AlignVCenter, f"{label} 5h 剩{remain:.0f}%")
+        p.drawText(QRectF(23, y + 2, w - 31, 14), Qt.AlignLeft | Qt.AlignVCenter, f"{label} 5h 剩{remain:.0f}%")
         left = (reset or 0) - time.time()
         p.setFont(self._small)
         p.setPen(QColor(*pal["muted"]))
@@ -203,19 +205,22 @@ class QuotaHud(QWidget):
             self._bar(p, QRectF(8, y + 24, w - 16, 3), max(0.0, 100.0 - week) / 100.0, QColor(*WEEK))
 
     def _draw_provider_row(self, p, y, st):
+        from . import brand_icons
         pal = palette()
         w = self.width()
         wins = st.get("windows") or []
-        name = st.get("name") or st.get("id") or ""
+        name = (st.get("name") or st.get("id") or "").replace(" (AG)", "").strip()
+        kind = st.get("kind") or st.get("id") or ""
+        brand_icons.paint_brand_icon(p, kind, QRectF(8, y + 3, 12, 12), grey=(not wins), name=name)
         p.setFont(self._font)
         if not wins:
             p.setPen(QColor(*pal["muted"]))
-            p.drawText(QRectF(8, y + 2, w - 16, 20), Qt.AlignLeft | Qt.AlignVCenter,
+            p.drawText(QRectF(23, y + 2, w - 31, 20), Qt.AlignLeft | Qt.AlignVCenter,
                        f"{name} · {st.get('error') or '等数据'}")
             return
         main = wins[0]
         p.setPen(QColor(*pal["ink"]))
-        p.drawText(QRectF(8, y + 2, w - 16, 14), Qt.AlignLeft | Qt.AlignVCenter,
+        p.drawText(QRectF(23, y + 2, w - 31, 14), Qt.AlignLeft | Qt.AlignVCenter,
                    f"{name} {win_value_text(main)}")
         reset = main.get("resets_at")
         left = (reset or 0) - time.time()
