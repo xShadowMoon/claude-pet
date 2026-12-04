@@ -2,6 +2,28 @@
 
 All notable changes to Claude Pet are documented in this file.
 
+## v0.8.5 (2026-12-03)
+- **feat(onboarding)**: Upgraded `WelcomeDialog` into a 3-step guided wizard (**Appearance & Skin** → **Auto-Detect Local AI Tools** including Claude Code, Codex, Gemini/AG, Gemini CLI, GitHub Copilot, Cursor, OpenCode → **Desktop Mode** `Pet + Strip` / `Pet Only` / `Strip Only`).
+- **feat(reports)**: Added `src/petapp/reports.py` and an export toolbar on the Unified Stats page for 1-click **CSV** (UTF-8-SIG Excel-friendly), **JSON**, and themed **PNG usage share cards** (saved & copied straight to clipboard).
+- **feat(skins)**: Added community `.petpkg` / `.zip` skin package export & safe import (`export_skin_package`, `import_skin_package`) with zip-slip validation and drag-and-drop support onto the pet or Settings page.
+- **feat(dialogue-sound)**: Added `src/petapp/dialogue.py` with 3 built-in dialogue personality packs (**默认元气 Hanaki**, **傲娇模式**, **极简播报**) + custom JSON pack import/template export, custom `.wav` done/waiting chimes, and overnight **Quiet Hours** scheduling.
+- **feat(controls)**: Added tray & global hotkey controls for **Pet-Only Hide (keep Quota Strip)** and **Quick Cycle Theme**, plus 1-click **Copy Diagnostic Info** in Settings with expanded multi-agent diagnostics.
+- **feat(updater)**: Hardened `updater.py` with strict `.sha256` validation & corrupted archive cleanup plus automatic PowerShell rollback backup (`$Rollback`) if an in-place upgrade fails mid-copy.
+- **docs(ci)**: Refreshed bilingual `README.md` / `README.zh-CN.md` with a complete multi-agent support matrix and added an on-demand macOS `.app` build workflow (`.github/workflows/build-macos.yml`).
+
+## v0.7.8 (2026-12-03)
+- **feat(agents)**: Added zero-config **GitHub Copilot** live quota provider (`src/petapp/providers/copilot.py`), background local scanners for **OpenCode** (`opencode.db` + JSON fallback) and **Cline / Roo Code** (`taskHistory.json`), and 1-click **Cursor** hook installation (`~/.cursor/hooks.json`).
+- **feat(glass)**: Added a real-time **Glass Opacity** slider (`25%–85%`, default `52%`) synced across all windows and native Windows Acrylic blur, plus fixed Qt 6 stylesheet caching on hidden `ApprovalCard` frames.
+
+## v0.7.7 (2026-12-03)
+- **fix(actions)**: Added an anti-flicker animation dwell guard (`WORK_STATE_MIN_HOLD_S = 2.8s`) to stop rapid pose flickering during back-to-back tool calls while keeping instant preemption for `waiting`, `done`, `failed`, `idle`, and manual poses.
+
+## v0.7.6 (2026-12-03)
+- **fix(glass)**: Delivered true translucent frosted glass across `UsagePanel`, `QuotaStrip`, `ApprovalCard`, `QuotaHud`, `Bubble`, and context menus (eliminating drop-shadow bleed behind glass cards).
+
+## v0.7.5 (2026-12-03)
+- **feat(ui)**: Introduced the **Dark Pink (`☾ 暗夜粉`)** theme, renamed the built-in default pixel character to **Hanaki**, redesigned the Unified Stats page into per-platform expandable `PlatformSectionCard` blocks, added Gemini CLI scanner + 1-click hooks, universal `POST /agent/event` self-service connector, Zhipu/MiniMax presets, and daily spending alerts.
+
 ## v0.6.0 (2026-11-30)
 - **feat(ui)**: Added 1-click **Compact Card ↔ Wide Window** toggle (`⤢` / `⤡`) in `UsagePanel` with independent remembered geometry (wide mode defaults to ~1120×720, resizable up to 1600×900, never fullscreen) and a responsive 2-column `OverviewPage` with a 7-day usage summary.
 - **feat(settings)**: Reorganized `SettingsPage` into 6 cleanly separated sections (**外观与皮肤**, **行为与动作**, **顶部余额栏**, **AI 与审批**, **提醒与热键**, **备份与更新**) with a pinned left navigation sidebar in wide mode, compact 2×3 top pills in compact mode, and a live action status & 1-click pose preview bar.

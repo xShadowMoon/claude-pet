@@ -62,6 +62,20 @@ DND_KEY_CHOICES = (
     ("Alt+Shift+M", "Alt+Shift+M"),
 )
 
+PET_HIDE_KEY_CHOICES = (
+    ("", "关闭"),
+    ("Alt+Shift+S", "Alt+Shift+S"),
+    ("Ctrl+Shift+S", "Ctrl+Shift+S"),
+    ("Ctrl+Alt+S", "Ctrl+Alt+S"),
+)
+
+THEME_KEY_CHOICES = (
+    ("", "关闭"),
+    ("Alt+Shift+T", "Alt+Shift+T"),
+    ("Ctrl+Shift+T", "Ctrl+Shift+T"),
+    ("Ctrl+Alt+T", "Ctrl+Alt+T"),
+)
+
 
 def parse_shortcut(spec):
     """解析 'Alt+Shift+P' -> (modifiers_bitmask, vk_code, canonical_label)。空串或非法返回 None。"""
