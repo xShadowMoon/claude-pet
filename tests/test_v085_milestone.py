@@ -309,6 +309,32 @@ class TestV085Milestone(unittest.TestCase):
                 self.assertEqual(panel.settings_page.dialogue_cb.count(), 4)
                 self.assertGreaterEqual(panel.settings_page.pet_hide_key_cb.count(), 3)
                 self.assertGreaterEqual(panel.settings_page.theme_key_cb.count(), 3)
+
+                # 玻璃模式下主面板与审批卡外边距必须归零，防止 Windows Acrylic 在卡片外侧漏出一圈磨砂边框
+                from petapp.approval import ApprovalCard
+                card = ApprovalCard()
+                try:
+                    for gt in ("glass_dark", "glass_light"):
+                        common.set_theme(gt)
+                        panel.apply_theme(gt)
+                        card.apply_theme(gt)
+                        _app().processEvents()
+                        m_p = panel._outer_lay.contentsMargins()
+                        m_c = card._outer_lay.contentsMargins()
+                        self.assertEqual((m_p.left(), m_p.top(), m_p.right(), m_p.bottom()), (0, 0, 0, 0))
+                        self.assertEqual((m_c.left(), m_c.top(), m_c.right(), m_c.bottom()), (0, 0, 0, 0))
+                        self.assertEqual(panel.card.geometry(), panel.rect())
+
+                    common.set_theme("light")
+                    panel.apply_theme("light")
+                    card.apply_theme("light")
+                    _app().processEvents()
+                    m_p2 = panel._outer_lay.contentsMargins()
+                    m_c2 = card._outer_lay.contentsMargins()
+                    self.assertEqual((m_p2.left(), m_p2.top(), m_p2.right(), m_p2.bottom()), (14, 14, 14, 14))
+                    self.assertEqual((m_c2.left(), m_c2.top(), m_c2.right(), m_c2.bottom()), (10, 10, 10, 12))
+                finally:
+                    card.close()
             finally:
                 pet.anim.release()
                 panel.close()
