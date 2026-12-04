@@ -4221,6 +4221,18 @@ class SettingsPage(QWidget):
         dock_row.addWidget(self.strip_dock_left)
         dock_row.addStretch(1)
         sb.addLayout(dock_row)
+
+        size_row = QHBoxLayout()
+        size_row.setSpacing(6)
+        size_row.addWidget(make_label("尺寸", "sub"))
+        self.strip_size_sm = self._btn("小 · 扁平", lambda: self._on_strip_size("sm"))
+        self.strip_size_md = self._btn("中 · 标准", lambda: self._on_strip_size("md"))
+        self.strip_size_lg = self._btn("大 · 醒目", lambda: self._on_strip_size("lg"))
+        size_row.addWidget(self.strip_size_sm)
+        size_row.addWidget(self.strip_size_md)
+        size_row.addWidget(self.strip_size_lg)
+        size_row.addStretch(1)
+        sb.addLayout(size_row)
         lay.addWidget(sw_box)
 
         ord_box, ob = make_box()
@@ -4669,6 +4681,12 @@ class SettingsPage(QWidget):
             strip.set_dock(dock)
         self.refresh()
 
+    def _on_strip_size(self, size):
+        strip = getattr(self.pet, "strip", None)
+        if strip is not None and hasattr(strip, "set_size"):
+            strip.set_size(size)
+        self.refresh()
+
     def _on_focus(self, _idx):
         mins = int(self.focus_cb.currentData() or 0)
         if mins <= 0:
@@ -4797,6 +4815,11 @@ class SettingsPage(QWidget):
             self.strip_dock_top.setEnabled(is_ring and st_dock != "top")
             self.strip_dock_right.setEnabled(is_ring and st_dock != "right")
             self.strip_dock_left.setEnabled(is_ring and st_dock != "left")
+            st_size = getattr(strip.prefs, "size", "sm")
+            is_top_or_classic = (not is_ring) or (st_dock == "top")
+            self.strip_size_sm.setEnabled(is_top_or_classic and st_size != "sm")
+            self.strip_size_md.setEnabled(is_top_or_classic and st_size != "md")
+            self.strip_size_lg.setEnabled(is_top_or_classic and st_size != "lg")
         self._refresh_strip_order(strip)
 
         self._sync_chk(self.chk_wander, getattr(pet, "wander_on", True))
@@ -5318,6 +5341,25 @@ class UsagePanel(QWidget):
         self.setStyleSheet(panel_qss(t))
         self.theme_button.setText(self._theme_glyph(t))
         self.theme_button.setToolTip(f"当前：{THEME_LABELS.get(t, t)} · 点击切换风格")
+        # 主题切换时刷新单色官方图标（OpenAI / Copilot / Cursor / Kimi 在深色下用反白版、浅色下用深黑版）
+        from . import brand_icons
+        self._bar_sig = None
+        self._rebuild_provider_bar()
+        if hasattr(self, "providers_page"):
+            pp = self.providers_page
+            pp.codex_on.setIcon(brand_icons.brand_qicon("codex", 15))
+            pp.ag_on.setIcon(brand_icons.brand_qicon("gemini", 15))
+            pp.ds_on.setIcon(brand_icons.brand_qicon("deepseek", 15))
+            pp.cp_on.setIcon(brand_icons.brand_qicon("copilot", 15))
+            pp.cp_box.toggle_btn.setIcon(brand_icons.brand_qicon("copilot", 14))
+            pp._sig = None
+            pp._custom_list_sig = None
+            if self.section == "providers":
+                pp.refresh()
+        if hasattr(self, "overview_page"):
+            self.overview_page._sig = None
+            if self.section == "overview":
+                self.overview_page.refresh()
         if hasattr(self, "settings_page"):
             self.settings_page.refresh()
         if hasattr(self, "dashboard_page"):

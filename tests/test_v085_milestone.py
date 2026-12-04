@@ -343,7 +343,7 @@ class TestV085Milestone(unittest.TestCase):
         import time
         from petapp import brand_icons, strip as S
 
-        # 1. 所有主流平台与自定义名称都能解析到正确的官方矢量品牌键并生成非空 2x QPixmap / QIcon
+        # 1. 所有主流平台与自定义名称都能解析到正确的官方品牌键并加载真实官方 PNG（含深浅色适配）
         for kind, name, expected in [
             ("claude", "Claude", "claude"),
             ("codex", "Codex", "codex"),
@@ -356,20 +356,31 @@ class TestV085Milestone(unittest.TestCase):
             ("agent:cline", "Cline / Roo", "cline"),
             ("custom", "OpenRouter", "openrouter"),
             ("custom", "Kimi Moonshot", "kimi"),
+            ("custom", "硅基流动", "siliconflow"),
+            ("custom", "智谱 GLM", "zhipu"),
+            ("custom", "MiniMax", "minimax"),
             ("custom", "My API", "custom"),
         ]:
             self.assertEqual(brand_icons.resolve_brand_key(kind, name), expected)
-            pm = brand_icons.brand_pixmap(kind, 18, name=name)
-            self.assertFalse(pm.isNull())
-            self.assertEqual(pm.width(), 36)  # 2x supersampled
+            if expected != "custom":
+                self.assertIsNotNone(brand_icons._load_official_pixmap(expected, dark=False))
+                self.assertIsNotNone(brand_icons._load_official_pixmap(expected, dark=True))
+            pm_l = brand_icons.brand_pixmap(kind, 18, name=name, dark=False)
+            pm_d = brand_icons.brand_pixmap(kind, 18, name=name, dark=True)
+            self.assertFalse(pm_l.isNull())
+            self.assertFalse(pm_d.isNull())
+            self.assertEqual(pm_l.width(), 36)  # 2x supersampled
             ic = brand_icons.brand_qicon(kind, 16, name=name)
             self.assertFalse(ic.isNull())
 
-        # 2. 顶部额度条更扁平，不再遮挡标签页
+        # 2. 顶部额度条支持小 / 中 / 大 3 档尺寸（默认小档 26px 扁平）
+        self.assertEqual(S.SIZE_PRESETS["sm"]["h"], 26)
+        self.assertEqual(S.SIZE_PRESETS["md"]["h"], 34)
+        self.assertEqual(S.SIZE_PRESETS["lg"]["h"], 42)
         self.assertLessEqual(S.COLLAPSED_H, 28)
         self.assertLessEqual(S.CLASSIC_H, 24)
 
-        # 3. cell_model 自动提取第二窗口（本周额度）供同心双环内圈与周余量显示
+        # 3. cell_model 自动提取第二窗口（本周额度）供下半圆弧与周余量显示
         now = time.time()
         st = {
             "id": "claude", "kind": "claude", "name": "Claude", "icon": "✳",
@@ -384,7 +395,7 @@ class TestV085Milestone(unittest.TestCase):
         self.assertAlmostEqual(cell["week_frac"], 0.62, places=2)
         self.assertEqual(cell["week_short_value"], "62%")
 
-        # 4. 实际渲染顶部条 + 右侧 Edge Dock（含双环与 DeepSeek/Copilot 官方图标）无异常
+        # 4. 实际渲染顶部条（小/中/大 3 档切换与持久化）+ 上下半圆双弧 + 官方图标无异常
         class _P:
             def __init__(self, state_dict):
                 self._s = state_dict
@@ -407,10 +418,13 @@ class TestV085Milestone(unittest.TestCase):
             settings.setValue("strip_dock", "top")
             qs = S.QuotaStrip(lambda: provs, settings, fullscreen_check=lambda: False)
             try:
-                qs.refresh(force=True)
-                _app().processEvents()
-                self.assertEqual(qs.height(), S.COLLAPSED_H)
-                self.assertFalse(qs.grab().isNull())
+                self.assertEqual(qs.height(), 26)
+                for sz_key, exp_h in (("md", 34), ("lg", 42), ("sm", 26)):
+                    qs.set_size(sz_key)
+                    _app().processEvents()
+                    self.assertEqual(qs.height(), exp_h)
+                    self.assertEqual(settings.value("strip_size"), sz_key)
+                    self.assertFalse(qs.grab().isNull())
             finally:
                 qs.close()
 

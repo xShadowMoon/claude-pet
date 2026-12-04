@@ -16,6 +16,8 @@ assets/*
 !assets/presets/
 !assets/presets/*/
 !assets/presets/*/*.gif
+!assets/brands/
+!assets/brands/*.png
 
 # Packaging & editable install artifacts
 build/

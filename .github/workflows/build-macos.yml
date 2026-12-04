@@ -39,6 +39,7 @@ jobs:
             --paths src \
             --add-data "assets/default:assets/default" \
             --add-data "assets/presets:assets/presets" \
+            --add-data "assets/brands:assets/brands" \
             src/petapp/__main__.py
           mkdir -p dist/out
           cd dist && zip -r "out/claude-pet-v${VER}-macos.zip" "ClaudePet.app"

@@ -127,6 +127,15 @@ def stage_extras(bundle_dir, root=ROOT):
                 if os.path.isfile(src_f) and fname.lower().endswith(".gif"):
                     shutil.copy2(src_f, os.path.join(pdst, fname))
 
+    brands_src = os.path.join(root, "assets", "brands")
+    if os.path.isdir(brands_src):
+        brands_dst = os.path.join(assets_dst, "brands")
+        os.makedirs(brands_dst, exist_ok=True)
+        for fname in sorted(os.listdir(brands_src)):
+            src_f = os.path.join(brands_src, fname)
+            if os.path.isfile(src_f) and fname.lower().endswith(".png"):
+                shutil.copy2(src_f, os.path.join(brands_dst, fname))
+
     guide_path = os.path.join(bundle_dir, "使用说明-便携版.txt")
     with open(guide_path, "w", encoding="utf-8", newline="\r\n") as fh:
         fh.write(QUICKSTART_TEXT)

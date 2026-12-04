@@ -68,6 +68,7 @@ jobs:
           if (-not (Test-Path .\dist\claude-pet\assets\default\app.ico)) { throw "Missing app.ico" }
           if (-not (Test-Path .\dist\claude-pet\assets\presets\cat\06_idle.gif)) { throw "Missing built-in cat preset" }
           if (-not (Test-Path .\dist\claude-pet\assets\presets\bot\06_idle.gif)) { throw "Missing built-in bot preset" }
+          if (-not (Test-Path .\dist\claude-pet\assets\brands\deepseek.png)) { throw "Missing built-in official brand icons" }
           if (-not (Test-Path .\dist\claude-pet\tools\run.bat)) { throw "Missing tools/run.bat" }
           if (-not (Test-Path .\dist\claude-pet\docs\ASSET-PROMPTS.md)) { throw "Missing AI prompt guide" }
           if (Get-ChildItem .\dist\claude-pet\assets -File -Filter *.gif) { throw "Custom top-level GIFs must not be bundled" }
