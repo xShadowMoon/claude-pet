@@ -3,7 +3,7 @@
 ; so data\, custom skins, and in-app self-updates work identically to the portable ZIP.
 
 #ifndef AppVersion
-  #define AppVersion "0.8.8"
+  #define AppVersion "0.8.9"
 #endif
 
 #ifndef OutputBase

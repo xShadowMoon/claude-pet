@@ -373,6 +373,31 @@ class TestV085Milestone(unittest.TestCase):
             ic = brand_icons.brand_qicon(kind, 16, name=name)
             self.assertFalse(ic.isNull())
 
+        # 1b. 模拟旧版自更新未拷贝 assets/brands/ 目录：依然能从内嵌 brand_icons_data 加载全部真实官方图标，绝不回退成菱形
+        with tempfile.TemporaryDirectory() as empty_dir:
+            orig_dir_fn = brand_icons._brands_dir
+            orig_raw = dict(brand_icons._RAW_CACHE)
+            try:
+                brand_icons._brands_dir = lambda: empty_dir
+                brand_icons._RAW_CACHE.clear()
+                for bk in ("claude", "codex", "gemini", "deepseek", "copilot", "cursor", "opencode", "cline", "openrouter", "kimi"):
+                    pm_d = brand_icons._load_official_pixmap(bk, dark=True)
+                    pm_l = brand_icons._load_official_pixmap(bk, dark=False)
+                    self.assertIsNotNone(pm_d, f"Embedded dark icon missing for {bk}")
+                    self.assertIsNotNone(pm_l, f"Embedded light icon missing for {bk}")
+                    self.assertEqual(pm_d.width(), 128)
+            finally:
+                brand_icons._brands_dir = orig_dir_fn
+                brand_icons._RAW_CACHE.clear()
+                brand_icons._RAW_CACHE.update(orig_raw)
+
+        # 1c. 校验自更新脚本同步 assets\brands
+        from petapp import updater
+        with tempfile.TemporaryDirectory() as tmp_upd:
+            ps1 = updater.write_windows_update_script(tmp_upd, app_dir=tmp_upd, pid=99999, updates_dir=tmp_upd)
+            txt = open(ps1, "r", encoding="utf-8").read()
+            self.assertIn("brands", txt)
+
         # 2. 顶部额度条支持小 / 中 / 大 3 档尺寸（默认小档 26px 扁平）
         self.assertEqual(S.SIZE_PRESETS["sm"]["h"], 26)
         self.assertEqual(S.SIZE_PRESETS["md"]["h"], 34)

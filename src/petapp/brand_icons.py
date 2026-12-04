@@ -5,12 +5,14 @@
 深色主题自动匹配浅色反白版（如 OpenAI / Copilot / Cursor / Kimi），离线或打包后零外部依赖。
 """
 
+import base64
 import os
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 from . import common
+from .brand_icons_data import BRAND_PNG_B64
 
 BRAND_COLORS = {
     "claude": (224, 124, 92),
@@ -78,20 +80,24 @@ def resolve_brand_key(kind="", name=""):
 
 
 def _load_official_pixmap(brand_key, dark=False):
-    """加载对应官方品牌图标 PNG；深色背景优先用 `<key>_dark.png`，回退 `<key>.png`。"""
+    """加载对应官方品牌图标 PNG；优先读磁盘 assets/brands/（方便覆盖），缺失时直接读内嵌 PNG 字节。"""
     cache_key = (brand_key, bool(dark))
     if cache_key in _RAW_CACHE:
         return _RAW_CACHE[cache_key]
     bdir = _brands_dir()
-    candidates = []
-    if dark:
-        candidates.append(os.path.join(bdir, f"{brand_key}_dark.png"))
-    candidates.append(os.path.join(bdir, f"{brand_key}.png"))
+    names = ([f"{brand_key}_dark", brand_key] if dark else [brand_key])
     pm = None
-    for path in candidates:
+    for stem in names:
+        path = os.path.join(bdir, f"{stem}.png")
         if os.path.isfile(path):
             loaded = QPixmap(path)
             if not loaded.isNull():
+                pm = loaded
+                break
+        b64 = BRAND_PNG_B64.get(stem)
+        if b64:
+            loaded = QPixmap()
+            if loaded.loadFromData(base64.b64decode(b64), "PNG") and not loaded.isNull():
                 pm = loaded
                 break
     _RAW_CACHE[cache_key] = pm

@@ -315,6 +315,9 @@ try {{
     Write-Log "Updating assets\\presets..."
     Invoke-Robocopy (Join-Path (Join-Path $Src 'assets') 'presets') (Join-Path (Join-Path $Dst 'assets') 'presets') '/MIR'
 
+    Write-Log "Updating assets\\brands..."
+    Invoke-Robocopy (Join-Path (Join-Path $Src 'assets') 'brands') (Join-Path (Join-Path $Dst 'assets') 'brands') '/MIR'
+
     Write-Log "Updating docs..."
     Invoke-Robocopy (Join-Path $Src 'docs') (Join-Path $Dst 'docs') '/E'
 

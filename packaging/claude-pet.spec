@@ -19,6 +19,7 @@ COMMON_HIDDEN = [
     "petapp.providers.copilot",
     "petapp.providers.custom",
     "petapp.brand_icons",
+    "petapp.brand_icons_data",
     "petapp.dialogue",
     "petapp.hotkeys",
     "petapp.reports",
