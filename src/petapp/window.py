@@ -79,6 +79,9 @@ SCALE_CHOICES = [0.45, 0.6, 0.75, 0.9, 1.1, 1.35]
 FOCUS_CHOICES = [15, 25, 45, 60]   # 专注模式可选的时长（分钟）
 FOCUS_REST_MIN = 5                 # 每段专注之后休息多久
 CLAUDE_HOLD_S = 90                 # Claude Code 刚有动静的这段时间里，本地感知先让路
+WORK_STATES = frozenset({"thinking", "working", "running", "reading", "web", "agent"})
+WORK_STATE_MIN_HOLD_S = 2.8        # 干活类动作至少稳住 2.8 秒再切另一套 GIF，避免调工具时来回闪切
+WORK_SAME_GIF_EXTEND_S = 1.8       # 同一套干活动作连续触发时适度续期，防止工具间隙闪回思考
 
 IDLE_CLEANUP_CHOICES = [(15, "15 分钟"), (30, "30 分钟"), (60, "1 小时"), (120, "2 小时"), (0, "一直留着")]
 APPROVAL_WAIT_CHOICES = [(60, "1 分钟"), (120, "2 分钟"), (300, "5 分钟")]
@@ -196,6 +199,8 @@ class Pet(QWidget):
         self.base_state = DEFAULT_STATE
         self.state = DEFAULT_STATE
         self._overlay_until = 0.0
+        self._gif_changed_at = 0.0
+        self._work_hold_until = 0.0
         self._last_event_at = time.time()
         self._last_touch_at = time.time()
         self._claude_at = 0.0        # 最后一次真的收到 Claude Code 事件
@@ -346,10 +351,29 @@ class Pet(QWidget):
     def _apply_state(self, name, force=False):
         if name not in STATES:
             return
+        now = time.time()
+        cur_gif = STATES.get(self.state, {}).get("gif")
+        new_gif = STATES[name]["gif"]
         if name == self.state and not force:
+            if name in WORK_STATES and name != "thinking":
+                self._work_hold_until = max(getattr(self, "_work_hold_until", 0.0), now + WORK_SAME_GIF_EXTEND_S)
             return
+        # 干活类动作之间（如 看代码 <-> 改文件 <-> 跑命令 <-> 思考）若切换的是不同 GIF，
+        # 至少稳住 WORK_STATE_MIN_HOLD_S 秒，防止 Claude 连续/并行调工具时人物频繁闪切；
+        # 等确认、完成、报错、待机与手动切换不受此限制，始终立刻生效。
+        if not force and self.state in WORK_STATES and name in WORK_STATES:
+            if new_gif != cur_gif and now < getattr(self, "_work_hold_until", 0.0):
+                return
+            if new_gif == cur_gif and name != "thinking":
+                self._work_hold_until = max(getattr(self, "_work_hold_until", 0.0), now + WORK_SAME_GIF_EXTEND_S)
         self.state = name
-        self.anim.play(STATES[name]["gif"])
+        self.anim.play(new_gif)
+        if new_gif != cur_gif or force:
+            self._gif_changed_at = now
+            if name in WORK_STATES and not force:
+                self._work_hold_until = now + WORK_STATE_MIN_HOLD_S
+            else:
+                self._work_hold_until = 0.0
         self._refresh_frame()
         self._resize_to_frame()
         STATUS["state"] = name
@@ -1600,6 +1624,8 @@ class Pet(QWidget):
                 self.base_state = derived
                 if not self._overlay_until:
                     self._apply_state(derived)
+            elif self.state != self.base_state and not self._dragging and not self._overlay_until:
+                self._apply_state(self.base_state)
         else:
             # 长时间没事件，回到待机；再久一点就打盹
             quiet = now - self._last_event_at
@@ -2297,7 +2323,7 @@ class Pet(QWidget):
         self._overlay_until = 0.0
         self.base_state = key
         self.walk_target = None
-        self._apply_state(key)
+        self._apply_state(key, force=True)
         text = STATES[key].get("bubble")
         if text:
             self.say(text, 4000)

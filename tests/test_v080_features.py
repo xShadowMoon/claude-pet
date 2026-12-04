@@ -453,6 +453,79 @@ class TestV080Features(unittest.TestCase):
                 strip.close()
                 card.close()
 
+    def test_work_state_anti_flicker_dwell_and_urgent_preemption(self):
+        from petapp.window import Pet, WORK_STATE_MIN_HOLD_S
+
+        played = []
+
+        class _Anim:
+            def play(self, gif):
+                played.append(gif)
+
+        class _Stub:
+            state = "idle"
+            base_state = "idle"
+            _gif_changed_at = 0.0
+            _work_hold_until = 0.0
+            tray = None
+            anim = _Anim()
+            _apply_state = Pet._apply_state
+
+            def _refresh_frame(self):
+                pass
+
+            def _resize_to_frame(self):
+                pass
+
+            def _update_tray(self, force_tip=False):
+                pass
+
+        p = _Stub()
+        t = [1000.0]
+        with mock.patch("petapp.window.time.time", side_effect=lambda: t[0]):
+            # 1) idle -> working 立刻生效
+            p._apply_state("working")
+            self.assertEqual(p.state, "working")
+            self.assertEqual(played, ["03_happy.gif"])
+
+            # 2) 0.3s 后 PostToolUse -> thinking 或 Read -> reading，不闪切 GIF
+            t[0] = 1000.3
+            p._apply_state("thinking")
+            self.assertEqual(p.state, "working")
+            self.assertEqual(len(played), 1)
+            t[0] = 1000.6
+            p._apply_state("reading")
+            self.assertEqual(p.state, "working")
+            self.assertEqual(len(played), 1)
+
+            # 3) 1.5s 后连续同类动作 running（同 GIF）续期 hold，2.9s 时仍不会因间隙闪回 thinking
+            t[0] = 1001.5
+            p._apply_state("running")
+            self.assertEqual(p.state, "running")
+            t[0] = 1002.9
+            p._apply_state("thinking")
+            self.assertEqual(p.state, "running")
+
+            # 4) 超过续期阈值后（1001.5 + 1.8 = 1003.3），真正进入长思考才平稳切换一次
+            t[0] = 1003.5
+            p._apply_state("thinking")
+            self.assertEqual(p.state, "thinking")
+            self.assertEqual(played[-1], "07_shy.gif")
+
+            # 5) 高优先级事件（waiting / done / idle）在 hold 期内也必须立刻抢占
+            t[0] = 1003.7
+            self.assertLess(t[0], p._work_hold_until)
+            p._apply_state("waiting")
+            self.assertEqual(p.state, "waiting")
+            self.assertEqual(played[-1], "05_surprised.gif")
+
+            # 6) 手动切换（force=True）在 hold 期内也立刻生效
+            p._apply_state("working")
+            t[0] = 1003.8
+            p._apply_state("reading", force=True)
+            self.assertEqual(p.state, "reading")
+            self.assertEqual(played[-1], "07_shy.gif")
+
 
 if __name__ == "__main__":
     unittest.main()
