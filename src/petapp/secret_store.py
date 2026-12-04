@@ -147,6 +147,11 @@ class SecretStore:
                     return "cred"
             except Exception:
                 pass
+            # 主凭据库写入失败时，清除主库里的旧值，避免 get() 继续读到旧的错误密钥
+            try:
+                self.primary.remove(name)
+            except Exception:
+                pass
         self.fallback.set(name, value)
         self.last_where = "file"
         return "file"

@@ -5,7 +5,7 @@
 余额低于设置的提醒线时提醒一次，回到线上再掉下去才会再提醒。
 """
 
-from . import PollingProvider, ProviderError, http_json, register
+from . import PollingProvider, ProviderError, clean_api_key, http_json, register
 
 BALANCE_URL = "https://api.deepseek.com/user/balance"
 SECRET_NAME = "deepseek_api_key"
@@ -13,6 +13,15 @@ DEFAULT_LOW = 10.0
 
 
 CURRENCY_CN = {"CNY": "人民币", "USD": "美元"}
+
+
+def test_api_key(raw_key, opener=None):
+    """立即验证一个 DeepSeek API 密钥并返回余额窗口列表；失败抛 ProviderError。"""
+    key = clean_api_key(raw_key)
+    if not key:
+        raise ProviderError("nokey", "请先粘贴 DeepSeek API 密钥")
+    data = http_json(BALANCE_URL, {"Authorization": "Bearer " + key}, opener=opener)
+    return parse_balance(data)
 
 
 def parse_balance(data):
@@ -71,7 +80,8 @@ class DeepSeekProvider(PollingProvider):
         self._warned = set()
 
     def fetch(self):
-        key = self.secrets.get(SECRET_NAME) if self.secrets is not None else None
+        raw = self.secrets.get(SECRET_NAME) if self.secrets is not None else None
+        key = clean_api_key(raw)
         if not key:
             raise ProviderError("nokey", "请先粘贴 DeepSeek API 密钥")
         data = http_json(BALANCE_URL, {"Authorization": "Bearer " + key}, opener=self.opener)
