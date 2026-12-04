@@ -119,7 +119,7 @@ class QuotaHud(QWidget):
             if is_glass_theme(t):
                 dpr = self.devicePixelRatioF() or 1.0
                 rect = (0, 0, int(self.width() * dpr), int(self.height() * dpr))
-                winutil.apply_glass_effect(int(self.winId()), t, rect=rect, radius=int(12 * dpr))
+                winutil.apply_glass_effect(int(self.winId()), t, rect=rect, radius=int(8 * dpr))
             else:
                 winutil.apply_glass_effect(int(self.winId()), "none")
         except Exception:
@@ -143,13 +143,14 @@ class QuotaHud(QWidget):
             event.accept()
 
     def paintEvent(self, _event):
+        import sys
         from PySide6.QtGui import QLinearGradient, QPainterPath
         pal = palette()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         w, h = self.width(), self.height()
         body = QRectF(0.5, 0.5, w - 1, h - 1)
-        rad = 12 if pal.get("glass") else 9
+        rad = 8 if (pal.get("glass") and sys.platform.startswith("win")) else (12 if pal.get("glass") else 9)
         alpha = int(pal.get("card_alpha", 236))
         p.setPen(QPen(QColor(*pal["border"]), 1.1))
         p.setBrush(QColor(*pal["card"], alpha))

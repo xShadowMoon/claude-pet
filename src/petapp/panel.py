@@ -336,6 +336,8 @@ def panel_qss(theme=None):
             .replace("QFrame#box { background: rgba(255, 255, 255, 18);", f"QFrame#box {{ background: rgba(255, 255, 255, {box_a});")
             .replace("QFrame#row { background: rgba(255, 255, 255, 16);", f"QFrame#row {{ background: rgba(255, 255, 255, {row_a});")
         )
+        if sys.platform.startswith("win"):
+            qss = qss.replace("border-radius: 18px;", "border-radius: 8px;", 1)
         return qss + (
             '\nQPushButton#providerTab[kind="copilot"]:checked { background: rgba(146, 126, 250, 58); border-color: rgba(176, 160, 255, 165); color: rgb(236, 232, 255); }\n'
             'QSlider::groove:horizontal { height: 5px; border-radius: 2px; background: rgba(255, 255, 255, 42); }\n'
@@ -352,6 +354,8 @@ def panel_qss(theme=None):
             .replace("QFrame#box { background: rgba(255, 255, 255, 106);", f"QFrame#box {{ background: rgba(255, 255, 255, {box_a});")
             .replace("QFrame#row { background: rgba(255, 255, 255, 96);", f"QFrame#row {{ background: rgba(255, 255, 255, {row_a});")
         )
+        if sys.platform.startswith("win"):
+            qss = qss.replace("border-radius: 18px;", "border-radius: 8px;", 1)
         return qss + (
             '\nQPushButton#providerTab[kind="copilot"]:checked { background: rgba(146, 126, 250, 36); border-color: rgba(132, 112, 240, 145); color: rgb(88, 66, 206); }\n'
             'QSlider::groove:horizontal { height: 5px; border-radius: 2px; background: rgba(120, 142, 178, 72); }\n'
@@ -4968,7 +4972,11 @@ class UsagePanel(QWidget):
         self.section = 'quota'
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(14, 14, 14, 14)
+        if is_glass_theme():
+            outer.setContentsMargins(0, 0, 0, 0)
+        else:
+            outer.setContentsMargins(14, 14, 14, 14)
+        self._outer_lay = outer
         card = QFrame()
         card.setObjectName("card")
         outer.addWidget(card)
@@ -5249,15 +5257,20 @@ class UsagePanel(QWidget):
         return {"light": "☀", "dark": "☾", "glass_dark": "◈", "glass_light": "◇"}.get(theme, "☾")
 
     def _sync_win_glass(self):
+        t = get_theme()
+        glass = is_glass_theme(t)
+        if getattr(self, "_outer_lay", None) is not None:
+            if glass:
+                self._outer_lay.setContentsMargins(0, 0, 0, 0)
+            else:
+                self._outer_lay.setContentsMargins(14, 14, 14, 14)
         if not self.isVisible():
             return
         try:
-            t = get_theme()
-            if is_glass_theme(t):
+            if glass:
                 dpr = self.devicePixelRatioF() or 1.0
-                g = self.card.geometry()
-                rect = (int(g.x() * dpr), int(g.y() * dpr), int(g.width() * dpr), int(g.height() * dpr))
-                winutil.apply_glass_effect(int(self.winId()), t, rect=rect, radius=int(18 * dpr))
+                rect = (0, 0, int(self.width() * dpr), int(self.height() * dpr))
+                winutil.apply_glass_effect(int(self.winId()), t, rect=rect, radius=int(8 * dpr))
             else:
                 winutil.apply_glass_effect(int(self.winId()), "none")
         except Exception:
@@ -5265,6 +5278,11 @@ class UsagePanel(QWidget):
 
     def apply_theme(self, theme=None):
         t = theme or get_theme()
+        if getattr(self, "_outer_lay", None) is not None:
+            if is_glass_theme(t):
+                self._outer_lay.setContentsMargins(0, 0, 0, 0)
+            else:
+                self._outer_lay.setContentsMargins(14, 14, 14, 14)
         self.setStyleSheet(panel_qss(t))
         self.theme_button.setText(self._theme_glyph(t))
         self.theme_button.setToolTip(f"当前：{THEME_LABELS.get(t, t)} · 点击切换风格")
@@ -5645,8 +5663,9 @@ class UsagePanel(QWidget):
         p.setPen(Qt.NoPen)
         r = QRectF(self.card.geometry())
         pal = palette()
+        rad = 8 if (pal.get("glass") and sys.platform.startswith("win")) else 18
         card_path = QPainterPath()
-        card_path.addRoundedRect(r, 18, 18)
+        card_path.addRoundedRect(r, rad, rad)
 
         # 关键：阴影只画在卡片外圈（严格镂空卡片内部），避免 12 层阴影叠加在半透明玻璃背后把玻璃涂成不透明黑底
         if not pal.get("glass"):
@@ -5675,7 +5694,7 @@ class UsagePanel(QWidget):
             p.restore()
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(*pal["border_hi"]), 1.1))
-            p.drawLine(QPoint(int(r.left() + 18), int(r.top() + 1)), QPoint(int(r.right() - 18), int(r.top() + 1)))
+            p.drawLine(QPoint(int(r.left() + rad), int(r.top() + 1)), QPoint(int(r.right() - rad), int(r.top() + 1)))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and event.position().y() < 64:

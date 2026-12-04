@@ -422,18 +422,29 @@ def apply_glass_effect(hwnd, mode="none", rect=None, radius=16):
             else:
                 ta = max(14, min(110, int(round(op * 84))))
                 tint = (ta << 24) | 0xFFF9F4
-            if rect is not None:
+            dwm_round_ok = False
+            try:
+                dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
+                pref = ctypes.c_int(2)  # DWMWCP_ROUND (Win11+: 8px DIP smooth hardware corner + native shadow)
+                hr = dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd_val), 33, ctypes.byref(pref), ctypes.sizeof(pref))
+                dwm_round_ok = (hr == 0)
+                if dwm_round_ok:
+                    # 去掉 Win11 DWM 自带的灰色 1px 外框，防止和 Qt 卡片高亮边叠成双边框
+                    no_border = ctypes.c_uint(0xFFFFFFFE)  # DWMWA_COLOR_NONE
+                    dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd_val), 34, ctypes.byref(no_border), ctypes.sizeof(no_border))
+            except Exception:
+                dwm_round_ok = False
+
+            if dwm_round_ok:
+                # Win11 由 DWM 硬件圆角裁切，清除旧 GDI region 避免锯齿和错位
+                user32.SetWindowRgn(wintypes.HWND(hwnd_val), None, True)
+            elif rect is not None:
                 x, y, w, h = [int(v) for v in rect]
                 r = max(2, int(radius) * 2)
                 rgn = gdi32.CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, r, r)
                 if rgn:
                     user32.SetWindowRgn(wintypes.HWND(hwnd_val), rgn, True)
-            try:
-                dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
-                pref = ctypes.c_int(2)  # DWMWCP_ROUND (Win11+)
-                dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd_val), 33, ctypes.byref(pref), ctypes.sizeof(pref))
-            except Exception:
-                pass
+
             if set_wca is not None:
                 policy = ACCENT_POLICY(4, 2, tint, 0)  # ACCENT_ENABLE_ACRYLICBLURBEHIND
                 data = WINDOWCOMPOSITIONATTRIBDATA(19, ctypes.addressof(policy), ctypes.sizeof(policy))
@@ -441,6 +452,12 @@ def apply_glass_effect(hwnd, mode="none", rect=None, radius=16):
                 return True
         else:
             user32.SetWindowRgn(wintypes.HWND(hwnd_val), None, True)
+            try:
+                dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
+                pref = ctypes.c_int(0)  # DWMWCP_DEFAULT
+                dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd_val), 33, ctypes.byref(pref), ctypes.sizeof(pref))
+            except Exception:
+                pass
             if set_wca is not None:
                 policy = ACCENT_POLICY(0, 0, 0, 0)     # ACCENT_DISABLED
                 data = WINDOWCOMPOSITIONATTRIBDATA(19, ctypes.addressof(policy), ctypes.sizeof(policy))

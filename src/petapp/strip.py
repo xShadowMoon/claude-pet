@@ -637,11 +637,11 @@ class QuotaStrip(QWidget):
             dpr = self.devicePixelRatioF() or 1.0
             mode = get_theme() if is_glass_theme() else "none"
             if mode in ("glass_dark", "glass_light") and not self._is_slim_hidden():
-                # 边缘展开时由左右两块拼成，关闭整窗 blur 靠自绘液态玻璃防中间缝隙模糊
-                if self._is_edge_dock() and self.expanded:
+                # 边缘展开（左右两块拼成）或收起圆形胶囊时关闭 DWM 矩形 blur，避免 Win11 8px 方圆角从 16px 胶囊外探出
+                if (self._is_edge_dock() and self.expanded) or (not self.expanded and not self._is_edge_dock()):
                     winutil.apply_glass_effect(int(self.winId()), "none")
                 else:
-                    rad = int((16 if self.expanded or self._is_edge_dock() else self.height() / 2) * dpr)
+                    rad = int(8 * dpr)
                     rect = (0, 0, int(self.width() * dpr), int(self.height() * dpr))
                     winutil.apply_glass_effect(int(self.winId()), mode, rect=rect, radius=rad)
             else:
@@ -1168,7 +1168,9 @@ class QuotaStrip(QWidget):
     # ---------------- 展开液态玻璃详情浮层 (Token Monitor Popover) ----------------
 
     def _paint_glass_popover(self, p, pr, pal):
-        self._paint_surface(p, pr, 16, pal)
+        import sys
+        rad = 8 if (pal.get("glass") and sys.platform.startswith("win") and not self._is_edge_dock()) else 16
+        self._paint_surface(p, pr, rad, pal)
         plans = self._meta.get("plans") or {}
         forecasts = self._meta.get("forecasts") or {}
         dark = bool(pal.get("dark"))

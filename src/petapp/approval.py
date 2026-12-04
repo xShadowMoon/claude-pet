@@ -119,14 +119,21 @@ QTextBrowser { border: 1px solid rgba(255, 255, 255, 175); border-radius: 10px; 
 
 
 def theme_qss(theme=None):
+    import sys
     from .common import get_theme, glass_card_alpha
     t = theme or get_theme()
     if t == "glass_dark":
         a = glass_card_alpha("glass_dark")
-        return QSS_GLASS_DARK.replace("rgba(16, 22, 36, 136)", f"rgba(16, 22, 36, {a})")
+        qss = QSS_GLASS_DARK.replace("rgba(16, 22, 36, 136)", f"rgba(16, 22, 36, {a})")
+        if sys.platform.startswith("win"):
+            qss = qss.replace("border-radius: 16px;", "border-radius: 8px;", 1)
+        return qss
     if t == "glass_light":
         a = glass_card_alpha("glass_light")
-        return QSS_GLASS_LIGHT.replace("rgba(244, 248, 255, 148)", f"rgba(244, 248, 255, {a})")
+        qss = QSS_GLASS_LIGHT.replace("rgba(244, 248, 255, 148)", f"rgba(244, 248, 255, {a})")
+        if sys.platform.startswith("win"):
+            qss = qss.replace("border-radius: 16px;", "border-radius: 8px;", 1)
+        return qss
     return QSS_DARK if t == "dark" else QSS
 
 
@@ -285,7 +292,9 @@ class ApprovalCard(QWidget):
         self.setStyleSheet(theme_qss())
         self.setFixedWidth(CARD_W)
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(10, 10, 10, 12)
+        from .common import is_glass_theme
+        outer.setContentsMargins(0, 0, 0, 0) if is_glass_theme() else outer.setContentsMargins(10, 10, 10, 12)
+        self._outer_lay = outer
         self.frame = QFrame()
         self.frame.setObjectName("card")
         outer.addWidget(self.frame)
@@ -325,6 +334,11 @@ class ApprovalCard(QWidget):
         from .common import get_theme, is_glass_theme
         t = get_theme()
         glass = is_glass_theme(t)
+        if getattr(self, "_outer_lay", None) is not None:
+            if glass:
+                self._outer_lay.setContentsMargins(0, 0, 0, 0)
+            else:
+                self._outer_lay.setContentsMargins(10, 10, 10, 12)
         if getattr(self, "_shadow", None) is not None:
             self._shadow.setEnabled(not glass)
         if not self.isVisible():
@@ -332,9 +346,8 @@ class ApprovalCard(QWidget):
         try:
             if glass:
                 dpr = self.devicePixelRatioF() or 1.0
-                g = self.frame.geometry()
-                rect = (int(g.x() * dpr), int(g.y() * dpr), int(g.width() * dpr), int(g.height() * dpr))
-                winutil.apply_glass_effect(int(self.winId()), t, rect=rect, radius=int(16 * dpr))
+                rect = (0, 0, int(self.width() * dpr), int(self.height() * dpr))
+                winutil.apply_glass_effect(int(self.winId()), t, rect=rect, radius=int(8 * dpr))
             else:
                 winutil.apply_glass_effect(int(self.winId()), "none")
         except Exception:
