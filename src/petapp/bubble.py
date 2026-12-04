@@ -182,6 +182,17 @@ class Bubble(QWidget):
         p.setPen(QPen(QColor(*pal["border"]), 1.2))
         p.setBrush(QColor(*pal["card"], int(pal.get("card_alpha", 244))))
         p.drawPath(path)
+        if pal.get("glass"):
+            from PySide6.QtGui import QLinearGradient
+            p.save()
+            p.setClipPath(path)
+            sheen = QLinearGradient(0, 0, 0, min(26, body.height() * 0.45))
+            sheen.setColorAt(0.0, QColor(255, 255, 255, 42 if pal.get("dark") else 125))
+            sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p.fillRect(body, sheen)
+            p.restore()
+            p.setPen(QPen(QColor(*pal["border_hi"]), 0.9))
+            p.drawLine(QPointF(RADIUS, 1.0), QPointF(w - RADIUS, 1.0))
 
         p.setFont(self._font)
         p.setPen(QColor(*pal["ink"]))

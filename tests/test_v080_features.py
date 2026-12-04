@@ -396,6 +396,63 @@ class TestV080Features(unittest.TestCase):
                 pet.anim.release()
                 panel.close()
 
+    def test_glass_themes_true_translucency_across_windows(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QImage
+        from petapp.approval import ApprovalCard
+        from petapp.strip import QuotaStrip
+
+        def _render_alpha(w):
+            img = QImage(w.size(), QImage.Format_ARGB32_Premultiplied)
+            img.fill(Qt.transparent)
+            w.render(img)
+            return img
+
+        provs = {
+            "claude": _FakeProvider("claude", "claude", "Claude", "✳", windows=[{"label": "5h", "used": 25.0, "frac": 0.75, "level": "good"}]),
+        }
+        c_local = {"ready": True, "at": 1.0, "days": {}, "r30": {"tokens": 1000, "cost": 0.1}}
+        with tempfile.TemporaryDirectory() as td:
+            st = QSettings(os.path.join(td, "g.ini"), QSettings.IniFormat)
+            pet = _FakePet(st, provs)
+            hub = _FakeHub(c_local)
+            panel = UsagePanel(hub, pet)
+            strip = QuotaStrip(lambda: provs, st)
+            card = ApprovalCard()
+            try:
+                for theme in ("glass_dark", "glass_light"):
+                    common.set_theme(theme)
+                    panel.apply_theme(theme)
+                    card.apply_theme(theme)
+                    strip.refresh(force=True)
+
+                    panel.show()
+                    panel.show_settings()
+                    panel.resize(720, 560)
+                    _app().processEvents()
+                    p_img = _render_alpha(panel)
+                    pa = p_img.pixelColor(panel.width() // 2, 42).alpha()
+                    self.assertLess(pa, 175, f"{theme} UsagePanel must be genuinely translucent, got {pa}/255")
+                    self.assertGreater(pa, 80)
+
+                    strip.show()
+                    strip.refresh(force=True)
+                    _app().processEvents()
+                    s_img = _render_alpha(strip)
+                    sa = s_img.pixelColor(s_img.width() // 2, s_img.height() // 2).alpha()
+                    self.assertLess(sa, 180, f"{theme} QuotaStrip must be translucent, got {sa}/255")
+
+                    card.present({"rid": "r1", "sid": "s1", "payload": {"tool_name": "Bash", "tool_input": {"command": "echo hi"}}}, name="demo")
+                    _app().processEvents()
+                    c_img = _render_alpha(card)
+                    ca = c_img.pixelColor(card.width() // 2, 22).alpha()
+                    self.assertLess(ca, 180, f"{theme} ApprovalCard must be translucent, got {ca}/255")
+            finally:
+                pet.anim.release()
+                panel.close()
+                strip.close()
+                card.close()
+
 
 if __name__ == "__main__":
     unittest.main()

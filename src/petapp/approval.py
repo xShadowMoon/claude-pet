@@ -72,49 +72,49 @@ QTextBrowser { border: 1px solid rgb(104, 68, 90); border-radius: 8px; backgroun
 
 
 QSS_GLASS_DARK = """
-QWidget { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"; font-size: 13px; color: rgb(242, 246, 252); }
-#card { background: rgba(18, 24, 38, 224); border: 1.2px solid rgba(255, 255, 255, 48); border-radius: 16px; }
+QWidget { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"; font-size: 13px; color: rgb(246, 250, 255); }
+#card { background: rgba(16, 22, 36, 136); border: 1.2px solid rgba(255, 255, 255, 76); border-radius: 16px; }
 QLabel { background: transparent; }
-QLabel[role="chip"] { color: rgb(118, 200, 255); background: rgba(108, 190, 255, 34); border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 700; }
+QLabel[role="chip"] { color: rgb(138, 212, 255); background: rgba(108, 190, 255, 42); border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 700; }
 QLabel[role="title"] { font-size: 14px; font-weight: 700; }
-QLabel[role="sub"] { color: rgb(156, 170, 192); font-size: 12px; }
-QLabel[role="code"] { font-family: Consolas, "Cascadia Mono", "Microsoft YaHei UI", monospace; font-size: 12px; background: rgba(255, 255, 255, 14); border: 1px solid rgba(255, 255, 255, 28); border-radius: 10px; padding: 6px 8px; }
-QPushButton { border-radius: 10px; padding: 6px 12px; font-weight: 700; border: 1px solid rgba(255, 255, 255, 36); background: rgba(255, 255, 255, 18); color: rgb(242, 246, 252); }
-QPushButton:hover { background: rgba(255, 255, 255, 32); }
-QPushButton:disabled { color: rgb(118, 130, 150); border-color: rgba(255, 255, 255, 18); }
-QPushButton[role="allow"] { background: rgb(62, 186, 126); color: white; border: none; }
-QPushButton[role="allow"]:hover { background: rgb(74, 200, 140); }
+QLabel[role="sub"] { color: rgb(186, 198, 218); font-size: 12px; }
+QLabel[role="code"] { font-family: Consolas, "Cascadia Mono", "Microsoft YaHei UI", monospace; font-size: 12px; background: rgba(255, 255, 255, 20); border: 1px solid rgba(255, 255, 255, 38); border-radius: 10px; padding: 6px 8px; }
+QPushButton { border-radius: 10px; padding: 6px 12px; font-weight: 700; border: 1px solid rgba(255, 255, 255, 46); background: rgba(255, 255, 255, 22); color: rgb(246, 250, 255); }
+QPushButton:hover { background: rgba(255, 255, 255, 38); }
+QPushButton:disabled { color: rgb(132, 144, 166); border-color: rgba(255, 255, 255, 22); }
+QPushButton[role="allow"] { background: rgba(62, 186, 126, 215); color: white; border: none; }
+QPushButton[role="allow"]:hover { background: rgba(74, 200, 140, 235); }
 QPushButton[role="allow"]:disabled { background: rgba(62, 186, 126, 70); color: rgba(255, 255, 255, 160); }
-QPushButton[role="deny"] { color: rgb(248, 120, 126); }
-QPushButton[role="link"] { border: none; background: transparent; color: rgb(156, 170, 192); font-weight: 400; padding: 2px 2px; }
-QPushButton[role="link"]:hover { color: rgb(118, 200, 255); }
+QPushButton[role="deny"] { color: rgb(255, 132, 138); }
+QPushButton[role="link"] { border: none; background: transparent; color: rgb(186, 198, 218); font-weight: 400; padding: 2px 2px; }
+QPushButton[role="link"]:hover { color: rgb(138, 212, 255); }
 QPushButton[role="option"] { text-align: left; font-weight: 400; padding: 7px 10px; }
-QPushButton[role="option"]:checked { background: rgba(108, 190, 255, 36); border: 1.5px solid rgb(108, 190, 255); }
-QLineEdit { border: 1px solid rgba(255, 255, 255, 36); border-radius: 9px; padding: 5px 8px; background: rgba(255, 255, 255, 14); color: rgb(242, 246, 252); }
-QTextBrowser { border: 1px solid rgba(255, 255, 255, 28); border-radius: 10px; background: rgba(12, 16, 26, 180); color: rgb(242, 246, 252); padding: 2px; }
+QPushButton[role="option"]:checked { background: rgba(108, 190, 255, 48); border: 1.5px solid rgb(126, 206, 255); }
+QLineEdit { border: 1px solid rgba(255, 255, 255, 44); border-radius: 9px; padding: 5px 8px; background: rgba(10, 14, 24, 112); color: rgb(246, 250, 255); }
+QTextBrowser { border: 1px solid rgba(255, 255, 255, 36); border-radius: 10px; background: rgba(10, 14, 24, 118); color: rgb(246, 250, 255); padding: 2px; }
 """
 
 QSS_GLASS_LIGHT = """
-QWidget { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"; font-size: 13px; color: rgb(24, 32, 46); }
-#card { background: rgba(246, 249, 255, 228); border: 1.2px solid rgba(130, 152, 188, 110); border-radius: 16px; }
+QWidget { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"; font-size: 13px; color: rgb(20, 28, 42); }
+#card { background: rgba(244, 248, 255, 148); border: 1.2px solid rgba(255, 255, 255, 215); border-radius: 16px; }
 QLabel { background: transparent; }
-QLabel[role="chip"] { color: rgb(10, 122, 255); background: rgba(10, 122, 255, 26); border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 700; }
+QLabel[role="chip"] { color: rgb(10, 114, 242); background: rgba(10, 122, 255, 30); border-radius: 8px; padding: 1px 8px; font-size: 11px; font-weight: 700; }
 QLabel[role="title"] { font-size: 14px; font-weight: 700; }
-QLabel[role="sub"] { color: rgb(96, 112, 136); font-size: 12px; }
-QLabel[role="code"] { font-family: Consolas, "Cascadia Mono", "Microsoft YaHei UI", monospace; font-size: 12px; background: rgba(255, 255, 255, 170); border: 1px solid rgba(130, 152, 188, 68); border-radius: 10px; padding: 6px 8px; }
-QPushButton { border-radius: 10px; padding: 6px 12px; font-weight: 700; border: 1px solid rgba(130, 152, 188, 84); background: rgba(255, 255, 255, 185); color: rgb(24, 32, 46); }
-QPushButton:hover { background: rgba(255, 255, 255, 235); }
-QPushButton:disabled { color: rgb(156, 168, 186); border-color: rgba(130, 152, 188, 45); }
-QPushButton[role="allow"] { background: rgb(42, 174, 112); color: white; border: none; }
-QPushButton[role="allow"]:hover { background: rgb(34, 160, 102); }
+QLabel[role="sub"] { color: rgb(68, 84, 108); font-size: 12px; }
+QLabel[role="code"] { font-family: Consolas, "Cascadia Mono", "Microsoft YaHei UI", monospace; font-size: 12px; background: rgba(255, 255, 255, 116); border: 1px solid rgba(255, 255, 255, 180); border-radius: 10px; padding: 6px 8px; }
+QPushButton { border-radius: 10px; padding: 6px 12px; font-weight: 700; border: 1px solid rgba(255, 255, 255, 180); background: rgba(255, 255, 255, 126); color: rgb(20, 28, 42); }
+QPushButton:hover { background: rgba(255, 255, 255, 186); }
+QPushButton:disabled { color: rgb(138, 150, 168); border-color: rgba(255, 255, 255, 96); }
+QPushButton[role="allow"] { background: rgba(42, 174, 112, 218); color: white; border: none; }
+QPushButton[role="allow"]:hover { background: rgba(34, 160, 102, 236); }
 QPushButton[role="allow"]:disabled { background: rgba(42, 174, 112, 95); color: white; }
-QPushButton[role="deny"] { color: rgb(220, 68, 76); }
-QPushButton[role="link"] { border: none; background: transparent; color: rgb(96, 112, 136); font-weight: 400; padding: 2px 2px; }
-QPushButton[role="link"]:hover { color: rgb(10, 122, 255); }
+QPushButton[role="deny"] { color: rgb(214, 58, 66); }
+QPushButton[role="link"] { border: none; background: transparent; color: rgb(68, 84, 108); font-weight: 400; padding: 2px 2px; }
+QPushButton[role="link"]:hover { color: rgb(10, 114, 242); }
 QPushButton[role="option"] { text-align: left; font-weight: 400; padding: 7px 10px; }
-QPushButton[role="option"]:checked { background: rgba(10, 122, 255, 26); border: 1.5px solid rgb(10, 122, 255); }
-QLineEdit { border: 1px solid rgba(130, 152, 188, 84); border-radius: 9px; padding: 5px 8px; background: rgba(255, 255, 255, 210); color: rgb(24, 32, 46); }
-QTextBrowser { border: 1px solid rgba(130, 152, 188, 68); border-radius: 10px; background: rgba(255, 255, 255, 185); color: rgb(24, 32, 46); padding: 2px; }
+QPushButton[role="option"]:checked { background: rgba(10, 122, 255, 32); border: 1.5px solid rgb(10, 122, 255); }
+QLineEdit { border: 1px solid rgba(130, 152, 188, 92); border-radius: 9px; padding: 5px 8px; background: rgba(255, 255, 255, 138); color: rgb(20, 28, 42); }
+QTextBrowser { border: 1px solid rgba(255, 255, 255, 175); border-radius: 10px; background: rgba(255, 255, 255, 128); color: rgb(20, 28, 42); padding: 2px; }
 """
 
 
@@ -259,13 +259,15 @@ class Countdown(QWidget):
         self.frac = 1.0
 
     def paintEvent(self, _e):
+        from .common import palette
+        pal = palette()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         r = QRectF(0, 0, self.width(), self.height())
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(246, 228, 236))
+        p.setBrush(QColor(*pal["bar_bg"]))
         p.drawRoundedRect(r, 2, 2)
-        p.setBrush(QColor(236, 170, 196) if self.frac > 0.25 else QColor(238, 168, 58))
+        p.setBrush(QColor(*pal["accent"]) if self.frac > 0.25 else QColor(238, 168, 58))
         p.drawRoundedRect(QRectF(0, 0, r.width() * max(0.0, min(1.0, self.frac)), r.height()), 2, 2)
 
 
@@ -289,6 +291,7 @@ class ApprovalCard(QWidget):
         shadow.setBlurRadius(22)
         shadow.setOffset(0, 4)
         shadow.setColor(QColor(214, 92, 140, 80))
+        self._shadow = shadow
         self.frame.setGraphicsEffect(shadow)
         self.box = QVBoxLayout(self.frame)
         self.box.setContentsMargins(14, 12, 14, 10)
@@ -315,13 +318,42 @@ class ApprovalCard(QWidget):
         self._tick.timeout.connect(self._on_tick)
         self._tick.start(150)
 
+    def _sync_win_glass(self):
+        from . import winutil
+        from .common import get_theme, is_glass_theme
+        t = get_theme()
+        glass = is_glass_theme(t)
+        if getattr(self, "_shadow", None) is not None:
+            self._shadow.setEnabled(not glass)
+        if not self.isVisible():
+            return
+        try:
+            if glass:
+                dpr = self.devicePixelRatioF() or 1.0
+                g = self.frame.geometry()
+                rect = (int(g.x() * dpr), int(g.y() * dpr), int(g.width() * dpr), int(g.height() * dpr))
+                winutil.apply_glass_effect(int(self.winId()), t, rect=rect, radius=int(16 * dpr))
+            else:
+                winutil.apply_glass_effect(int(self.winId()), "none")
+        except Exception:
+            pass
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._sync_win_glass()
+
     def apply_theme(self, theme=None):
+        self.setStyleSheet("")
         self.setStyleSheet(theme_qss(theme))
+        self.frame.ensurePolished()
+        self._sync_win_glass()
+        QTimer.singleShot(0, self._sync_win_glass)
         self.update()
 
     # ---------------- 对外 ----------------
 
     def present(self, req, queue_n=0, privacy=False, name=""):
+        self.apply_theme()
         self.rid = req["rid"]
         self.req = req
         self.sid = req.get("sid") or ""
@@ -352,6 +384,8 @@ class ApprovalCard(QWidget):
         self._relayout()
         self._lock(LOCK_MS)
         self.show()
+        self._sync_win_glass()
+        QTimer.singleShot(0, self._sync_win_glass)
         self.raise_()
 
     def set_queue(self, n):
