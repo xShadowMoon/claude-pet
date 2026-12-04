@@ -413,14 +413,20 @@ def apply_glass_effect(hwnd, mode="none", rect=None, radius=16):
         gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 
         if mode in ("glass_dark", "glass_light"):
-            # AABBGGRR 格式：低透明染色让底层桌面透出细腻磨砂感，Qt 自绘层再叠液态玻璃高光
-            tint = 0x521C1410 if mode == "glass_dark" else 0x72FAF4F0
+            # AABBGGRR 格式：轻透明染色让底层桌面透出细腻真实磨砂感，Qt 自绘层再叠半透明液态玻璃与高光边
+            tint = 0x1E1C140E if mode == "glass_dark" else 0x2CFFF9F4
             if rect is not None:
                 x, y, w, h = [int(v) for v in rect]
                 r = max(2, int(radius) * 2)
                 rgn = gdi32.CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, r, r)
                 if rgn:
                     user32.SetWindowRgn(wintypes.HWND(hwnd_val), rgn, True)
+            try:
+                dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
+                pref = ctypes.c_int(2)  # DWMWCP_ROUND (Win11+)
+                dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd_val), 33, ctypes.byref(pref), ctypes.sizeof(pref))
+            except Exception:
+                pass
             if set_wca is not None:
                 policy = ACCENT_POLICY(4, 2, tint, 0)  # ACCENT_ENABLE_ACRYLICBLURBEHIND
                 data = WINDOWCOMPOSITIONATTRIBDATA(19, ctypes.addressof(policy), ctypes.sizeof(policy))

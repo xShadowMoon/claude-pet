@@ -2120,16 +2120,40 @@ class Pet(QWidget):
     def set_theme_mode(self, name):
         self.theme = set_theme(name)
         self.settings.setValue("theme", self.theme)
-        self.hud.update()
+        if hasattr(self.hud, "apply_theme"):
+            self.hud.apply_theme(self.theme)
+        else:
+            self.hud.update()
         self.bubble.update()
         self.card.apply_theme(self.theme)
         if getattr(self, "strip", None) is not None:
             self.strip.refresh(force=True)
+            if hasattr(self.strip, "_sync_win_glass"):
+                self.strip._sync_win_glass()
         if getattr(self, "panel", None) is not None and hasattr(self.panel, "apply_theme"):
             self.panel.apply_theme(self.theme)
 
     def build_menu(self):
         menu = QMenu(self)
+        from .common import is_glass_theme
+        if is_glass_theme(self.theme):
+            menu.setAttribute(Qt.WA_TranslucentBackground, True)
+            if self.theme == "glass_dark":
+                menu.setStyleSheet(
+                    "QMenu { background: rgba(16, 22, 36, 188); color: rgb(246, 250, 255); "
+                    "border: 1px solid rgba(255, 255, 255, 68); border-radius: 12px; padding: 4px; }"
+                    "QMenu::item { padding: 5px 14px; border-radius: 7px; }"
+                    "QMenu::item:selected { background: rgba(108, 190, 255, 62); }"
+                    "QMenu::separator { height: 1px; background: rgba(255, 255, 255, 34); margin: 4px 8px; }"
+                )
+            else:
+                menu.setStyleSheet(
+                    "QMenu { background: rgba(246, 249, 255, 196); color: rgb(20, 28, 42); "
+                    "border: 1px solid rgba(255, 255, 255, 215); border-radius: 12px; padding: 4px; }"
+                    "QMenu::item { padding: 5px 14px; border-radius: 7px; }"
+                    "QMenu::item:selected { background: rgba(10, 122, 255, 34); color: rgb(10, 114, 242); }"
+                    "QMenu::separator { height: 1px; background: rgba(130, 152, 188, 60); margin: 4px 8px; }"
+                )
         self._info(menu, f"当前：{STATES[self.state]['label']}{self.focus_left_text()}")
         self._info(menu, self.usage.brief())
         self._info(menu, self._sessions_line())

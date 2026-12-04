@@ -626,6 +626,10 @@ class QuotaStrip(QWidget):
             self.move(pt)
         self._sync_win_glass()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self._sync_win_glass)
+
     def _sync_win_glass(self):
         if not self.isVisible():
             return
@@ -947,13 +951,13 @@ class QuotaStrip(QWidget):
         if glass:
             grad = QLinearGradient(r.topLeft(), r.bottomLeft())
             if dark:
-                grad.setColorAt(0.0, QColor(28, 36, 52, min(232, alpha + 12)))
+                grad.setColorAt(0.0, QColor(28, 36, 54, min(168, alpha + 12)))
                 grad.setColorAt(0.45, QColor(18, 24, 38, alpha))
-                grad.setColorAt(1.0, QColor(12, 17, 28, min(240, alpha + 16)))
+                grad.setColorAt(1.0, QColor(12, 17, 28, min(172, alpha + 14)))
             else:
-                grad.setColorAt(0.0, QColor(255, 255, 255, min(236, alpha + 14)))
+                grad.setColorAt(0.0, QColor(255, 255, 255, min(178, alpha + 16)))
                 grad.setColorAt(0.5, QColor(242, 247, 255, alpha))
-                grad.setColorAt(1.0, QColor(232, 239, 252, min(234, alpha + 10)))
+                grad.setColorAt(1.0, QColor(232, 239, 252, min(172, alpha + 10)))
             p.setPen(Qt.NoPen)
             p.setBrush(grad)
             p.drawPath(path)
@@ -962,7 +966,7 @@ class QuotaStrip(QWidget):
             p.save()
             p.setClipPath(path)
             sheen = QLinearGradient(r.topLeft(), QPoint(int(r.left()), int(r.top() + min(42, r.height() * 0.4))))
-            sheen.setColorAt(0.0, QColor(255, 255, 255, 36 if dark else 145))
+            sheen.setColorAt(0.0, QColor(255, 255, 255, 44 if dark else 135))
             sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
             p.fillRect(r, sheen)
             p.restore()

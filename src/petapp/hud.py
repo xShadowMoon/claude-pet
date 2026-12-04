@@ -109,12 +109,41 @@ class QuotaHud(QWidget):
     def anchor_to(self, cx, bottom_y):
         self.move(int(cx - self.width() / 2), int(bottom_y - self.height()))
 
+    def _sync_win_glass(self):
+        if not self.isVisible():
+            return
+        try:
+            from . import winutil
+            from .common import get_theme, is_glass_theme
+            t = get_theme()
+            if is_glass_theme(t):
+                dpr = self.devicePixelRatioF() or 1.0
+                rect = (0, 0, int(self.width() * dpr), int(self.height() * dpr))
+                winutil.apply_glass_effect(int(self.winId()), t, rect=rect, radius=int(12 * dpr))
+            else:
+                winutil.apply_glass_effect(int(self.winId()), "none")
+        except Exception:
+            pass
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._sync_win_glass()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._sync_win_glass()
+
+    def apply_theme(self, _theme=None):
+        self._sync_win_glass()
+        self.update()
+
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self.clicked.emit()
             event.accept()
 
     def paintEvent(self, _event):
+        from PySide6.QtGui import QLinearGradient, QPainterPath
         pal = palette()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
@@ -126,7 +155,16 @@ class QuotaHud(QWidget):
         p.setBrush(QColor(*pal["card"], alpha))
         p.drawRoundedRect(body, rad, rad)
         if pal.get("glass"):
-            p.setPen(QPen(QColor(*pal["border_hi"]), 0.8))
+            path = QPainterPath()
+            path.addRoundedRect(body, rad, rad)
+            p.save()
+            p.setClipPath(path)
+            sheen = QLinearGradient(0, 0, 0, min(28, h * 0.45))
+            sheen.setColorAt(0.0, QColor(255, 255, 255, 42 if pal.get("dark") else 125))
+            sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p.fillRect(body, sheen)
+            p.restore()
+            p.setPen(QPen(QColor(*pal["border_hi"]), 0.9))
             p.drawLine(int(rad), 1, int(w - rad), 1)
 
         y = 1
